@@ -36,8 +36,12 @@ typedef enum {
     VSPK_REFUSED_NO_REQUIREMENT = 0x56530106   // no usable router requirement installed
 } vspk_refusal;
 
-// Client to service port. The client keeps the receive right of `client_port` for its lifetime:
-// the broker learns of its death from it and sends notifications to it.
+// Client to service port, with a send-once right as the reply port. The client keeps the receive
+// right of `client_port` for as long as it is attached: the broker learns of its death from it and
+// sends notifications to it. Every attach needs a port of its own; one that is attached already is
+// refused with KERN_INVALID_RIGHT. A malformed request gets no reply: the send-once right is
+// destroyed, which the client sees as MACH_NOTIFY_SEND_ONCE on its reply port. The same happens
+// if the broker dies before it answers.
 typedef struct {
     mach_msg_header_t header;
     mach_msg_body_t body;
@@ -52,7 +56,7 @@ typedef struct {
     mach_msg_header_t header;
     mach_msg_body_t body;
     mach_msg_port_descriptor_t memory;    // memory entry, read-only for monitors
-    mach_msg_port_descriptor_t liveness;  // dies with the broker
+    mach_msg_port_descriptor_t liveness;  // dies with the broker; one per attach
     int32_t status;
     uint32_t protocol_version;
     uint32_t size_low;  // size of the memory in bytes; split because messages are 4-aligned
