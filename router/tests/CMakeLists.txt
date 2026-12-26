@@ -28,6 +28,7 @@ function(vspk_router_test name)
   endif()
 endfunction()
 
+vspk_router_test(loop_test)
 vspk_router_test(spec_control_test)
 vspk_router_test(spec_reader_test)
 vspk_router_test(threads_test)
