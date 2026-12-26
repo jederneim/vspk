@@ -1,0 +1,117 @@
+# Testing and deployment
+
+Sections 1 and 2 specify the tools that milestone M0 builds.
+
+## 1. Passwordless deployment
+
+Installing the driver, managing the broker and restarting coreaudiod need root. For unattended
+tests, sudo allows exactly one command without a password: a wrapper with fixed subcommands.
+
+```
+/Library/PrivilegedHelperTools/io.github.jederneim.vspk.devctl      root:wheel 0755
+/etc/sudoers.d/vspk-dev                                             root:wheel 0440
+    <user> ALL=(root) NOPASSWD: /Library/PrivilegedHelperTools/io.github.jederneim.vspk.devctl
+```
+
+The sudoers file name has no dot, because sudo ignores files in that directory whose name
+contains one.
+
+> **This is equivalent to root access for that user**, since the user decides what gets
+> installed and run as root. The wrapper prevents accidents, not attacks. Use it only on
+> disposable test machines, and remove it afterwards.
+
+| Subcommand | Effect |
+|---|---|
+| `install` | Install driver, broker and `router.req` from the staging directory; restart both |
+| `uninstall` | Remove everything `install` and the broker created; restart coreaudiod |
+| `restart-audio` | `killall -9 coreaudiod` (F-2) |
+| `restart-broker` | Kill the broker; launchd starts it on the next request |
+| `reset-state` | Delete `state.plist` and restart the broker |
+| `sleep-test MINUTES WAKE` | Save the power settings, set the idle sleep timer (1-60 min), turn off TCP keepalive and Power Nap, and schedule a wake in WAKE seconds (60-3600) |
+| `restore-power` | Restore the saved power settings |
+| `version` | Print the wrapper's version |
+
+Rules for the wrapper:
+
+- `install` creates missing system directories owned by root; `/Library/Audio/Plug-Ins/HAL` may
+  not exist. It refuses executables signed with `get-task-allow`.
+- No other arguments, no paths, no environment: it sets its own `PATH` and ignores the rest.
+- The staging directory is fixed at setup time to one path in the user's home. Its content is
+  copied to a root-owned temporary directory first; symlinks are refused, and names, bundle IDs
+  and signing identifiers are checked on the copy.
+- `router.req` is generated from the staged CLI and test client, listing the code directory hash
+  of **every architecture** in them (SPEC 6).
+- The only files it changes are those in SPEC 2.1 and its own saved power settings. Other
+  drivers are left alone.
+- It prints what it did and exits nonzero on the first failure.
+
+### Setup, once per machine
+
+The user runs the setup script in a terminal and types the password there. Scripts and agents
+never handle the password. On the test Mac, run it over `ssh -t`.
+
+The script creates `/Library/PrivilegedHelperTools` if it is missing (root-owned), installs the
+wrapper, checks the sudoers rule with `visudo -cf` before installing it, and offers to remove
+leftovers of the prototype. Updating the wrapper needs the password again; other scripts compare
+`version` and say so when it is outdated. A removal script takes back the sudoers rule and the
+wrapper.
+
+## 2. Deployment
+
+- Everything is built on the development machine as universal binaries. The test Mac needs no
+  build tools.
+- The deploy script fills the staging directory, locally or over ssh, and calls `devctl
+  install`. The remote destination comes from the environment variable `VSPK_REMOTE`; without it
+  only the local machine is used.
+- After installing it checks that coreaudiod runs, the driver's process exists, and the broker
+  granted its attach.
+- If audio breaks: `devctl uninstall`. It must work even when coreaudiod keeps crashing.
+
+## 3. Test layers
+
+| Layer | Needs | Content |
+|---|---|---|
+| Unit (CTest) | nothing | Ring, time line, estimator, controller, downmix, gain; simulated clocks |
+| Broker | `devctl` | Policy, state, restart, notifications |
+| Device | `devctl`, audio | Properties, channel order, presence, rates, volume |
+| Router | `devctl`, audio | Starts, latency, recovery, modes |
+| Endurance | test Mac | 30 min with drift, CPU load, sleep |
+
+Tests are scripts that need no interaction, print one line per check and exit nonzero on
+failure. They judge from `vspk status --json`, the statistics file and recorded WAV files, not
+from listening. Raw output goes to `logs/` (ignored by git); conclusions go to FINDINGS.md.
+
+What each machine can show:
+
+| | VM | Test Mac |
+|---|---|---|
+| Clock drift | no, output runs on the host's clock (F-12) | yes, with a USB DAC |
+| Output with input stream, microphone prompt | yes | no |
+| Behavior of a current macOS (F-20) | yes | no |
+| Real sleep and unplugging | no | yes |
+
+## 4. Rules for hardware tests
+
+- Wake the Mac first with `caffeinate -u -t 2`, and hold an assertion during the test. Over ssh
+  alone it sits in dark wake, where no audio runs (F-30). Idle sleep tests must not hold one.
+- Check the output's nominal rate before every test and stop if it is not the expected one
+  (F-38).
+- Play silence or quiet tones unless a listening check is intended.
+- On an output with an input stream, run the CLI as a LaunchAgent in the user's session. From a
+  terminal the microphone dialog would block the start (F-40, F-41).
+- Restore what a test changes: rates, default output, power settings, configuration.
+- For a real sleep, turn File Sharing off first (the user does this); it may hold the Mac in
+  dark wake. Confirm in `pmset -g log` that it entered sleep.
+
+## 5. Pass criteria
+
+| Check | Pass |
+|---|---|
+| Starts, output running | 20 of 20 on target ±2 frames, 0 late frames |
+| Latency during a sound | every one-second mean within ±1 ms of the target |
+| 30 min run | 0 late, 0 lost frames, 0 output restarts |
+| Channel order | each test tone only in its own channel, level within 0.1 dB |
+| Recovery | playing again within 5 s after the cause ends, without action |
+| `on-demand` | frames skipped at start recorded, 0 late, latency equal to `always`; output stopped after the hold time |
+| Idle sleep | the power log shows the Mac asleep with the router running |
+| Clean removal | no files, jobs or processes left |
