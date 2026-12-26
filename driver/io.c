@@ -82,6 +82,12 @@ static double frames_since(const vspk_clock_pair *pair, uint64_t host) {
     return (double)(int64_t)(host - pair->host) / pair->ticks_per_frame;
 }
 
+// Release order: a reader that sees IO running also sees the time line stored before it, and does not
+// take the end of the last sound for late frames of a running one.
+static void store_io_running(vspk_link *link, uint32_t running) {
+    __atomic_store_n(&link->shared->driver.io_running, running, __ATOMIC_RELEASE);
+}
+
 // ------------------------------------------------------------------------------------------------
 // The link
 
@@ -132,7 +138,7 @@ vspk_link *vspk_io_replace_link(vspk_io *io, vspk_link *link, bool running, uint
         link->timeline.start_position = link->ring.end;
         link->position_of_zero = link->ring.end - (uint64_t)link->timeline.start_sample;
         link->start_pending = true;
-        vspk_store_u32(&link->shared->driver.io_running, 1);
+        store_io_running(link, 1);
     }
     return __atomic_exchange_n(&io->link, link, __ATOMIC_SEQ_CST);
 }
@@ -186,7 +192,7 @@ void vspk_io_start(vspk_io *io, double rate, uint64_t now) {
         link->timeline.start_sample = 0;
         link->timeline.start_position = link->ring.end;
         publish_timeline(io, link);
-        vspk_store_u32(&link->shared->driver.io_running, 1);
+        store_io_running(link, 1);
         leave(&link->write_busy);
     }
     leave(&io->clock_busy);
@@ -195,7 +201,7 @@ void vspk_io_start(vspk_io *io, double rate, uint64_t now) {
 
 void vspk_io_stop(vspk_io *io) {
     vspk_link *link = vspk_io_acquire_link(io);
-    if (link) vspk_store_u32(&link->shared->driver.io_running, 0);
+    if (link) store_io_running(link, 0);
     vspk_io_release_link(io);
 }
 
