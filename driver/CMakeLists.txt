@@ -7,7 +7,7 @@ target_include_directories(vspk-driver-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
 target_link_libraries(vspk-driver-core PUBLIC vspk-protocol
   "-framework CoreAudio" "-framework CoreFoundation")
 
-add_library(vspk-driver MODULE placeholder.c)
+add_library(vspk-driver MODULE driver.c)
 set_target_properties(vspk-driver PROPERTIES
   OUTPUT_NAME VirtualSpeakers
   BUNDLE ON
@@ -16,7 +16,7 @@ set_target_properties(vspk-driver PROPERTIES
   # The signature covers Info.plist, so a changed one needs a new link and signature.
   LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
   C_VISIBILITY_PRESET hidden)
-target_link_libraries(vspk-driver PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+target_link_libraries(vspk-driver PRIVATE vspk-driver-core)
 vspk_sign(vspk-driver "${VSPK_BASE_ID}.driver")
 
 add_executable(driver-load-test load_test.c)
