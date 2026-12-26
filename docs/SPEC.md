@@ -121,7 +121,8 @@ back to launchd when the broker dies.
   configuration. Every attach gets a liveness port of its own, because a process can watch a port
   only once: with a common one, the second attach of a process would silence the first (F-48).
 - A driver that is replaced (3.1) keeps its liveness port: it must not attach again, or two
-  drivers would replace each other for ever.
+  drivers would replace each other for ever. The broker keeps up to 16 replaced drivers that still
+  run. Beyond that it refuses a new driver with `KERN_RESOURCE_SHORTAGE`; the driver tries again.
 - The driver replaces its mapping without blocking IO. Every path that touches the memory,
   including `GetZeroTimeStamp`, first raises a use count and then loads the mapping pointer
   (both sequentially consistent). The replacing thread swaps the pointer, then waits for a count

@@ -10,6 +10,8 @@
 
 // More monitors than this are refused with KERN_RESOURCE_SHORTAGE.
 #define VSPK_MAX_MONITORS 64
+// Replaced drivers that still run. While there are this many, a new driver is refused likewise.
+#define VSPK_MAX_REPLACED 16
 
 typedef struct {
     mach_port_t service;     // receive right of the service port

@@ -296,6 +296,36 @@ static void drain(const vspk_attachment *a) {
 }
 
 // Needs a broker that takes this user for coreaudiod's.
+// Drivers that have been replaced and still run: if one heard that the broker was gone, it would
+// attach again and replace the current one.
+static void many_drivers(void) {
+    enum { LIMIT = 16 };  // SPEC 3.2
+    vspk_attachment drivers[LIMIT + 2];
+    int granted = 0, told = 0;
+    int32_t status = 0;
+    while (granted < LIMIT + 2 &&
+           (status = vspk_client_attach(service_name, VSPK_ROLE_DRIVER, TIMEOUT_MS,
+                                        &drivers[granted])) == 0)
+        granted++;
+    if (granted == 0) return;  // this user may not have the role
+    for (int i = 0; i < granted; i++) {
+        vspk_client_event event;
+        while ((event = vspk_client_wait(&drivers[i], 20)) == VSPK_EVENT_NOTIFY) {}
+        told += event == VSPK_EVENT_BROKER_GONE;
+    }
+    report(told == 0, "no driver of many is told that the broker is gone");
+    report(granted == LIMIT + 1 && status == KERN_RESOURCE_SHORTAGE,
+           "a driver beyond the limit is refused");
+    const uint64_t record = vspk_load_u64(&drivers[0].shared->broker.driver);
+    vspk_client_detach(&drivers[0]);
+    usleep(200000);
+    status = vspk_client_attach(service_name, VSPK_ROLE_DRIVER, TIMEOUT_MS, &drivers[0]);
+    report(status == 0 && vspk_load_u64(&drivers[0].shared->broker.driver) != record,
+           "once an old driver is gone, a new one is granted");
+    for (int i = status == 0 ? 0 : 1; i < granted; i++) vspk_client_detach(&drivers[i]);
+    usleep(200000);
+}
+
 static void driver_role(void) {
     vspk_attachment first, driver, router;
     const int32_t status = vspk_client_attach(service_name, VSPK_ROLE_DRIVER, TIMEOUT_MS, &first);
@@ -366,6 +396,7 @@ int vspk_abuse_broker(const char *name) {
     abandoned_requests();
     many_monitors();
     driver_role();
+    many_drivers();
     mach_port_deallocate(mach_task_self(), service);
     return failures;
 }

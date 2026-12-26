@@ -29,7 +29,6 @@
 typedef struct {
     mach_port_t port;      // send right, watched for its death; null = nobody attached
     mach_port_t liveness;  // receive right; the client watches for its death
-    bool replaced;         // a driver that another one has replaced
     pid_t pid;
     int pid_version;   // tells an exec or a reused process ID
 } client;
@@ -63,7 +62,8 @@ struct server {
     bool audio_uid_known;
     uid_t audio_uid;
     client driver, router;
-    client monitors[VSPK_MAX_MONITORS + 1];  // the last place is for a replaced driver
+    client replaced[VSPK_MAX_REPLACED];  // drivers that others have replaced and that still run
+    client monitors[VSPK_MAX_MONITORS];
     uint32_t generation;  // number of the last attach
     vspk_record_writer saved_writer;
     vspk_config saved;  // as in state.plist and in the broker's block
@@ -86,6 +86,27 @@ static bool attached(const client *c) { return c->port != MACH_PORT_NULL; }
 static bool sent_by(const client *c, const audit_token_t *token) {
     return attached(c) && c->pid == audit_token_to_pid(*token) &&
            c->pid_version == audit_token_to_pidversion(*token);
+}
+
+static client *free_place(client *places, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (!attached(&places[i])) return &places[i];
+    return NULL;
+}
+
+// Null if the port stands for no client.
+static client *client_of(server *s, mach_port_t port) {
+    if (port == s->driver.port) return &s->driver;
+    if (port == s->router.port) return &s->router;
+    for (size_t i = 0; i < VSPK_MAX_REPLACED; i++)
+        if (port == s->replaced[i].port) return &s->replaced[i];
+    for (size_t i = 0; i < VSPK_MAX_MONITORS; i++)
+        if (port == s->monitors[i].port) return &s->monitors[i];
+    return NULL;
+}
+
+static bool is_replaced(const server *s, const client *c) {
+    return c >= s->replaced && c < s->replaced + VSPK_MAX_REPLACED;
 }
 
 static void publish_monitor_count(server *s) {
@@ -145,10 +166,10 @@ static void release_client(client *c) {
 
 static void detach(server *s, client *c) {
     if (!attached(c)) return;
-    const char *role = c == &s->driver   ? "driver"
-                       : c == &s->router ? "router"
-                       : c->replaced     ? "replaced driver"
-                                         : "monitor";
+    const char *role = c == &s->driver     ? "driver"
+                       : c == &s->router   ? "router"
+                       : is_replaced(s, c) ? "replaced driver"
+                                           : "monitor";
     os_log(s->log, "%{public}s pid %d is gone", role, (int)c->pid);
     release_client(c);
     if (c == &s->driver) {
@@ -160,7 +181,7 @@ static void detach(server *s, client *c) {
         save_config(s);
         vspk_store_u64(&s->shared->broker.router, 0);
         send_notify(s, &s->driver);
-    } else {
+    } else if (!is_replaced(s, c)) {
         publish_monitor_count(s);
     }
 }
@@ -173,7 +194,7 @@ static bool port_is_dead(mach_port_t port) {
 
 // Whether a port that a client sent can stand for this client: not one of the broker's own
 // ports, which never die, and not one that already stands for another attach.
-static bool port_is_usable(const server *s, mach_port_t port) {
+static bool port_is_usable(server *s, mach_port_t port) {
     mach_port_type_t type = 0;
     if (!MACH_PORT_VALID(port) || port == s->memory || port == s->memory_read_only ||
         port == mach_task_self() || port == bootstrap_port)
@@ -181,21 +202,20 @@ static bool port_is_usable(const server *s, mach_port_t port) {
     if (mach_port_type(mach_task_self(), port, &type) != KERN_SUCCESS ||
         (type & MACH_PORT_TYPE_RECEIVE))
         return false;
-    if (port == s->driver.port || port == s->router.port) return false;
-    for (size_t i = 0; i <= VSPK_MAX_MONITORS; i++)
-        if (port == s->monitors[i].port) return false;
-    return true;
+    return client_of(s, port) == NULL;
 }
 
 // Makes the sender a client. On success its port right belongs to *out.
 static kern_return_t add_client(server *s, uint32_t role, mach_port_t port,
                                 const audit_token_t *token, client **out) {
     client *slot = role == VSPK_ROLE_DRIVER ? &s->driver : &s->router;
-    if (role == VSPK_ROLE_MONITOR) {
-        slot = NULL;
-        for (size_t i = 0; i < VSPK_MAX_MONITORS && !slot; i++)
-            if (!attached(&s->monitors[i])) slot = &s->monitors[i];
-        if (!slot) return KERN_RESOURCE_SHORTAGE;
+    if (role == VSPK_ROLE_MONITOR) slot = free_place(s->monitors, VSPK_MAX_MONITORS);
+    if (!slot) return KERN_RESOURCE_SHORTAGE;
+    // Where the present driver goes. Only a driver finds its slot taken.
+    client *replaced = NULL;
+    if (attached(slot)) {
+        replaced = free_place(s->replaced, VSPK_MAX_REPLACED);
+        if (!replaced) return KERN_RESOURCE_SHORTAGE;
     }
     // A port for each attach, because a process can watch one port only once: with a common port,
     // the second attach of a process would silence the first. Nobody reads it, so nothing may be
@@ -214,14 +234,11 @@ static kern_return_t add_client(server *s, uint32_t role, mach_port_t port,
     }
     if (MACH_PORT_VALID(previous)) mach_port_deallocate(mach_task_self(), previous);
 
-    if (attached(slot)) {  // only a driver gets here
+    if (replaced) {
         os_log(s->log, "driver pid %d is replaced", (int)slot->pid);
         // Its liveness port stays until it is gone. If the port died now, a driver that still runs
         // would attach again, and the two would replace each other for ever.
-        client *replaced = &s->monitors[VSPK_MAX_MONITORS];
-        if (attached(replaced)) release_client(replaced);
         *replaced = *slot;
-        replaced->replaced = true;
     }
     *slot = (client){.port = port,
                      .liveness = liveness,
@@ -454,11 +471,8 @@ static void handle_notice(server *s, message *m) {
         return;
     }
     const mach_port_t port = m->dead_name.not_port;
-    if (port == s->driver.port) detach(s, &s->driver);
-    else if (port == s->router.port) detach(s, &s->router);
-    else
-        for (size_t i = 0; i <= VSPK_MAX_MONITORS; i++)
-            if (port == s->monitors[i].port) detach(s, &s->monitors[i]);
+    client *dead = MACH_PORT_VALID(port) ? client_of(s, port) : NULL;
+    if (dead) detach(s, dead);
     // The notification comes with a reference of its own, so the name was not reused until here.
     mach_port_deallocate(mach_task_self(), port);
 }
