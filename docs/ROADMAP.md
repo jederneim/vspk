@@ -25,8 +25,8 @@ M0 ──> M1 ──> M2 ──────────> M3 ──> M4 ──> M
 - CMake project: universal build, warnings as errors, ad-hoc signing, CTest.
 - Protocol header (SPEC 3): layout, messages, ring and time line functions.
 - Unit tests of the header in C and C++, including a two-thread stress test that checks content
-  while the writer laps the reader, also under ThreadSanitizer. If it cannot model the fences,
-  keep the suppression narrow and documented.
+  while the writer laps the reader, also under ThreadSanitizer. ThreadSanitizer does not model
+  the fences; no suppression is needed, but a separate test hunts for missing ones (F-44).
 - Privileged wrapper `devctl`, its setup and removal scripts, and the deploy script (TESTING
   1-2).
 - Removal of the prototype's leftovers from the test machines, as a one-time step of the setup
@@ -53,6 +53,7 @@ broker restart, and a client attaches again after the broker is killed.
 - Device as in SPEC 4: identity, layout, presence, rates, volume and mute, ring writer, clock,
   replacement of the mapping.
 - Tone generator for 1-8 channels and layouts, and a WAV analyzer.
+- The deploy script's check that the broker granted the driver's attach (TESTING 2).
 
 **Done when**, on both machines, the broker admits the real driver; the device shows the
 specified name and UIDs; every channel of the tested layouts lands in its ring channel; the

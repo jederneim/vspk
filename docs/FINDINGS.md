@@ -198,6 +198,24 @@ happens.
 about 6 s), which makes starts late. This is the virtual sound device, not the design. A
 watchdog on missing callbacks does not notice it.
 
+## Shared memory ordering
+
+**F-44 Large blocks hide a missing fence** (M0, December 2026, VM, arm64). With 512-frame
+blocks, a two-thread stress test passed with 55000 mid-copy races per second even without the
+ring's fences. Blocks of a single frame, and records rewritten without pause, show most of them.
+Wrong results in 4 s of about 180 million frames or 700 million records, one run each:
+
+| Taken out | Ring | Record |
+|---|---|---|
+| nothing | 0 | 0 |
+| writer's release fence | 13 | 0, not found |
+| writer's final release store | 17645 | 0, not found |
+| reader's first acquire load | 1 | 596 |
+| reader's acquire fence | 49197 | 1948784 |
+
+The rare ones may be missed by a single run, and the two not found rest on reasoning alone. On
+x86_64 (Mac), where only the compiler can reorder, the intact ring had no wrong frame either.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

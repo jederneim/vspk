@@ -60,6 +60,7 @@ newer system than the deployment target are not used; availability warnings are 
 | Model UID | `io.github.jederneim.vspk.driver.model.speakers` |
 | Broker label and mach service | `io.github.jederneim.vspk.broker` |
 | CLI signing identifier | `io.github.jederneim.vspk.cli` |
+| Test client signing identifier | `io.github.jederneim.vspk.testclient` (development only) |
 | Log subsystem | `io.github.jederneim.vspk` |
 
 | Path | Content |
@@ -145,10 +146,19 @@ C++.
   a try-flag; a call that does not get it returns the last pair.
 - **Driver restart**: the memory outlives coreaudiod. On attach the driver resets all its fields
   before anything else, and start numbers begin at a value derived from the host time, so they
-  never repeat. The router ignores the fields of a driver that the broker no longer lists as
+  never repeat. Ring positions begin at the host time for the same reason: ticks run faster than
+  any sample rate, so a new writer always starts above everything the previous one wrote. The
+  positions are only ever moved forward, never zeroed: `write_begin` may be the only trace of a
+  write that a crash interrupted. The counter of rate requests also begins at the host time. The
+  router ignores the fields of a driver that the broker no longer lists as
   attached.
 - **Configuration**: also one record under a sequence counter, with at most 16 rates. Readers
-  copy it, then validate the copy.
+  copy it, then validate the copy. The broker's saved configuration is a record of its own; it
+  counts until a router has published one in this memory. A driver that has just attached also
+  uses it if the router's record is unusable, because the router died while writing.
+- **Sequence counters** have 64 bits, begin at a value derived from the host time, and are kept
+  privately by the writer. A new writer thus repairs a record that its predecessor left half
+  written.
 - **Clock request**: host ticks per frame in one 64-bit value, so the driver never retries.
 - **Ring**: 32768 frames of 8 interleaved float32 channels (683 ms at 48 kHz, 171 ms at 192
   kHz).
@@ -163,7 +173,8 @@ every ring index.
 
 A frame's position is `start position + (sample time - start sample)`. The writer always writes
 and never checks the reader; it fills gaps with silence, and a gap of a whole ring or more
-clears the ring. This replaces the prototype's queue, whose writer stopped when the reader was
+clears the ring. Positions never go back: frames at positions already written are dropped,
+because a reader could not notice the change. This replaces the prototype's queue, whose writer stopped when the reader was
 late, and removes the failure in F-9 **(verify)**.
 
 Because the writer may overwrite what is being read, it publishes two positions: `write_begin`,
