@@ -4,10 +4,11 @@
 # Installs the build on this machine and, if VSPK_REMOTE=user@host is set, on the test Mac.
 # Needs the one-time setup (tools/devctl-setup.sh) on each machine, and no password after it.
 #
-#   tools/deploy.sh [--local | --remote] [install | uninstall]
+#   tools/deploy.sh [--local | --remote] [--no-build] [install | uninstall]
 #   tools/deploy.sh push-setup         copy the setup scripts to ~/.vspk-setup on the test Mac
 #
-# BUILD_DIR selects the build directory (default: build).
+# BUILD_DIR selects the build directory (default: build). --no-build installs what was staged
+# last, so that two deployments can run at the same time.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,10 +23,12 @@ usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 local_too=1
 remote_too=${VSPK_REMOTE:+1}
 action=install
+build=1
 for argument in "$@"; do
     case $argument in
     --local) remote_too= ;;
     --remote) local_too= ; remote_too=1 ;;
+    --no-build) build= ;;
     install | uninstall | push-setup) action=$argument ;;
     *) usage ;;
     esac
@@ -68,7 +71,7 @@ deploy() {
     on "$target" "bash -s $check" < "$ROOT/tools/check-target.sh"
 }
 
-if [ "$action" = install ]; then
+if [ "$action" = install ] && [ -n "$build" ]; then
     cmake --build "$BUILD_DIR" --target stage > /dev/null
 fi
 [ -z "$local_too" ] || deploy local

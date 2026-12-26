@@ -83,7 +83,7 @@ and the wrapper.
 | Layer | Needs | Content |
 |---|---|---|
 | Unit (CTest) | nothing | Ring, time line, estimator, controller, downmix, gain; simulated clocks |
-| Broker | `devctl` | Policy, state, restart, notifications |
+| Broker | `devctl` for the installed one | Policy, state, restart, notifications |
 | Device | `devctl`, audio | Properties, channel order, presence, rates, volume |
 | Router | `devctl`, audio | Starts, latency, recovery, modes |
 | Endurance | test Mac | 30 min with drift, CPU load, sleep |
@@ -91,6 +91,18 @@ and the wrapper.
 Tests are scripts that need no interaction, print one line per check and exit nonzero on
 failure. They judge from `vspk status --json`, the statistics file and recorded WAV files, not
 from listening. Raw output goes to `logs/` (ignored by git); conclusions go to FINDINGS.md.
+
+The broker has three kinds of tests:
+
+- `broker/tests` tests the policy, `router.req` and `state.plist` function by function. This covers
+  what cannot be produced from outside: coreaudiod's uid and an unsafe or missing `router.req`.
+- `tests/broker-checks.sh local`, part of CTest, runs the real server as a normal user under another
+  service name. There, this user may also attach as the driver, and leaked port rights are counted.
+- `tests/broker-live.sh` installs the build on both machines, runs the same checks against the
+  installed broker, and uninstalls again. It takes about a minute.
+
+All of them use `vspk-testclient`, which attaches in any role and carries out actions in order;
+without arguments it lists them. Its `abuse` command sends the broker what it must refuse or ignore.
 
 What each machine can show:
 
