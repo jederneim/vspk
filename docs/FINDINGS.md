@@ -299,6 +299,26 @@ repair its own block: after that test it has to be restarted.
 without a layout (mono plays on L and R), stereo, 5.1 as L R C LFE Ls Rs and C L R Ls Rs LFE, 7.1 as
 L R C LFE Ls Rs Rls Rrs and with the two surround pairs swapped. This extends F-10 to the Mac.
 
+## Router library, simulated
+
+From M3a, December 2026: the library against a simulated driver (2 ppm slew, F-19) and output, in
+virtual time. The tests in `router/tests` repeat these runs. Nothing here was measured on a device.
+
+**F-70 An unknown offset costs up to about 1 ms, once.** Output at +38 ppm, 48 kHz, nothing saved,
+sound from the moment the output starts: the latency moves 46-51 frames (0.97-1.06 ms) from the
+target within about 35 s and is back within 0.4 ms after 90 s. This agrees with F-15. It is gone if
+the output has run for 30 s before the first sound, as in `always` mode, or if an offset is saved:
+then the largest deviation was 0.07 ms in 30 min.
+
+**F-71 Jitter at the placement stays in the latency.** The correction takes a minute to remove an
+error of the placement. Placed by a single time stamp with a jitter of +-30 frames, a sound may start
+up to 30 frames off; with the time stamps smoothed over 1 s, 200 starts were at most 3.8 frames off.
+
+**F-72 The compiler can check the realtime rules.** With Apple clang 21, `-Wfunction-effects`
+reports every call from a function marked `[[clang::nonblocking]]` to one that may block or allocate.
+It accepts the functions of the protocol header. The runtime check (`-fsanitize=realtime`) could
+not be linked: its library is missing from the toolchain in use.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

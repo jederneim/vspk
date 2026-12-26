@@ -220,11 +220,17 @@ The reader asks for the positions it needs:
 - not written in time, while IO runs: silence, counted as **late frames**;
 - already overwritten: silence, counted as **lost frames**;
 - written, but due before the output could play them, at a start or when a router joins a
-  running sound: skipped, counted as **skipped at start**. This is expected in `on-demand`
-  (F-26).
+  running sound: skipped, counted as **skipped at start**, as far as the ring still holds them.
+  This is expected in `on-demand` (F-26). A sound that had already ended is not counted;
+- written, but passed over because the output itself broke off or was rebuilt (5.2): counted as **missed
+  frames**. The status in shared memory has no field for them; there they are part of the lost
+  frames.
 
 The padding before the first IO cycle (F-23) and the time after the last write of a stopped
-sound are not counted. Since reading changes nothing, monitors can record the ring while a
+sound are not counted. The reader sees that the first cycle has come when `write_end` passes the
+start position. What it asked for before that counts as padding, even if the first cycle was late.
+At a start the driver stores the time line first and then, with release order, that IO runs; the
+reader loads them the other way round. Otherwise the end of the last sound could count as late. Since reading changes nothing, monitors can record the ring while a
 router plays it.
 
 ## 4. Virtual speakers (driver)
@@ -292,16 +298,42 @@ half the ring is refused.
 
 At every new start number, the render callback places the start's first frame `target` frames
 after its presentation time: silence before it if there is time left, otherwise the frames
-already due are skipped (F-22). Latency measurements from before are discarded, and implausible
-ones rejected. The time line is never shifted to catch up, and nothing is trimmed (R-4).
+already due are skipped (F-22). A router that joins a running sound places it in the same way.
+Latency measurements from before are discarded, and implausible ones rejected. The time line is
+never shifted to catch up, and nothing is trimmed (R-4).
+
+The placement ties ring positions to the output's sample time, not to the number of callbacks:
+
+- When the output skips time (its sample time jumps, and the host clock agrees within 5 ms), the
+  reader passes over the same number of frames, and the latency stays.
+- When the output's time line breaks, the sound is placed again. Without this, a stalled output
+  would leave the latency wrong for minutes, since the correction in 5.3 gains only 3 ms per
+  minute. The break is audible anyway. It has happened when the sample time goes back or jumps
+  without the host clock agreeing, or when three time stamps in a row are more than 5 ms away from
+  where the earlier ones lead. A single one is taken as wrong and ignored.
+- The placement uses the output's time stamps smoothed over 1 s, not that of a single callback:
+  its jitter would otherwise stay in the latency for about a minute. Right after the output has
+  started or broken off there are no earlier ones to smooth with.
+- The sound is also placed again when three latencies in a row are implausible: not between 0 and
+  twice the target. With a short target, steps below 5 ms can add up to that.
+
+The reader plays silence while the time line is unusable: there is none, its rate is not the
+output's, its ticks per frame are more than 1000 ppm from nominal, its start lies more than a ring
+in the future, or it was left behind by a driver that has been replaced. It notices the latter
+because the broker lists another client while the start number is still the same.
 
 ### 5.3 Clock
 
 - Rate estimate: least-squares slope over the last 60 s of render time stamps, one per second,
-  used from 30 s on (F-14).
-- Before that: the offset saved for this device and rate, else 0 ppm (F-15).
+  used from 30 s on (F-14). A time stamp more than 2 ms away from where the previous one leads
+  starts the estimate over: a stall inside the window would falsify it by tens of ppm.
+- Before that: the last estimate for this device and rate in this run, else the saved offset, else
+  0 ppm (F-15). Offsets beyond 500 ppm are not used, since the driver would ignore the request. The
+  estimate is saved when it becomes usable and then once a minute.
 - Correction: the measured latency, averaged over each second and smoothed over 10 s, is pulled
-  to the target with a 60 s time constant, by at most 50 ppm (F-17).
+  to the target with a 60 s time constant, by at most 50 ppm (F-17). In a second without a
+  measurement the correction stays. It returns to 0 when the sound is placed again, IO ends, or the
+  output stops.
 - The request is refreshed every second for as long as the router runs, also while the output is
   stopped.
 
@@ -317,7 +349,7 @@ is applied to the output; if the output refuses, both stay as they are.
 ### 5.5 Processing
 
 Rendering is a replaceable processor: 8 channels in, 2 channels out, same frame count, with a
-declared latency. It is called on the render thread under the realtime rules.
+declared latency. It is called on the render thread under the realtime rules, also for silence.
 
 The built-in downmix, with a default gain of 0.5:
 
@@ -327,7 +359,7 @@ R = gain * (FR + 0.707 * (C + Rs + Rrs))        LFE is ignored
 ```
 
 The router then applies volume and mute, with a ramp of about 10 ms on changes, clips to ±1, and
-counts clipped samples (F-11). The physical device's own volume is not touched.
+counts clipped samples (F-11). A sample that is not a number becomes 0 and counts as clipped. The physical device's own volume is not touched.
 
 ### 5.6 Operating modes
 
