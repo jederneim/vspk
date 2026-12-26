@@ -552,7 +552,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
-| Recovery after any event in section 8 | without user action, within 5 s of the cause ending |
+| Recovery after any event in section 8 | without user action, within 5 s of the cause ending; a sleep ends when the system has woken its drivers (F-85) |
 
 The second value for the latency at a start is needed for USB outputs. Their time stamps swing around the
 true line by up to 0.4 ms with a period of seconds (F-73), and the latency of a single start is measured
@@ -571,6 +571,7 @@ frames of the true line. Only the mean over many starts shows this on a device.
   places for code checks and keep a new router out while the flood lasts. Clients that are
   attached keep their memory, so sound that is playing goes on.
 - The margin has been tried only with 512-frame buffers and without CPU load, and after a rate
-  change as little as 13 frames were left (F-42). M4 records the spare frames; M6 tests load.
+  change as little as 13 frames were left once (F-42), though at least 266 in later measurements (F-82).
+  M6 tests load.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of short sounds.
   M5 measures how much; that decides whether a separate device for system sounds is needed.

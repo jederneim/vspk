@@ -11,7 +11,7 @@ deploy and test is in [TESTING.md](TESTING.md).
 | M1 | Broker | done 2026-12-26 |
 | M2 | Driver | done 2026-12-26 |
 | M3 | Router library and CLI, `always` mode | done 2026-12-26 |
-| M4 | Rate following and recovery | planned |
+| M4 | Rate following and recovery | done 2026-12-27 |
 | M5 | `on-demand` and `apps` modes | planned |
 | M6 | One-command test run, endurance, acceptance | planned |
 

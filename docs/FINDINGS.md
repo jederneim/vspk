@@ -382,6 +382,53 @@ From M4, December 2026.
 registered once with the running coreaudiod, and twice with the next one instead of 8 times.
 `devctl` therefore restarts both together.
 
+**F-81 A USB output tells about its new latency before its new rate** (test Mac). In 7 of 10 rate
+changes while idle the router first saw another timing, and found the new rate only when it opened
+the output again. Each change led to one rebuild, not two. The router names what it finds then.
+
+**F-82 Rate changes interrupt the output for 0.04-0.13 s** on the USB DAC (44.1 and 48 kHz) and
+0.02-0.06 s on the VM (48 and 96 kHz), from the stop of the old output to the first callback of the new
+one, 14 changes each. Frames to spare at the first sound after a change while idle, from two
+or three runs with 5 per rate:
+
+| | USB DAC | VM |
+|---|---|---|
+| to 44.1 kHz | 266-742 | |
+| to 48 kHz | 279-759 | 374-672 |
+| to 96 kHz | | 319-767 |
+
+The 13 frames of F-42 did not come again. The VM's output slowed down once as in F-43, to 23 and 47
+callbacks/s for two seconds.
+
+**F-83 Recovery**, from the end of the cause until the router's output plays:
+
+| Cause | Test Mac | VM |
+|---|---|---|
+| Output returns (aggregate), same or other rate, also after the broker had died meanwhile | 0.1 s | 0.1 s |
+| USB DAC unplugged during a sound and plugged in again | 0.1 s | |
+| coreaudiod killed | 1.8 s | 1.4 s |
+| coreaudiod does not answer for 9 s | 0.1 s | 0.2 s |
+| Broker killed | 0.1 s | 0.1 s |
+| Broker of the right version returns | 1.0 s | 0.9 s |
+| Dark wake, then awake | 1.0 s | |
+| 76 s of real sleep during a sound, from the end of the wake (F-85) | 0.1-3.2 s | |
+
+**F-84 A coreaudiod that does not answer no longer stops the control loop** (both, stopped for 9 s
+with `devctl pause-audio`). Status and clock request came every second throughout, the error after
+5 s. One call was waiting on the audio queue all the time, as in F-79.
+
+**F-85 The system itself may take more than 5 s to wake up** (test Mac). The power log's `WakeTime` was 1-2 s
+as a rule and 6.2 s once. The notification that the system has powered on comes 0-3 s after that. The
+router's output plays 0.1 s after the notification, which was 0.1, 0.5 and 3.2 s after the end of the
+wake in three sleeps of 76-80 s.
+
+**F-86 The VM's output skips a cycle now and then.** In 2 of 6 runs of the router's checks 580 and 1072
+frames were missed at once, with no frame late or lost. The system logged "skipping cycle due to
+overload" both times. In the second case a client of the virtual device in another process skipped in
+the same millisecond, so the whole machine had paused; for the first only the router's own entry was
+found. A bare client of the same output saw no skip in 5 min alone and in 7 min beside the router.
+None occurred on the test Mac.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

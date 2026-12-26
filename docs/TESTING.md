@@ -172,6 +172,9 @@ takes twice as long as the one before (F-74). Installing (unless only the broker
 changed) and uninstalling restart it once each, `tests/driver-checks.sh` once more. With `--keep` a live test leaves its build
 installed, and with `--no-install` the next one uses that and restarts nothing.
 
+On the VM a run of `tests/router-live.sh` sometimes fails because of missed frames alone, when the
+machine has paused (F-86). Look for "overload" in the system log at that time, and run it again.
+
 What each machine can show:
 
 | | VM | Test Mac |
