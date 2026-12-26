@@ -1,0 +1,125 @@
+#!/bin/bash
+# SPDX-License-Identifier: BSL-1.0
+#
+# Checks the installed router through a dark wake and through real sleep, on a machine that can do
+# both, with silent sounds. Needs devctl, the staging directory and somebody logged in at the
+# console; restores the power settings. Run by tests/sleep-live.sh as a job of its own.
+#
+#   sleep-checks.sh TOOLS [--output UID] [--asleep SECONDS] [--only dark|deep]
+#
+# --asleep is the time until the scheduled wake (default 70, at least 60).
+set -uo pipefail
+usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+TOOLS=$1
+shift
+output= asleep=70 only=
+while [ $# -gt 1 ]; do
+    case $1 in
+    --output) output=$2 ;;
+    --asleep) asleep=$2 ;;
+    --only) only=$2 ;;
+    *) usage ;;
+    esac
+    shift 2
+done
+[ $# = 0 ] || usage
+. "$TOOLS/checks-lib.sh"
+. "$TOOLS/router-lib.sh"
+
+lines() { wc -l < "$TEMP/sleep.jsonl" | tr -d ' '; }
+now() { /usr/bin/python3 -c 'import time; print(time.time())'; }
+wake_time() { sysctl -n kern.waketime | sed 's/^{ sec = \([0-9]*\), usec = \([0-9]*\).*/\1 \2/' |
+    awk '{ printf "%d.%06d\n", $1, $2 }'; }
+capabilities() { ioreg -r -d 1 -c IOPMrootDomain | sed -n 's/.*"System Capabilities" = //p'; }
+audio_available() { [ $(($(capabilities) & 4)) != 0 ]; }
+no_audio() { ! audio_available; }
+since_mark() { tail -n +$((marked + 1)) "$TEMP/sleep.jsonl"; }
+no_restarts() { since_mark > "$TEMP/out"; ! grep -q '"event":"restart"' "$TEMP/out"; }
+stopped() { since_mark | grep '"event":"state"' | tail -1 | grep -q '"state":"stopped"'; }
+awake_again() { [ "$(wake_time)" != "$woken" ]; }
+sleep_log() {
+    pmset -g log | awk -v from="$1" '$1 " " $2 >= from' |
+        grep -E 'Entering (Sleep|DarkWake) state|Wake from|DarkWake to' | cut -c 1-150 |
+        sed 's/^/     /'
+}
+sound_after() {
+    local from
+    stats "$TEMP/sleep.jsonl" steady 10
+    from=$(lines)
+    tone --seconds 1.6 --gain 0 || fail "a sound"
+    sleep 1.1
+    tail -n +$((from + 1)) "$TEMP/sleep.jsonl" > "$TEMP/part.stats"
+    check "  the next sound is on target" stats_say "$TEMP/part.stats" latency 0
+}
+
+# With TCP keepalive on, as usual, the Mac only goes as far as a dark wake at first.
+check_dark() {
+    local begun
+    begun=$(date '+%Y-%m-%d %H:%M:%S')
+    # In case it falls asleep nevertheless: a scheduled wake outlives the settings.
+    devctl sleep-test 60 180 && devctl restore-power || fail "schedule a wake"
+    marked=$(lines)
+    pmset sleepnow > /dev/null
+    check "going to a dark wake: the router stops its output" eventually 15 stopped
+    check "  system audio is unavailable" eventually 15 no_audio
+    sleep 8
+    check "  no restarts meanwhile" no_restarts
+    if audio_available; then fail "it was still a dark wake"; fi
+    since=$(now)
+    caffeinate -u -t 2 &
+    check "  awake again: it plays" stats_say "$TEMP/sleep.jsonl" recovered "$marked" \
+        --since "$since" --reason "woken up"
+    sleep_log "$begun"
+    sound_after
+}
+
+check_deep() {
+    local begun sound
+    begun=$(date '+%Y-%m-%d %H:%M:%S')
+    start sound "$TONE" --seconds 60 --gain 0
+    sound=$last
+    sleep 2
+    woken=$(wake_time)
+    devctl sleep-test 60 "$asleep" || { fail "sleep-test"; return; }
+    marked=$(lines)
+    pmset sleepnow > /dev/null
+    # This wait stands still while the Mac sleeps.
+    check "real sleep during a sound: the Mac wakes up again" eventually 60 awake_again
+    since=$(wake_time)
+    check "  it plays with the sound" stats_say "$TEMP/sleep.jsonl" recovered "$marked" \
+        --since "$since" --reason "woken up" --playing
+    check "  the output was stopped before" run grep -m 1 '"state":"stopped"' <(since_mark)
+    check "  and built once" [ "$(since_mark | grep -c '"event":"restart"')" = 1 ]
+    caffeinate -u -t 2
+    end "$sound"
+    sleep_log "$begun"
+    check "  it really was asleep" run grep "Entering Sleep state" <(sleep_log "$begun")
+    sound_after
+    devctl restore-power || fail "restore-power"
+}
+
+clean_up() {
+    stop_router
+    [ ! -e "/Library/Application Support/$BASE/devctl-power.txt" ] || devctl restore-power
+    "$VSPK" unconfigure 2> /dev/null
+    mkdir -p "$TOOLS/results"
+    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TOOLS/results"
+    clean_up_checks
+}
+
+main() {
+    stay_awake
+    remember_default_output
+    output=${output:-$default}
+    trap clean_up EXIT
+    devctl reset-state || { fail "reset-state"; exit 1; }
+    client monitor wait-driver 10
+    if pgrep -x smbd > /dev/null; then fail "File Sharing is on; it can prevent sleep"; exit 1; fi
+    start_router sleep || { fail "the router runs"; exit 1; }
+    sleep 3
+    [ "$only" = deep ] || check_dark
+    [ "$only" = dark ] || check_deep
+    exit $failed
+}
+main

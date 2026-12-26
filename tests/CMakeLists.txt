@@ -11,6 +11,17 @@ target_link_libraries(vspk-tone PRIVATE "-framework AudioToolbox" "-framework Co
   "-framework CoreFoundation")
 vspk_sign(vspk-tone "${VSPK_BASE_ID}.test.tone")
 
+# A broker of another protocol version, for recovery-live.sh. It passes for the real one with devctl.
+add_executable(vspk-broker-next "${CMAKE_SOURCE_DIR}/broker/main.c"
+  "${CMAKE_SOURCE_DIR}/broker/checker.c" "${CMAKE_SOURCE_DIR}/broker/policy.c"
+  "${CMAKE_SOURCE_DIR}/broker/requirement.c" "${CMAKE_SOURCE_DIR}/broker/server.c"
+  "${CMAKE_SOURCE_DIR}/broker/state.c")
+target_compile_definitions(vspk-broker-next PRIVATE VSPK_PROTOCOL_VERSION=2u)
+target_include_directories(vspk-broker-next PRIVATE "${CMAKE_SOURCE_DIR}/broker")
+target_link_libraries(vspk-broker-next PRIVATE vspk-protocol
+  "-framework CoreFoundation" "-framework Security" bsm)
+vspk_sign(vspk-broker-next "${VSPK_BASE_ID}.broker")
+
 add_test(NAME analyze_wav COMMAND /usr/bin/python3
   "${CMAKE_CURRENT_SOURCE_DIR}/analyze_wav_test.py")
 

@@ -8,6 +8,17 @@
     router_stats.py FILE count EVENT                print how many such events there are
     router_stats.py FILE counters                   print the counters at the end
 
+While the router runs; N is the number of lines the file had before the event:
+
+    router_stats.py FILE recovered N --since T [--reason TEXT] [--playing] [--limit S]
+                                                    wait until the output has been built anew and
+                                                    plays, with a sound if --playing; T is when the
+                                                    cause ended, in seconds since 1970
+    router_stats.py FILE steady SECONDS             wait up to SECONDS until callbacks come at the
+                                                    usual rate for 2 s (F-43)
+    router_stats.py FILE spare N                    the first sound after each change of the output
+    router_stats.py FILE quiet N SECONDS            the status has come every second for that long
+
 A start is on target if its first one-second mean is within 2 frames. The time stamps of some
 outputs wander by more than that (F-73). With --wander, each start may be off by N frames, and their
 mean by N / 4.
@@ -17,6 +28,7 @@ Prints what it found and exits 1 if that is not good enough. Needs only the stan
 import argparse
 import json
 import sys
+import time
 
 FRAME_COUNTERS = ("late", "lost", "missed", "skipped")
 MAX_START_ERROR = 2  # frames
@@ -103,13 +115,108 @@ def judge_latency(records, seconds):
     return int(abs(worst) / rate > MAX_ERROR or span < seconds)
 
 
+def follow(path, after, seconds):
+    """Yields the records after that many lines as they come, for that long, then None."""
+    end = time.time() + seconds
+    with open(path, encoding="utf-8") as file:
+        for _ in range(after):
+            file.readline()
+        part = ""
+        while True:
+            part += file.readline()
+            if part.endswith("\n"):
+                yield json.loads(part)
+                part = ""
+            elif time.time() > end:
+                yield None
+                return
+            else:
+                time.sleep(0.01)
+
+
+def wait_recovered(path, after, since, reason, playing, limit):
+    built = None
+    for record in follow(path, after, max(since + limit - time.time(), 0) + 5):
+        if record is None:
+            break
+        if record["event"] == "restart" and reason in record["message"]:
+            built = time.time() - since, record
+        if not built or record["state"] != "running" or playing and not record["playing"]:
+            continue
+        took = time.time() - since
+        # Without a sound the event itself says that the output plays.
+        took = took if playing else built[0]
+        print("%s: %.2f s, output %d Hz, target %d%s" % (
+            built[1]["message"], built[0], record["rate"], record["target"],
+            ", sound seen %.2f s" % took if playing else ""))
+        return int(built[0] > limit or took > limit + 1)  # the status comes once a second
+    print("not recovered: " + ("no sound" if built else "no restart of the output"))
+    return 1
+
+
+def wait_steady(path, seconds):
+    last, good, begun = None, 0, time.time()
+    for record in follow(path, len(read(path)), seconds):
+        if record is None:
+            break
+        if record["event"] != "status":
+            continue
+        if last and record["rate"] and record["rate"] == last["rate"]:
+            wanted = record["rate"] / record["buffer"] * (record["time"] - last["time"])
+            normal = abs(record["callbacks"] - last["callbacks"] - wanted) <= max(3, wanted * 0.05)
+            good = good + 1 if normal else 0
+            if good == 2:
+                print("steady after %.1f s" % (time.time() - begun))
+                return 0
+        last = record
+    print("the output does not call back at its usual rate")
+    return 1
+
+
+def show_spare(records, after):
+    found = {}
+    wait = False
+    for record in records[after:]:
+        if record["event"] == "restart":
+            wait = True
+        elif record["event"] == "start" and wait:
+            found.setdefault(record["rate"], []).append(record["spare"])
+            wait = False
+    for rate, spares in sorted(found.items()):
+        print("%d Hz: %d first sounds after a change, spare %d to %d frames: %s" % (
+            rate, len(spares), min(spares), max(spares), " ".join(map(str, spares))))
+    return int(not found or min(min(s) for s in found.values()) < 0)
+
+
+def judge_quiet(records, after, seconds):
+    times = [r["time"] for r in records[after:] if r["event"] == "status"]
+    if len(times) < 2 or times[-1] - times[0] < seconds - 2:
+        print("%d status records" % len(times))
+        return 1
+    longest = max(b - a for a, b in zip(times, times[1:]))
+    print("status every second for %.0f s, the longest pause %.2f s" % (times[-1] - times[0],
+                                                                        longest))
+    return int(longest > 1.5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("file")
-    parser.add_argument("what", choices=["starts", "latency", "count", "counters"])
+    parser.add_argument("what", choices=["starts", "latency", "count", "counters", "recovered",
+                                         "steady", "spare", "quiet"])
     parser.add_argument("value", nargs="?")
+    parser.add_argument("seconds", nargs="?", type=float)
+    parser.add_argument("--since", type=float)
+    parser.add_argument("--reason", default="")
+    parser.add_argument("--playing", action="store_true")
+    parser.add_argument("--limit", type=float, default=5)
     parser.add_argument("--wander", type=float, default=0)
     options = parser.parse_args()
+    if options.what == "recovered":
+        return wait_recovered(options.file, int(options.value), options.since, options.reason,
+                              options.playing, options.limit)
+    if options.what == "steady":
+        return wait_steady(options.file, float(options.value))
     records = read(options.file)
     if not records:
         print("no statistics")
@@ -118,6 +225,10 @@ def main():
         return judge_starts(records, int(options.value), options.wander)
     if options.what == "latency":
         return judge_latency(records, float(options.value))
+    if options.what == "spare":
+        return show_spare(records, int(options.value))
+    if options.what == "quiet":
+        return judge_quiet(records, int(options.value), options.seconds)
     if options.what == "count":
         print(sum(r["event"] == options.value for r in records))
     else:

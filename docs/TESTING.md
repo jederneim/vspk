@@ -126,7 +126,7 @@ The router and the CLI have two kinds of tests:
 
 - `router/tests` tests the library in virtual time (`loop_test`, `spec_*`), part by part, and the
   whole router against a real broker under another service name and a simulated output
-  (`router_test`, also under ThreadSanitizer); then the C API from C and from Swift. `cli/tests`
+  (`router_test`, and `recovery_test` for the events of SPEC 8, also under ThreadSanitizer); then the C API from C and from Swift. `cli/tests`
   tests the options, the statistics and the WAV files. None of them starts IO on a device.
 - `tests/router-live.sh` installs the build on both machines, runs `tests/router-checks.sh` on their
   default outputs and uninstalls again. Arguments after `--` go to the checks; `--output UID` chooses
@@ -144,6 +144,28 @@ a single second. A start then counts as on target within that swing, if the mean
 within a quarter of it. How exactly starts are placed on such an output is tested by simulation, with
 the swing that was measured.
 
+Recovery (SPEC 8) has three live tests of its own:
+
+- `tests/recovery-live.sh` changes the output's rate, idle and during sounds, from outside and by a
+  client; removes and returns the output; restarts coreaudiod and makes it pause; kills router and
+  broker; and installs a broker of another protocol version (`vspk-broker-next`) for a while. For
+  the removal, `vspk-tone --wrap` puts the output into an aggregate device, which comes and goes
+  like a device that is unplugged. It takes about five minutes; `--only` selects parts. The
+  output must have the rate `--rate` and offer `--other`.
+- `tests/sleep-live.sh` puts the test Mac into a dark wake and into real sleep. The checks run
+  there as a job of their own, because the connection does not survive the sleep. It takes about four
+  minutes.
+- `tests/live.sh unplug --remote` needs somebody at the test Mac, who unplugs the output when the
+  script says so and plugs it in again.
+
+```
+tests/recovery-live.sh --local -- --output AVIODevice --other 96000
+tests/recovery-live.sh --remote -- --rate 44100 --other 48000 --wander 20
+```
+
+What no live test produces, because no device here does it: an output that refuses a rate, and a jump
+in a client's sample time. Unit tests cover both.
+
 Deployments restart coreaudiod. Leave some minutes between many of them, and run nothing heavy,
 such as the sanitizer tests, at the same time. On macOS 27.3 each restart by other means than `devctl`
 takes twice as long as the one before (F-74). Installing (unless only the broker or the CLI has
@@ -157,7 +179,7 @@ What each machine can show:
 | Clock drift | no, output runs on the host's clock (F-12) | yes, with a USB DAC |
 | Output with input stream, microphone prompt | yes | no |
 | Behavior of a current macOS (F-20) | yes | no |
-| Real sleep and unplugging | no | yes |
+| Real sleep, dark wake and unplugging | no | yes |
 
 ## 4. Rules for hardware tests
 

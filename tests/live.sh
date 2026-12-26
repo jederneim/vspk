@@ -36,10 +36,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-cmake --build "$BUILD_DIR" --target stage vspk-tone > /dev/null || exit 1
+cmake --build "$BUILD_DIR" --target stage vspk-tone vspk-broker-next > /dev/null || exit 1
 tools=$(mktemp -d) || exit 1
 trap 'rm -rf "$tools"' EXIT
-cp "$BUILD_DIR/tests/vspk-tone" "$ROOT"/tests/{analyze_wav.py,router_stats.py,checks-lib.sh} \
+cp "$BUILD_DIR/tests/vspk-tone" "$BUILD_DIR/tests/vspk-broker-next" \
+    "$ROOT"/tests/{analyze_wav.py,router_stats.py,checks-lib.sh,router-lib.sh} \
     "$ROOT/tests/$name-checks.sh" "$tools"
 arguments=$([ $# = 0 ] || printf ' %q' "$@")
 

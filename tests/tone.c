@@ -24,6 +24,8 @@ static const char usage_text[] =
     "       vspk-tone [--device UID] --set-rate HZ | --set-volume V | --set-mute 0|1\n"
     "       vspk-tone --default              print the UID of the default output\n"
     "       vspk-tone [--device UID] --set-default\n"
+    "       vspk-tone --device UID --wrap NEW_UID     make an aggregate that holds only the device\n"
+    "       vspk-tone --device UID --unwrap 1         destroy that aggregate\n"
     "Without a layout, N client channels (default 2) go to the first N device channels.\n"
     "Layouts: stereo mpeg51a mpeg51d mpeg71c wave71\n"
     "Exit code: 0 success, 1 failed, 2 usage, 5 device not found.\n";
@@ -190,6 +192,49 @@ static void set_rate(AudioObjectID device, Float64 rate) {
     printf("rate=%.0f after %.0f ms\n", get_rate(device), (now() - start) * 1000);
 }
 
+// ---- Aggregates. Making and destroying one looks to everybody like a device that comes and goes.
+
+#define WRAP_PREFIX "io.github.jederneim.vspk.test."
+
+static void wrap(const char *member_uid, const char *new_uid) {
+    if (strncmp(new_uid, WRAP_PREFIX, strlen(WRAP_PREFIX))) {
+        fputs("the new UID must begin with " WRAP_PREFIX "\n", stderr);
+        exit(2);
+    }
+    CFStringRef member = CFStringCreateWithCString(NULL, member_uid, kCFStringEncodingUTF8);
+    CFStringRef uid = CFStringCreateWithCString(NULL, new_uid, kCFStringEncodingUTF8);
+    const void *key = CFSTR(kAudioSubDeviceUIDKey), *value = member;
+    CFDictionaryRef sub_device =
+        CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks,
+                           &kCFTypeDictionaryValueCallBacks);
+    const void *list = sub_device;
+    CFArrayRef members = CFArrayCreate(NULL, &list, 1, &kCFTypeArrayCallBacks);
+    const void *keys[] = {CFSTR(kAudioAggregateDeviceUIDKey), CFSTR(kAudioAggregateDeviceNameKey),
+                          CFSTR(kAudioAggregateDeviceSubDeviceListKey),
+                          CFSTR(kAudioAggregateDeviceMainSubDeviceKey)};
+    const void *values[] = {uid, CFSTR("vspk test output"), members, member};
+    CFDictionaryRef description =
+        CFDictionaryCreate(NULL, keys, values, 4, &kCFTypeDictionaryKeyCallBacks,
+                           &kCFTypeDictionaryValueCallBacks);
+    AudioObjectID made = kAudioObjectUnknown;
+    check("make the aggregate", AudioHardwareCreateAggregateDevice(description, &made));
+    CFRelease(description);
+    CFRelease(members);
+    CFRelease(sub_device);
+    CFRelease(uid);
+    CFRelease(member);
+    exit(wait_for_presence(new_uid, true, 5));
+}
+
+static void unwrap(const char *uid, AudioObjectID device) {
+    if (strncmp(uid, WRAP_PREFIX, strlen(WRAP_PREFIX))) {
+        fputs("not an aggregate of this program\n", stderr);
+        exit(2);
+    }
+    check("destroy the aggregate", AudioHardwareDestroyAggregateDevice(device));
+    exit(wait_for_presence(uid, false, 5));
+}
+
 // ---- Tones
 
 static struct {
@@ -293,7 +338,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(*a, "--seconds")) seconds = number(*++a, 0, 3600);
         else if (!strcmp(*a, "--show") || !strcmp(*a, "--default") || !strcmp(*a, "--set-default"))
             action = *a;
-        else if (!strncmp(*a, "--set-", 6) || !strncmp(*a, "--wait-", 7)) {
+        else if (!strcmp(*a, "--wrap") || !strcmp(*a, "--unwrap")) {
+            action = *a;
+            value = *++a;
+        } else if (!strncmp(*a, "--set-", 6) || !strncmp(*a, "--wait-", 7)) {
             action = *a;
             value = *++a;
         } else usage();
@@ -332,6 +380,10 @@ int main(int argc, char **argv) {
         check("set the default", AudioObjectSetPropertyData(kAudioObjectSystemObject,
                                                             &default_output, 0, NULL,
                                                             sizeof device, &device));
+    } else if (!strcmp(action, "--wrap")) {
+        wrap(uid, value);
+    } else if (!strcmp(action, "--unwrap")) {
+        unwrap(uid, device);
     } else if (!strcmp(action, "--set-rate")) {
         set_rate(device, number(value, 1, 1e6));
     } else if (!strcmp(action, "--set-volume")) {
