@@ -20,4 +20,22 @@ if(VSPK_HAS_FUNCTION_EFFECTS)
   target_compile_options(vspk-router-core PUBLIC -Wfunction-effects)
 endif()
 
+# The whole library. One archive holds everything, for users without CMake; include/ has its C API
+# and the module map for Swift.
+add_library(vspk-router STATIC
+  src/api.cpp
+  src/broker_link.cpp
+  src/core_audio.cpp
+  src/monitor.cpp
+  src/offset_file.cpp
+  src/router.cpp
+  $<TARGET_OBJECTS:vspk-router-core>)
+set_target_properties(vspk-router PROPERTIES OUTPUT_NAME vspkrouter)
+target_include_directories(vspk-router PUBLIC include PRIVATE src)
+target_link_libraries(vspk-router PRIVATE vspk-protocol PUBLIC
+  "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation" "-framework IOKit")
+if(VSPK_HAS_FUNCTION_EFFECTS)
+  target_compile_options(vspk-router PRIVATE -Wfunction-effects)
+endif()
+
 add_subdirectory(tests)

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: BSL-1.0
+//
+// ThreadSanitizer follows mmap but not mach_vm_map. When the shared memory gets an address that a
+// freed buffer had before, it reports the old accesses as a race. The build of router_test for it
+// therefore calls this instead of mach_vm_map (see CMakeLists.txt): it maps the memory over a
+// region from mmap, whose history has been cleared. No report is suppressed.
+#undef mach_vm_map
+
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <sys/mman.h>
+
+kern_return_t vspk_tsan_vm_map(vm_map_t task, mach_vm_address_t *address, mach_vm_size_t size,
+                               mach_vm_offset_t mask, int flags, mem_entry_name_port_t object,
+                               memory_object_offset_t offset, boolean_t copy, vm_prot_t protection,
+                               vm_prot_t max_protection, vm_inherit_t inheritance);
+
+kern_return_t vspk_tsan_vm_map(vm_map_t task, mach_vm_address_t *address, mach_vm_size_t size,
+                               mach_vm_offset_t mask, int flags, mem_entry_name_port_t object,
+                               memory_object_offset_t offset, boolean_t copy, vm_prot_t protection,
+                               vm_prot_t max_protection, vm_inherit_t inheritance) {
+    void *const region = mmap(NULL, size, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (region == MAP_FAILED) return KERN_NO_SPACE;
+    *address = (mach_vm_address_t)region;
+    flags = (flags & ~VM_FLAGS_ANYWHERE) | VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE;
+    const kern_return_t kr = mach_vm_map(task, address, size, mask, flags, object, offset, copy,
+                                         protection, max_protection, inheritance);
+    if (kr != KERN_SUCCESS) munmap(region, size);
+    return kr;
+}

@@ -284,12 +284,19 @@ router plays it.
 - While the chosen output is missing the router waits, and resumes when it returns. It never
   switches to another device by itself.
 - Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30).
+- Every change of the output (another rate or ID, a stall, new shared memory) leads to the same
+  step: the output is built anew and the target computed again. The router looks at the output's
+  ID and rate once a second.
+- Starting the router fails if the output does not exist at that moment. Only a running router
+  waits for it.
+- Offers the rates that the output names, the usual ones within its ranges, and always the current
+  one.
 
 ### 5.2 Latency
 
 ```
 target   = 2 x output IO buffer + output safety offset + margin (default 256 frames)
-reported = target + processor latency + output device latency
+reported = target + processor latency + output device latency + latency of its first stream
 ```
 
 The target is fixed for a device, rate and buffer size, and does not depend on when a sound
@@ -340,6 +347,10 @@ because the broker lists another client while the start number is still the same
 - The request is refreshed every second for as long as the router runs, also while the output is
   stopped.
 
+- `rate-offsets.plist` is a property list with `Version` (1) and `Offsets`, a dictionary from device
+  UID to a dictionary from the nominal rate (a string) to ppm (a number). It is replaced as a whole.
+  One that cannot be read counts as empty.
+
 ### 5.4 Rate changes
 
 When the output's rate changes, the router rebuilds its output at the new rate, waits until it
@@ -388,29 +399,33 @@ counts clipped samples (F-11). A sample that is not a number becomes 0 and count
 
 ### 5.7 C API
 
-Opaque handle, plain C types, no exceptions across the boundary. Structs that may grow start
-with their size. Sketch; M3 fixes the details:
+The header `vspk/router.h` is the reference; the module map next to it makes it the Swift module
+`VspkRouter`. The library is one static archive, `libvspkrouter.a`.
 
-```c
-typedef struct vspk_router vspk_router;
-typedef enum { VSPK_MODE_ALWAYS, VSPK_MODE_ON_DEMAND, VSPK_MODE_APPS } vspk_mode;
+- Opaque handles, plain C types, no exceptions across the boundary. Structs that may grow start
+  with their size: the library fills in as much as the caller's version has, and refuses a
+  configuration larger than its own.
+- `vspk_router_create` takes a copy of the configuration (output, mode, margin, gain, callbacks),
+  `_start` attaches, starts the output, waits up to 2 s until it plays and only then publishes the
+  rates and the latency. If the output does not play by then, `_start` still succeeds, and the
+  configuration is published as soon as it plays. If `_start` fails the router is stopped. `_stop`
+  leaves the virtual device configured, `_destroy` ends all callbacks.
+- `vspk_router_set_output` works at any time, `_set_processor` only while stopped. The modes other
+  than `always` are refused as unsupported until M5.
+- `vspk_router_get_status` gives a snapshot. Events (status once a second, state changes, starts of
+  sounds, rebuilt outputs, errors) and the final two channels, if asked for, arrive through
+  callbacks on a serial queue of the library's own. They may call the router's functions, except
+  `_destroy`. Audio that a slow callback leaves waiting for more than 4 s is dropped and counted.
+- `vspk_list_outputs` lists what a router can use, `vspk_unconfigure` hides the virtual device,
+  and `vspk_monitor_open`, `_get_status` and `_read` look at the shared memory and at the ring's
+  audio without a router's role.
+- Two settings hold for the whole process: the audio system delivers its notifications on a thread
+  of its own instead of the main run loop, and sleep is allowed while audio runs (5.6).
 
-vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **out);
-vspk_result vspk_router_start(vspk_router *);     // attach, configure, run
-void        vspk_router_stop(vspk_router *);      // stays configured
-void        vspk_router_destroy(vspk_router *);
-
-vspk_result vspk_router_set_output(vspk_router *, const char *device_uid);
-vspk_result vspk_router_set_mode(vspk_router *, vspk_mode, const char *const *bundle_ids, size_t count);
-vspk_result vspk_router_set_processor(vspk_router *, const vspk_processor *);  // only while stopped
-void        vspk_router_get_status(vspk_router *, vspk_status *);
-
-vspk_result vspk_unconfigure(void);               // hides the virtual device
-vspk_result vspk_list_outputs(vspk_output_callback, void *context);
-vspk_result vspk_monitor_open(vspk_monitor **out); // read-only: status and recording
-```
-
-Events (state changes, errors) arrive through a callback on the library's own serial queue.
+One serial queue owns the router's state: the public functions, the broker's events and the
+one-second loop run on it. The render callback shares with it only the renderer and the recording
+queue, which change only while no callback can run. The library ensures this itself, with a count
+of running callbacks, because the audio system does not promise it.
 
 ### 5.8 Process and permissions
 

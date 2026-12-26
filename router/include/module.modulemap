@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: BSL-1.0
+module VspkRouter {
+  header "vspk/router.h"
+  link "vspkrouter"
+  link "c++"
+  link framework "AudioToolbox"
+  link framework "CoreAudio"
+  link framework "CoreFoundation"
+  link framework "IOKit"
+  export *
+}
