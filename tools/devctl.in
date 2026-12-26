@@ -1,0 +1,344 @@
+#!/bin/bash -p
+# SPDX-License-Identifier: BSL-1.0
+#
+# vspk development wrapper: the only command that sudo runs without a password on a test
+# machine (docs/TESTING.md 1). tools/devctl-setup.sh fills in the staging directory and installs
+# it. It prevents accidents, not attacks: its user decides what gets installed as root.
+#
+# Increase VERSION with every change; tools/deploy.sh compares it with the installed one.
+VERSION=1
+STAGING='@STAGING@'
+
+# Ignore the caller's environment. (-p already ignores BASH_ENV and inherited functions.)
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+for name in $(compgen -e); do
+    [ "$name" = PATH ] || unset "$name"
+done
+export PATH LC_ALL=C
+set -euo pipefail
+umask 022
+cd /
+
+BASE=io.github.jederneim.vspk
+LABEL=$BASE.broker
+DRIVER=/Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver
+TOOLS=/Library/PrivilegedHelperTools
+BROKER=$TOOLS/$LABEL
+JOB=/Library/LaunchDaemons/$LABEL.plist
+SUPPORT="/Library/Application Support/$BASE"
+REQUIREMENT=$SUPPORT/router.req
+STATE=$SUPPORT/state.plist
+POWER=$SUPPORT/devctl-power.txt
+ARCHS="arm64 x86_64"
+
+# A lost connection or a closed pipe must not stop the work half way: output errors are ignored,
+# and uninterrupted() is called before the first change.
+say() { echo "devctl: $*" 2>/dev/null || true; }
+die() { echo "devctl: error: $*" >&2 || true; exit 1; }
+uninterrupted() { trap '' HUP INT TERM; }
+trap '' PIPE
+
+# Also true for a dangling symlink.
+present() { [ -e "$1" ] || [ -L "$1" ]; }
+
+# Runs a function and goes on if it fails. Not "function || failed=1", which would make the
+# function itself ignore errors.
+failed=0
+attempt() {
+    local status
+    set +e
+    (set -e; "$@")
+    status=$?
+    set -e
+    [ $status = 0 ] || failed=1
+}
+
+# ---- Checks on staged code. All of them work on a root-owned copy.
+
+# plist_is FILE KEY VALUE
+plist_is() {
+    [ "$(/usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null)" = "$3" ] ||
+        die "$(basename "$1"): $2 is not $3"
+}
+
+# check_code PATH IDENTIFIER: sealed, universal, right identifier in every architecture, and
+# not debuggable.
+check_code() {
+    local path=$1 name info arch entitlements found
+    name=$(basename "$path")
+    codesign --verify --strict --all-architectures "$path" || die "$name: bad signature"
+    info=$(codesign -dvv "$path" 2>&1) || die "$name: cannot read the signature"
+    # "Format=... Mach-O universal (x86_64 arm64)"
+    found=$(sed -n 's/^Format=.*Mach-O universal (\(.*\))$/\1/p' <<< "$info" |
+        tr ' ' '\n' | sort | paste -sd ' ' -)
+    [ "$found" = "$ARCHS" ] || die "$name: not a universal binary of $ARCHS"
+    for arch in $ARCHS; do
+        info=$(codesign -dvv --arch "$arch" "$path" 2>&1) || die "$name: no $arch signature"
+        grep -qxF "Identifier=$2" <<< "$info" || die "$name ($arch): identifier is not $2"
+        entitlements=$(codesign -d --arch "$arch" --entitlements - --xml "$path" 2>/dev/null) ||
+            die "$name ($arch): cannot read the entitlements"
+        if grep -q get-task-allow <<< "$entitlements"; then
+            die "$name ($arch): signed with get-task-allow"
+        fi
+    done
+}
+
+# Prints a requirement that matches exactly the given binaries, in every architecture.
+requirement_for() {
+    local path arch hash requirement=
+    for path in "$@"; do
+        for arch in $ARCHS; do
+            hash=$(codesign -dvvv --arch "$arch" "$path" 2>&1 | sed -n 's/^CDHash=//p') || hash=
+            [[ $hash =~ ^[0-9a-f]{40}$ ]] || die "$(basename "$path") ($arch): no code hash"
+            requirement+="${requirement:+ or }cdhash H\"$hash\""
+        done
+    done
+    echo "$requirement"
+}
+
+# ---- Services
+
+broker_loaded() { launchctl print "system/$LABEL" > /dev/null 2>&1; }
+
+broker_unload() {
+    broker_loaded || return 0
+    launchctl bootout "system/$LABEL" 2>/dev/null || true
+    # bootout may return before the job is gone, and loading it again fails until then.
+    local i
+    for i in {1..50}; do
+        broker_loaded || { say "unloaded $LABEL"; return 0; }
+        sleep 0.2
+    done
+    die "$LABEL does not unload"
+}
+
+broker_load() {
+    local i
+    for i in {1..5}; do
+        if launchctl bootstrap system "$JOB"; then say "loaded $LABEL"; return 0; fi
+        sleep 1
+    done
+    die "cannot load $JOB"
+}
+
+restart_audio() {
+    # Not running is fine: launchd is starting it, perhaps after a crash.
+    if killall -9 coreaudiod 2>/dev/null; then
+        say "restarted coreaudiod"
+    elif pgrep -x coreaudiod > /dev/null; then
+        die "cannot restart coreaudiod"
+    else
+        say "coreaudiod was not running; launchd starts it"
+    fi
+}
+
+# ---- Subcommands
+
+TEMP=
+cleanup() { [ -z "$TEMP" ] || rm -rf "$TEMP"; }
+trap cleanup EXIT
+
+install_all() {
+    TEMP=$(mktemp -d /private/var/tmp/vspk-devctl.XXXXXXXX)
+    local copy=$TEMP/stage entry name odd
+
+    # -P copies symlinks as such, also STAGING itself, so that they are found below. Neither
+    # owners nor flags, attributes or set-ID bits are copied.
+    cp -RPX "$STAGING" "$copy" || die "cannot copy $STAGING"
+    [ -d "$copy" ] && [ ! -L "$copy" ] || die "$STAGING is not a directory"
+    odd=$(find "$copy" ! -type f ! -type d)
+    [ -z "$odd" ] || die "neither file nor directory in the staging directory: $odd"
+    chown -R root:wheel "$copy"
+    chmod -R u=rwX,go=rX "$copy"
+    for entry in "$copy"/* "$copy"/.[!.]* "$copy"/..?*; do
+        [ -e "$entry" ] || continue
+        name=$(basename "$entry")
+        case $name in
+        VirtualSpeakers.driver) [ -d "$entry" ] || die "$name: not a directory" ;;
+        "$LABEL" | "$LABEL.plist" | vspk | vspk-testclient)
+            [ -f "$entry" ] || die "$name: not a file" ;;
+        *) die "unexpected file in the staging directory: $name" ;;
+        esac
+    done
+
+    local info=$copy/VirtualSpeakers.driver/Contents/Info.plist
+    plist_is "$info" CFBundleIdentifier "$BASE.driver"
+    plist_is "$info" CFBundleExecutable VirtualSpeakers
+    check_code "$copy/VirtualSpeakers.driver" "$BASE.driver"
+    # check_code sees only the main executable, so there must not be any other code.
+    while IFS= read -r -d '' entry; do
+        [ "$entry" != "$copy/VirtualSpeakers.driver/Contents/MacOS/VirtualSpeakers" ] || continue
+        if [[ $(file -b "$entry") == *Mach-O* ]]; then
+            die "VirtualSpeakers.driver: unexpected code: $(basename "$entry")"
+        fi
+    done < <(find "$copy/VirtualSpeakers.driver" -type f -print0)
+    check_code "$copy/$LABEL" "$LABEL"
+    check_code "$copy/vspk" "$BASE.cli"
+    check_code "$copy/vspk-testclient" "$BASE.testclient"
+    plutil -lint -s "$copy/$LABEL.plist" || die "$LABEL.plist: not a property list"
+    plist_is "$copy/$LABEL.plist" Label "$LABEL"
+    plist_is "$copy/$LABEL.plist" ProgramArguments:0 "$BROKER"
+    if /usr/libexec/PlistBuddy -c "Print :Program" "$copy/$LABEL.plist" > /dev/null 2>&1; then
+        die "$LABEL.plist: Program is not allowed"
+    fi
+    chmod 755 "$copy/$LABEL"
+
+    requirement_for "$copy/vspk" "$copy/vspk-testclient" > "$TEMP/router.req"
+    chmod 644 "$TEMP/router.req"
+    for name in vspk vspk-testclient; do
+        codesign --verify --all-architectures -R "$TEMP/router.req" "$copy/$name" ||
+            die "$name does not satisfy the generated requirement"
+    done
+    say "checked $STAGING"
+
+    # Nothing outside TEMP has changed so far.
+    uninterrupted
+    broker_unload
+    for entry in "$(dirname "$DRIVER")" "$SUPPORT"; do
+        [ -d "$entry" ] || install -d -o root -g wheel -m 755 "$entry"
+    done
+    rm -rf "$DRIVER"
+    mv "$copy/VirtualSpeakers.driver" "$DRIVER"
+    say "installed $DRIVER"
+    mv -f "$copy/$LABEL" "$BROKER"
+    say "installed $BROKER"
+    mv -f "$TEMP/router.req" "$REQUIREMENT"
+    say "installed $REQUIREMENT"
+    mv -f "$copy/$LABEL.plist" "$JOB"
+    say "installed $JOB"
+    attempt broker_load
+    restart_audio
+    [ $failed = 0 ] || exit 1
+}
+
+remove() {
+    present "$1" || return 0
+    rm -rf "$1"
+    say "removed $1"
+}
+
+uninstall_all() {
+    # Every step runs, whatever happens to the others. The driver goes first: without it audio
+    # works again.
+    uninterrupted
+    attempt remove "$DRIVER"
+    attempt restart_audio
+    attempt broker_unload
+    attempt remove "$JOB"
+    attempt remove "$BROKER"
+    [ ! -e "$POWER" ] || attempt power_restore
+    if [ -e "$POWER" ]; then
+        say "keeping $POWER: not all power settings could be restored"
+        attempt remove "$REQUIREMENT"
+        attempt remove "$STATE"
+    else
+        attempt remove "$SUPPORT"
+    fi
+    [ $failed = 0 ] || die "not everything could be removed"
+}
+
+restart_broker() {
+    broker_loaded || die "$LABEL is not loaded"
+    if launchctl kill SIGKILL "system/$LABEL" 2>/dev/null; then
+        say "killed $LABEL"
+    else
+        say "$LABEL was not running"
+    fi
+}
+
+reset_state() {
+    broker_loaded || die "$LABEL is not loaded"
+    uninterrupted
+    # Unloaded meanwhile, so that no client can start it before the state is gone.
+    broker_unload
+    rm -f "$STATE"
+    say "removed $STATE"
+    broker_load
+}
+
+# number_in VALUE MIN MAX: a plain decimal number in the range
+number_in() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+
+# Prints "-c sleep 1" and so on for the settings that sleep_test changes: -c for AC power, -b
+# for battery, -u for UPS. Not every Mac has all of them.
+power_read() {
+    pmset -g custom | awk '
+        /^AC Power:/      { source = "-c"; next }
+        /^Battery Power:/ { source = "-b"; next }
+        /^UPS Power:/     { source = "-u"; next }
+        /^[^ ]/           { source = ""; next }
+        source != "" && ($1 == "sleep" || $1 == "tcpkeepalive" || $1 == "powernap") &&
+            $2 ~ /^[0-9]+$/ { print source, $1, $2 }'
+}
+
+sleep_test() {
+    local minutes=$1 wake=$2 source key value
+    uninterrupted
+    if [ -e "$POWER" ]; then
+        say "keeping the settings saved earlier in $POWER"
+    else
+        value=$(power_read) && [ -n "$value" ] || die "cannot read the power settings"
+        [ -d "$SUPPORT" ] || install -d -o root -g wheel -m 755 "$SUPPORT"
+        echo "$value" > "$POWER"
+        say "saved the power settings to $POWER"
+    fi
+    # First the wake: without it a remote Mac would sleep until somebody comes.
+    pmset relative wake "$wake"
+    say "scheduled a wake about $wake s after the Mac falls asleep"
+    while read -r source key value; do
+        if [ "$key" = sleep ]; then value=$minutes; else value=0; fi
+        pmset "$source" "$key" "$value"
+        say "set $source $key $value"
+    done < "$POWER"
+}
+
+power_restore() {
+    [ -e "$POWER" ] || die "no saved power settings"
+    local source key value complete=1
+    while read -r source key value; do
+        if pmset "$source" "$key" "$value"; then
+            say "set $source $key $value"
+        else
+            complete=0
+        fi
+    done < "$POWER"
+    [ $complete = 1 ] || die "cannot restore all power settings; they stay in $POWER"
+    rm -f "$POWER"
+    # Only there for the saved settings if nothing is installed.
+    rmdir "$SUPPORT" 2>/dev/null || true
+    say "restored the power settings"
+}
+
+usage() {
+    cat >&2 << 'EOF'
+usage: devctl install | uninstall | restart-audio | restart-broker | reset-state
+       devctl sleep-test MINUTES WAKE     (1-60 min, 60-3600 s)
+       devctl restore-power | version
+EOF
+    exit 2
+}
+
+command=${1:-}
+case $command in
+install | uninstall | restart-audio | restart-broker | reset-state | restore-power | version)
+    [ $# -eq 1 ] || usage ;;
+sleep-test)
+    [ $# -eq 3 ] && number_in "$2" 1 60 && number_in "$3" 60 3600 || usage ;;
+*) usage ;;
+esac
+
+if [ "$command" = version ]; then
+    echo "$VERSION"
+    exit 0
+fi
+[ "$(id -u)" = 0 ] || die "must run as root"
+
+case $command in
+install) install_all ;;
+uninstall) uninstall_all ;;
+restart-audio) restart_audio ;;
+restart-broker) restart_broker ;;
+reset-state) reset_state ;;
+sleep-test) sleep_test "$2" "$3" ;;
+restore-power) power_restore ;;
+esac

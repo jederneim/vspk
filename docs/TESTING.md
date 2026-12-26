@@ -31,40 +31,51 @@ contains one.
 | `restore-power` | Restore the saved power settings |
 | `version` | Print the wrapper's version |
 
+The saved power settings are in `devctl-power.txt` next to `router.req`. `uninstall` restores
+them if they are still there. A scheduled wake cannot be cancelled.
+
 Rules for the wrapper:
 
 - `install` creates missing system directories owned by root; `/Library/Audio/Plug-Ins/HAL` may
   not exist. It refuses executables signed with `get-task-allow`.
 - No other arguments, no paths, no environment: it sets its own `PATH` and ignores the rest.
-- The staging directory is fixed at setup time to one path in the user's home. Its content is
+- The staging directory is fixed at setup time to one path in the user's home,
+  `~/.vspk-staging`. It holds exactly the driver bundle, the broker, its job, the CLI and the
+  test client. Its content is
   copied to a root-owned temporary directory first; symlinks are refused, and names, bundle IDs
   and signing identifiers are checked on the copy.
 - `router.req` is generated from the staged CLI and test client, listing the code directory hash
   of **every architecture** in them (SPEC 6).
 - The only files it changes are those in SPEC 2.1 and its own saved power settings. Other
   drivers are left alone.
-- It prints what it did and exits nonzero on the first failure.
+- It prints what it did and exits nonzero on the first failure. Only `uninstall` runs all its
+  steps, whatever fails, and exits nonzero at the end.
 
 ### Setup, once per machine
 
-The user runs the setup script in a terminal and types the password there. Scripts and agents
-never handle the password. On the test Mac, run it over `ssh -t`.
+The user runs `tools/devctl-setup.sh` in a terminal and types the password there. Scripts and
+agents never handle the password. For the test Mac, `tools/deploy.sh push-setup` copies the
+scripts to `~/.vspk-setup`; then run `.vspk-setup/devctl-setup.sh` there over `ssh -t`.
 
 The script creates `/Library/PrivilegedHelperTools` if it is missing (root-owned), installs the
 wrapper, checks the sudoers rule with `visudo -cf` before installing it, and offers to remove
 leftovers of the prototype. Updating the wrapper needs the password again; other scripts compare
-`version` and say so when it is outdated. A removal script takes back the sudoers rule and the
-wrapper.
+`version` and say so when it is outdated. `tools/devctl-remove.sh` takes back the sudoers rule
+and the wrapper.
 
 ## 2. Deployment
 
 - Everything is built on the development machine as universal binaries. The test Mac needs no
-  build tools.
-- The deploy script fills the staging directory, locally or over ssh, and calls `devctl
-  install`. The remote destination comes from the environment variable `VSPK_REMOTE`; without it
-  only the local machine is used.
-- After installing it checks that coreaudiod runs, the driver's process exists, and the broker
-  granted its attach.
+  build tools. `cmake -S . -B build && cmake --build build` builds, `ctest --test-dir build -j3`
+  runs the unit tests.
+- `tools/deploy.sh` fills the staging directory, locally or over ssh, and calls `devctl
+  install`; with the argument `uninstall` it removes everything again. The remote destination
+  comes from the environment variable `VSPK_REMOTE`; without it only the local machine is used.
+  `--local` and `--remote` select one of the two.
+- After installing it checks that the files are in place, the broker's job is loaded, coreaudiod
+  runs, the driver's process exists and the broker answers, and watches for 12 s that neither
+  coreaudiod nor the driver's process restarts. From M2 on it also checks that the broker granted the
+  driver's attach. After uninstalling it checks that no file, job or process is left.
 - If audio breaks: `devctl uninstall`. It must work even when coreaudiod keeps crashing.
 
 ## 3. Test layers
