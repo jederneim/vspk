@@ -251,6 +251,54 @@ executable inside an app bundle, `SecCodeCopyGuestWithAttributes` blocks in `ope
 broker that did the check on its only thread. With the check in a process of its own, a router
 attached in 16 ms while three such clients waited (VM, unprivileged test broker).
 
+## The real driver
+
+Measured in M2 on 2026-12-26 with the driver of this repository and `vspk-testclient` as the
+router (`tests/driver-live.sh`), on both unless noted.
+
+**F-50 The driver's attach works from the plug-in host's sandbox.** The broker grants the driver's
+role to coreaudiod's driver process, and mapping the memory entry there works. After a restart
+of coreaudiod the check saw it attached within 139 ms (VM) and 167 ms (Mac). When the
+broker is killed (SIGKILL) during a sound, clients were attached again after 8-14 ms, and the next
+sound reached the new memory; coreaudiod and the driver's process went on.
+
+**F-51 macOS restores the rate of a returning device.** 30-90 ms after the device appears,
+coreaudiod itself sets the nominal rate the device had when it was last seen, even though the
+device now publishes another one. Passed on to the router it would switch the physical output to an
+old rate. The request's client is coreaudiod's own process, which runs as the user the driver's
+process runs as; a request from an app carries the app's process. The driver ignores the former.
+
+**F-52 Configuration changes during IO.** After `RequestDeviceConfigurationChange` the HAL stops IO,
+performs the change after 3 ms (VM) or 5-7 ms (Mac), and starts IO again about 15-20 ms after that.
+This also happens when only the latency changes, so a router should publish its latency before a
+sound rather than during one.
+
+**F-53 Presence needs no box object.** Announcing the plug-in's device list is enough: the device
+came and went, also during a sound, and rates changed while it was hidden were right after it
+appeared. (F-31 and F-37 had been measured with a box object and with unchanged rates.) On the Mac,
+clients saw the device up to about 75 ms after the router's notification and lost it within 10 ms.
+When the device is removed during a sound, `StopIO` still comes, 1 ms (Mac) to 24 ms (VM) later.
+
+**F-54 Volume and mute survive in the plug-in host's storage.** They were kept across `killall -9
+coreaudiod` 1.5 s after the change (the driver saves after 200 ms). macOS keeps them in its own
+settings, `/Library/Preferences/Audio/com.apple.audio.SystemSettings.plist`; uninstalling the
+driver does not remove the entry there.
+
+**F-55 The HAL's sample times follow the driver's time line.** In every sound of the regular
+checks, sample time and host time of the blocks agreed within 1 frame, with the origin of each
+start at 0, no gaps and no dropped frames, including with a clock request of 10-30 ppm. One
+exception (VM): while garbage in the memory changed the configuration about every 50 ms, one start
+delivered blocks up to 216 frames off and then 257 frames off. The driver measured the origin
+again and wrote 257 frames of silence, as intended.
+
+**F-56 Garbage in the memory does not crash the driver.** 8 s of random and extreme values during
+sounds (about 1700 rounds) left coreaudiod and the driver's process running. The broker does not
+repair its own block: after that test it has to be restarted.
+
+**F-57 Every channel lands in its ring channel**, within the 0.1 dB the test allows: 1-8 channels
+without a layout (mono plays on L and R), stereo, 5.1 as L R C LFE Ls Rs and C L R Ls Rs LFE, 7.1 as
+L R C LFE Ls Rs Rls Rrs and with the two surround pairs swapped. This extends F-10 to the Mac.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

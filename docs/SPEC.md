@@ -125,13 +125,15 @@ back to launchd when the broker dies.
 - The driver replaces its mapping without blocking IO. Every path that touches the memory,
   including `GetZeroTimeStamp`, first raises a use count and then loads the mapping pointer
   (both sequentially consistent). The replacing thread swaps the pointer, then waits for a count
-  of zero before it unmaps the old memory **(verify)**. The router stops its output before it
+  of zero before it unmaps the old memory (F-50). The router stops its output before it
   remaps.
 - The replacing thread does not publish a time line itself. It sets a flag, and the next
   `GetZeroTimeStamp` publishes the running time line as a new start in the new memory (3.4). An
   audible gap is acceptable; staying silent is not.
 - If no broker answers, the driver retries once a second. The device keeps working and its audio
-  is dropped.
+  is dropped. Until there is new memory the old one stays in use.
+- A client's rate request that the router has not read is lost with the old memory; the device
+  then simply keeps its rate.
 
 ### 3.3 Notifications
 
@@ -201,8 +203,9 @@ every ring index.
 A frame's position is `start position + (sample time - start sample)`. The writer always writes
 and never checks the reader; it fills gaps with silence, and a gap of a whole ring or more
 clears the ring. Positions never go back: frames at positions already written are dropped,
-because a reader could not notice the change. This replaces the prototype's queue, whose writer stopped when the reader was
-late, and removes the failure in F-9 **(verify)**.
+because a reader could not notice the change. This replaces the prototype's queue, whose writer
+stopped when the reader was late, and removes the failure in F-9: a jump of any size moves the
+position (unit tests; no such jump came up in the device tests).
 
 Because the writer may overwrite what is being read, it publishes two positions: `write_begin`,
 the end of the range it is about to write (including filled gaps), before touching the samples,
@@ -230,23 +233,38 @@ router plays it.
 - Preferred channel layout, as channel descriptions: L R C LFE Ls Rs Rls Rrs (F-10).
 - **Presence**: the device exists while an output is configured, whether or not a router runs or
   the output is plugged in (F-34, R-6). Without a router its audio is dropped. With no saved
-  configuration it is hidden.
+  configuration it is hidden. Attaching may block, so it happens on a thread of the driver's own,
+  and the device appears a moment after coreaudiod has loaded the driver. If the device is
+  configured again while the HAL has not stopped IO on it yet, it returns once IO has stopped, or
+  after 1 s.
 - **Nominal rates**: exactly the rates the router published; its current rate follows the
   output's. A client's rate change becomes a request to the router if one runs, else the driver
-  changes by itself (F-35). Rates are announced again when the device appears (F-37).
+  changes by itself (F-35). That rate stays until the configuration changes or a router attaches.
+  Rates are announced again when the device appears (F-37). At that moment macOS sets the rate the
+  device had before; the driver ignores rates set by coreaudiod itself (F-51).
 - **Clock**: `GetZeroTimeStamp` uses a period of 16384 frames. At each period it re-anchors at
   the last returned pair and moves its ticks per frame towards the request, by at most 2 ppm
   (F-19). When IO starts from idle and after a nominal rate change, it takes a valid request at
   once (F-15). A request older than 3 s means there is no router, and the driver returns to the
   nominal rate. The seed stays constant.
 - **StartIO** starts the time line at once and returns. It never waits for the router (F-20).
-- **Latency**: reports the value the router published, 0 if there is none.
+- **Changes of rate, offered rates and latency** all affect IO, so the driver asks the HAL for one
+  configuration change and applies them together when the HAL performs it. The HAL restarts running
+  IO for it (F-52). A refused or aborted change is tried again after 1 s, one that is not answered after
+  5 s.
+- **Latency**: reports the value the router published, 0 if there is none. The saved
+  configuration has none, so after a broker restart the driver keeps the last one unless the
+  output's rate differs.
+- **Sample times**: the HAL may count samples from another origin than the driver's time line. If
+  the sample time and the host time of a block disagree by more than 5 ms, the driver measures the
+  offset again, so that the ring follows the driver's time line.
 - **Volume and mute**: a master volume of -96 to 0 dB and a mute control, so the volume keys
-  work. The driver publishes the linear gain and the mute state, and does not change the audio
-  itself. Both survive restarts through the plug-in host's storage **(verify)**.
+  work. The control's position p (0 to 1) stands for 60 log10(p) dB, that is, a gain of p³, and the
+  lowest position for silence. The driver publishes the linear gain and the mute state, and does
+  not change the audio itself. Both survive restarts through the plug-in host's storage
+  (F-54).
 - Derived from Apple's NullAudio sample, reduced to what is needed: no input, data source,
-  play-through or box objects **(verify that presence changes still work without the box,
-  F-31)**.
+  play-through or box objects (F-53).
 
 ## 5. Router library
 
