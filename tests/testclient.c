@@ -38,6 +38,14 @@ static const char usage_text[] =
     "  hold SECONDS         stay attached\n"
     "  reattach SECONDS     wait for the broker's death, fail unless attached again in time\n"
     "  crash                die by SIGKILL, without cleaning up\n"
+    "  driver               print what the driver has published\n"
+    "  wait-driver SECONDS  fail unless a driver is attached in time\n"
+    "  wait-start SECONDS   fail unless IO on the virtual device starts anew in time\n"
+    "  record SECONDS FILE  record the ring to a WAV file (8 channels, float)\n"
+    "  follow SECONDS       publish every rate the driver asks for (router, after config)\n"
+    "  clock PPM SECONDS    ask for a clock that is off by PPM (router)\n"
+    "  request PPM RATE     ask once for such a clock at a nominal rate (router)\n"
+    "  garbage SECONDS      fill the whole memory with garbage (router); it stays there\n"
     "Exit code: 0 success, 1 a check or an attach without an answer failed, 2 usage, 3 refused.\n";
 
 static double seconds_now(void) { return (double)clock_gettime_nsec_np(CLOCK_MONOTONIC) * 1e-9; }
@@ -192,6 +200,36 @@ static void parse_rates(const char *text, vspk_config *c) {
     c->output_rate = c->rates[0];
 }
 
+static bool wait_driver(const vspk_shared *s, double limit) {
+    const double start = seconds_now();
+    while (vspk_load_u64(&s->broker.driver) == 0) {
+        if (seconds_now() - start > limit) {
+            puts("no driver");
+            return false;
+        }
+        usleep(5000);
+    }
+    printf("driver attached after %.0f ms\n", (seconds_now() - start) * 1000);
+    return true;
+}
+
+// Does what a router does whose output takes every rate.
+static void follow(const vspk_attachment *a, vspk_record_writer *writer, vspk_config *config,
+                   double seconds) {
+    const double start = seconds_now();
+    uint64_t seen = vspk_load_u64(&a->shared->driver.rate_request);
+    while (seconds_now() - start < seconds) {
+        vspk_client_wait(a, 100);
+        const uint64_t request = vspk_load_u64(&a->shared->driver.rate_request);
+        if (request == seen) continue;
+        seen = request;
+        config->output_rate = vspk_rate_request_rate(request);
+        printf("asked for %u Hz\n", config->output_rate);
+        vspk_config_store(a->shared, writer, config);
+        vspk_client_notify(a);
+    }
+}
+
 // Waits for the broker's death, then attaches again. The time counts from the death. A second
 // attachment of this process must hear of it too.
 static bool reattach(const char *service_name, uint32_t role, vspk_attachment *a, double limit) {
@@ -286,10 +324,15 @@ int main(int argc, char **argv) {
     vspk_record_writer writer;
     vspk_record_writer_init(&writer, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
     bool ok = true;
+    uint64_t last_start = 0;
+    vspk_config published = {0};
     for (; ok && *argv; argv++) {
         const char *action = *argv;
         vspk_config config;
         memset(&config, 0, sizeof config);
+        const bool acts_as_router = !strcmp(action, "follow") || !strcmp(action, "clock") ||
+                                    !strcmp(action, "request") || !strcmp(action, "garbage");
+        if (acts_as_router && role != VSPK_ROLE_ROUTER) usage();
         const bool stores = !strcmp(action, "config") || !strcmp(action, "bad-config") ||
                             !strcmp(action, "unconfigure");
         if (stores && role != VSPK_ROLE_ROUTER) usage();
@@ -303,6 +346,32 @@ int main(int argc, char **argv) {
                 config.rates[0] = config.output_rate = VSPK_MAX_RATE + 1;
             }
             vspk_config_store(a.shared, &writer, &config);
+            published = config;
+        } else if (!strcmp(action, "driver")) {
+            vspk_show_driver(a.shared);
+        } else if (!strcmp(action, "wait-driver")) {
+            ok = wait_driver(a.shared, seconds_argument(*++argv));
+        } else if (!strcmp(action, "wait-start")) {
+            ok = vspk_wait_start(a.shared, &last_start, seconds_argument(*++argv));
+        } else if (!strcmp(action, "record")) {
+            const double seconds = seconds_argument(*++argv);
+            if (!*++argv) usage();
+            ok = vspk_record(a.shared, seconds, *argv);
+        } else if (!strcmp(action, "follow")) {
+            if (!published.configured) usage();
+            follow(&a, &writer, &published, seconds_argument(*++argv));
+        } else if (!strcmp(action, "clock")) {
+            char *end = NULL;
+            const double ppm = strtod(*++argv ? *argv : "", &end);
+            if (!*argv || end == *argv || *end) usage();
+            ok = vspk_drive_clock(a.shared, ppm, seconds_argument(*++argv));
+        } else if (!strcmp(action, "request")) {
+            char *end = NULL;
+            const double ppm = strtod(*++argv ? *argv : "", &end);
+            if (!*argv || end == *argv || *end || !*++argv) usage();
+            vspk_request_clock(a.shared, number_argument(*argv), ppm);
+        } else if (!strcmp(action, "garbage")) {
+            vspk_write_garbage(&a, seconds_argument(*++argv));
         } else if (!strcmp(action, "notify")) {
             ok = vspk_client_notify(&a) == KERN_SUCCESS;
         } else if (!strcmp(action, "wait-notify") || !strcmp(action, "no-notify")) {
