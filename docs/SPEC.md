@@ -79,18 +79,34 @@ A second virtual device, if it is ever added, gets its own suffix next to `speak
 ### 3.1 Attaching
 
 A client looks up the broker's mach service and sends one attach request with its role, the
-protocol version and a send right to a port it keeps for its lifetime (F-5, F-7). The reply
-holds a status, the size, a memory entry, and a send right to the broker's **liveness port**.
+protocol version and a send right to a port it keeps for as long as it is attached (F-5, F-7).
+The reply holds a status, the size, a memory entry, and a send right to the broker's **liveness
+port**. `vspk/client.h` implements the client's side.
 
 | Role | Who | Access | Number |
 |---|---|---|---|
 | driver | euid `_coreaudiod` (F-3) | read-write | 1; a new driver replaces the old one |
 | router | code satisfying `router.req` (F-6) | read-write | 1; others are refused as busy |
-| monitor | code satisfying `router.req` | read-only entry **(verify)** | any |
+| monitor | code satisfying `router.req` | read-only entry (F-45) | up to 64 |
 
-- Refusals have distinct codes: unknown role, version mismatch, not coreaudiod, code check
-  failed, busy, no usable requirement. `router.req` is ignored unless root owns it and nobody
-  else can write it. Without it, only the driver is admitted.
+- Refusals have distinct codes. The checks run in this order, and the first that fails decides:
+  1. version mismatch;
+  2. unknown role;
+  3. driver: not coreaudiod, also if the uid of `_coreaudiod` is not known;
+  4. router and monitor: no usable requirement, then code check failed;
+  5. router: busy.
+- `router.req` is ignored unless it is a regular file of at most 4096 bytes without null bytes,
+  neither it nor its directory is a link, root owns both and nobody else can write to them. Any
+  access control list on either makes it unusable. Without it, only the driver is admitted. It is read at every attach.
+- An admitted client's port must be a live send right that stands for no other attach, and not
+  one of the broker's own ports; otherwise the attach is refused with `KERN_INVALID_RIGHT`. A
+  monitor beyond the limit is refused with `KERN_RESOURCE_SHORTAGE`.
+- The broker identifies a client by its audit token, which is bound to one execution of one
+  process: neither a reused process ID nor an `exec` after the request passes for it.
+- Malformed messages are dropped. The request's reply port must be a send-once right, so that a
+  reply can never block; dropping the message destroys the right, which tells the client.
+- A client counts as attached until its port dies or, for a driver, until it is replaced. The
+  broker cannot take back memory that a client has mapped.
 - The broker logs every decision with pid, uid and path.
 - There is no other way to the audio: no POSIX shared memory (R-1).
 
@@ -102,7 +118,10 @@ back to launchd when the broker dies.
 
 - Driver and router request a dead-name notification on the liveness port. When it fires, they
   attach again; the lookup makes launchd start a new broker, which restores the saved
-  configuration.
+  configuration. Every attach gets a liveness port of its own, because a process can watch a port
+  only once: with a common one, the second attach of a process would silence the first (F-48).
+- A driver that is replaced (3.1) keeps its liveness port: it must not attach again, or two
+  drivers would replace each other for ever.
 - The driver replaces its mapping without blocking IO. Every path that touches the memory,
   including `GetZeroTimeStamp`, first raises a use count and then loads the mapping pointer
   (both sequentially consistent). The replacing thread swaps the pointer, then waits for a count
@@ -118,11 +137,19 @@ back to launchd when the broker dies.
 
 Shared memory carries the values. To avoid polling, a client that changed something the other
 side must act on sends the broker a small `NOTIFY` message; the broker forwards it to the other
-client's port without waiting **(verify)**. It is used for configuration, rate and latency
+client's port without waiting. If that port's queue is full, the notification is dropped: the
+client has unread ones, and will see the change when it looks at the memory after reading them
+(F-47). It is used for configuration, rate and latency
 changes (router to driver) and for rate requests (driver to router). On a notification from the
 router the broker also saves the configuration if it changed. Notifications carry no data and
 may be merged; receivers compare the memory with what they last saw. Realtime code never sends
 them.
+
+The broker also notifies the other side when the driver or the router attaches or goes away. When
+the router goes away it first saves the configuration, as after a notification: a router that
+publishes, notifies and exits at once may be gone before its notification is read, since the two
+arrive on different ports. Notifications from monitors and from clients that are not attached are
+ignored.
 
 ### 3.4 Memory layout
 
@@ -132,7 +159,7 @@ C++.
 
 | Writer | Fields |
 |---|---|
-| Broker | magic, protocol version; attached clients (role, pid, attach generation); the saved configuration, until a router attaches |
+| Broker | magic, protocol version; attached clients (pid and attach generation of driver and router, number of monitors); the saved configuration |
 | Driver | IO running, time line, write positions, volume, mute, requested rate and its counter, statistics |
 | Router | configuration (configured flag, offered rates, output rate, latency to report), clock request and its time, status (mode, output state, measured latency, counters) |
 
@@ -153,8 +180,8 @@ C++.
   router ignores the fields of a driver that the broker no longer lists as
   attached.
 - **Configuration**: also one record under a sequence counter, with at most 16 rates. Readers
-  copy it, then validate the copy. The broker's saved configuration is a record of its own; it
-  counts until a router has published one in this memory. A driver that has just attached also
+  copy it, then validate the copy. The broker's saved configuration is a record of its own, always
+  equal to the saved file; it counts until a router has published one in this memory. A driver that has just attached also
   uses it if the router's record is unusable, because the router died while writing.
 - **Sequence counters** have 64 bits, begin at a value derived from the host time, and are kept
   privately by the writer. A new writer thus repairs a record that its predecessor left half
@@ -349,11 +376,22 @@ Events (state changes, errors) arrive through a callback on the library's own se
 
 - LaunchDaemon started on demand through its mach service; no polling, no other interface.
   launchd starts a job at most once every 10 s by default, so the job sets `ThrottleInterval` to
-  1 **(verify)**.
+  1 (F-46).
 - Holds the memory, runs the policy in 3.1, forwards notifications (3.3).
 - Saves the configured flag, offered rates and output rate to `state.plist` (written to a
   temporary file and renamed), and restores them at start, before any router runs (F-34). Values
-  are range-checked in both directions.
+  are range-checked in both directions, as in 3.4: invalid and repeated rates are left out, and a
+  configuration is unusable without its output rate among them. The latency is not saved; it is 0
+  until a router publishes one. An unusable configuration from the router leaves the saved one
+  alone. An unusable file counts as none: not configured.
+- `state.plist` is a property list with `Version` (1), `Configured` (boolean), and, as integers,
+  `OutputRate` and the array `Rates`. The last two matter only if `Configured` is true. A link, a
+  file above 16 KB, more than 16 entries in `Rates`, or a value of another type makes it unusable.
+- Checking a client's code means reading files that the client controls, and these can make the
+  check wait for ever (F-49). It therefore runs in a process of its own, which the broker starts
+  from its own executable and ends after 2 s; the attach is then refused as code check failed. At
+  most 16 checks run at once; further requests are refused with `KERN_RESOURCE_SHORTAGE`, and the
+  client should try again. The driver's attach needs no such check and never waits for one.
 - The router requirement is `router.req`. Development builds pin the code directory hash. A
   universal binary has **one hash per architecture**, and all of them are listed. Releases
   (Phase 2) use the Developer ID team and signing identifier.
@@ -418,6 +456,9 @@ Recording and logging happen outside the render callback, which only fills a pre
   router.
 - The driver role is checked by uid only; any `_coreaudiod` process could claim it. Root can
   read the audio in any case.
+- Any local process can flood the broker with requests and so delay an attach, or use up the
+  places for code checks and keep a new router out while the flood lasts. Clients that are
+  attached keep their memory, so sound that is playing goes on.
 - The margin has been tried only with 512-frame buffers and without CPU load, and after a rate
   change as little as 13 frames were left (F-42). M4 records the spare frames; M6 tests load.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of short sounds.

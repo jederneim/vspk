@@ -216,6 +216,41 @@ Wrong results in 4 s of about 180 million frames or 700 million records, one run
 The rare ones may be missed by a single run, and the two not found rest on reasoning alone. On
 x86_64 (Mac), where only the compiler can reorder, the intact ring had no wrong frame either.
 
+## Broker
+
+Measured in M1, December 2026, on both machines.
+
+**F-45 A monitor's mapping is read-only.** A write through it raises SIGBUS. `mach_vm_protect` and
+`mprotect` to writable fail, and so does a mapping of the read-only entry with write access, now or
+as its maximum. A private copy (`VM_PROT_COPY`) can be written, but does not reach the shared
+memory.
+
+**F-46 launchd counts `ThrottleInterval` from the job's last start.** Time from the broker's death
+(SIGKILL) to a client's next grant, one run each:
+
+| The broker had run for | default (10 s) | `ThrottleInterval` 1 |
+|---|---|---|
+| about 0.2-0.3 s | 10.0 s | 1.01 s |
+| about 3 s | not measured | 0.01 s |
+| about 12 s (6 s in the right column) | 0.01 s | 0.01 s |
+
+A request sent meanwhile waits in the service port and is answered once the broker runs.
+
+**F-47 Notifications can be forwarded without waiting.** The broker sends with a timeout of 0. Of
+1000 notifications to a client that read nothing meanwhile, 5 were kept (the default queue length)
+and the rest dropped, while the broker went on answering others (VM, unprivileged test broker).
+
+**F-48 A process can watch a port's death only once.** `mach_port_request_notification` keeps one
+request per port name, and all send rights to a port share one name, so a second request takes the
+first one's place. On macOS 12 the call also failed with `KERN_INVALID_CAPABILITY` when the
+earlier request's notification port was already gone; macOS 27 did not show this. With a liveness
+port for each attach, two attachments of one process both hear of the broker's death.
+
+**F-49 A client can make its code check wait for ever.** With a named pipe in place of its own
+executable inside an app bundle, `SecCodeCopyGuestWithAttributes` blocks in `open`. This hung a
+broker that did the check on its only thread. With the check in a process of its own, a router
+attached in 16 ms while three such clients waited (VM, unprivileged test broker).
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
@@ -246,4 +281,4 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 - Clicks when the output starts or stops, and listening tests of rate changes.
 - Real multichannel apps, and the speaker setup in Audio MIDI Setup.
 - IO buffer sizes other than 512 frames; behavior under CPU load.
-- That a monitor's mapping is really read-only; a router crash (only restarts by launchd).
+- The broker's checks for code of the other architecture (Rosetta is not installed on the VM).
