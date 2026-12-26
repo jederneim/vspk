@@ -37,6 +37,9 @@ no_audio() { ! audio_available; }
 since_mark() { tail -n +$((marked + 1)) "$TEMP/sleep.jsonl"; }
 no_restarts() { since_mark > "$TEMP/out"; ! grep -q '"event":"restart"' "$TEMP/out"; }
 stopped() { since_mark | grep '"event":"state"' | tail -1 | grep -q '"state":"stopped"'; }
+# The system's own account of how long its wakes took, in seconds.
+wake_durations() { pmset -g log | sed -n 's/.*WakeTime: \([0-9.]*\) sec.*/\1/p'; }
+wake_logged() { [ "$(wake_durations | wc -l)" -gt "$wakes" ]; }
 awake_again() { [ "$(wake_time)" != "$woken" ]; }
 sleep_log() {
     pmset -g log | awk -v from="$1" '$1 " " $2 >= from' |
@@ -75,18 +78,23 @@ check_dark() {
 }
 
 check_deep() {
-    local begun sound
+    local begun sound wakes took
     begun=$(date '+%Y-%m-%d %H:%M:%S')
     start sound "$TONE" --seconds 60 --gain 0
     sound=$last
     sleep 2
     woken=$(wake_time)
+    wakes=$(wake_durations | wc -l)
     devctl sleep-test 60 "$asleep" || { fail "sleep-test"; return; }
     marked=$(lines)
     pmset sleepnow > /dev/null
     # This wait stands still while the Mac sleeps.
     check "real sleep during a sound: the Mac wakes up again" eventually 60 awake_again
-    since=$(wake_time)
+    # kern.waketime is the beginning. Until the system has woken its drivers nothing can play.
+    eventually 15 wake_logged || fail "the power log has the wake"
+    took=$(wake_durations | tail -1)
+    echo "     the system took $took s to wake up"
+    since=$(echo "$(wake_time) + ${took:-0}" | bc)
     check "  it plays with the sound" stats_say "$TEMP/sleep.jsonl" recovered "$marked" \
         --since "$since" --reason "woken up" --playing
     check "  the output was stopped before" run grep -m 1 '"state":"stopped"' <(since_mark)
