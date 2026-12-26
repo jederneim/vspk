@@ -1,0 +1,12 @@
+# Local machine details (test Mac host, devices). Never commit.
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# Build products and test output
+build*/
+logs/
+
+# Editors and macOS
+*.swp
+.DS_Store
