@@ -121,8 +121,33 @@ reads with random and extreme values. After `garbage` the broker must be restart
 and shows the device as a client sees it. It refuses devices that have an input. `analyze_wav.py`
 prints the level of each tone in each channel of a recording.
 
+The router and the CLI have two kinds of tests:
+
+- `router/tests` tests the library in virtual time (`loop_test`, `spec_*`), part by part, and the
+  whole router against a real broker under another service name and a simulated output
+  (`router_test`, also under ThreadSanitizer); then the C API from C and from Swift. `cli/tests`
+  tests the options, the statistics and the WAV files. None of them starts IO on a device.
+- `tests/router-live.sh` installs the build on both machines, runs `tests/router-checks.sh` on their
+  default outputs and uninstalls again. Arguments after `--` go to the checks. With the defaults (20
+  starts, 30 s of latency) it takes about three minutes. It plays quiet tones and silence, changes
+  no rate, and keeps the statistics files in `logs/`.
+
+```
+tests/router-live.sh --local
+tests/router-live.sh --remote -- --rate 44100 --long 305 --wander 20    # drift, on a USB DAC
+```
+
+`--rate` is the rate the output is expected to have. `--wander` is for USB outputs: their time
+stamps swing around the true line by up to 0.4 ms (F-73), and with them what the router measures in
+a single second. A start then counts as on target within that swing, if the mean of all starts is
+within a quarter of it. How exactly starts are placed on such an output is tested by simulation, with
+the swing that was measured.
+
 Deployments restart coreaudiod. Leave some minutes between many of them, and run nothing heavy,
-such as the sanitizer tests, at the same time.
+such as the sanitizer tests, at the same time. On macOS 27.3 each restart takes twice as long as the
+one before (F-74): reboot after about eight, or audio stops working. Installing and uninstalling
+restart it once each, `tests/driver-checks.sh` once more. With `--keep` a live test leaves its build
+installed, and with `--no-install` the next one uses that and restarts nothing.
 
 What each machine can show:
 
@@ -150,7 +175,7 @@ What each machine can show:
 
 | Check | Pass |
 |---|---|
-| Starts, output running | 20 of 20 on target ±2 frames, 0 late frames |
+| Starts, output running | 20 of 20 on target ±2 frames (USB: see `--wander` in section 3), 0 late frames |
 | Latency during a sound | every one-second mean within ±1 ms of the target |
 | 30 min run | 0 late, 0 lost frames, 0 output restarts |
 | Channel order | each test tone only in its own channel, level within 0.1 dB |

@@ -5,51 +5,13 @@
 # the staging directory; interrupts audio, and restarts coreaudiod once. Prints one line per check,
 # exits nonzero if one fails. Run by tests/driver-live.sh.
 #
-#   driver-checks.sh TOOLS     TOOLS holds vspk-tone and analyze_wav.py
+#   driver-checks.sh TOOLS     TOOLS holds vspk-tone, analyze_wav.py and checks-lib.sh
 set -uo pipefail
-PATH=/usr/bin:/bin:/usr/sbin:/sbin
-
-BASE=io.github.jederneim.vspk
-DEVCTL=/Library/PrivilegedHelperTools/$BASE.devctl
-CLIENT=$HOME/.vspk-staging/vspk-testclient
 [ $# = 1 ] || { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
-TONE=$1/vspk-tone
-ANALYZE=$1/analyze_wav.py
-TEMP=$(mktemp -d) || exit 1
-failed=0
-jobs=()
+TOOLS=$1
+. "$TOOLS/checks-lib.sh"
 
-ok() { echo "ok   $1"; }
-fail() { echo "FAIL $1"; failed=1; [ ! -s "$TEMP/out" ] || sed 's/^/     | /' "$TEMP/out"; }
-check() {  # check DESCRIPTION COMMAND...
-    local what=$1
-    shift
-    if "$@"; then ok "$what"; else fail "$what"; fi
-}
-run() { "$@" < /dev/null > "$TEMP/out" 2>&1; }
-client() { run "$CLIENT" "$@"; }
-tone() { run "$TONE" "$@"; }
-devctl() { run sudo -n "$DEVCTL" "$@"; }
-shows() {  # shows LINE...: all of these are in the last output
-    local line
-    for line in "$@"; do
-        grep -qxF -- "$line" "$TEMP/out" || { echo "     missing: $line"; return 1; }
-    done
-}
-look() { tone --show && shows "$@"; }
 published() { client monitor driver && shows "$@"; }
-detail() { sed -n "s/^$1/$1/p" "$TEMP/out" | tail -1; }
-
-# In the background, with the output in $TEMP/NAME. Sets $last.
-start() {
-    local name=$1
-    shift
-    "$@" < /dev/null > "$TEMP/$name" 2>&1 &
-    last=$!
-    jobs+=("$last")
-}
-finish() { wait "$1" 2> /dev/null; }
-end() { kill "$1" 2> /dev/null; finish "$1"; }
 says() {  # says NAME PATTERN [COUNT]: waits up to 10 s
     local i
     for i in {1..200}; do
@@ -65,19 +27,6 @@ driver_pid() {
         awk '$2 == "_coreaudiod" && /[(]VirtualSpeakers\.driver/ { print $1 }'
 }
 audio_pids() { pgrep -x -u _coreaudiod coreaudiod; driver_pid; }
-default_output() { "$TONE" --default | sed 's/^default=//'; }
-
-cleanup() {
-    local job now
-    for job in ${jobs[@]+"${jobs[@]}"}; do kill "$job" 2> /dev/null; done
-    now=$(default_output)
-    if [ "$now" != "$default" ]; then
-        echo "     the default output became $now; restoring it"
-        "$TONE" --device "$default" --set-default
-    fi
-    rm -rf "$TEMP"
-}
-
 # ---- Checks
 
 check_identity() {
@@ -271,11 +220,9 @@ check_garbage() {
 }
 
 main() {
-    # A Mac that is only reached over ssh would fall asleep.
-    caffeinate -u -t 2
-    caffeinate -i -w $$ < /dev/null > /dev/null 2>&1 &
-    default=$(default_output)
-    trap cleanup EXIT
+    stay_awake
+    remember_default_output
+    trap clean_up_checks EXIT
     check_identity
     check_channels
     check_rates

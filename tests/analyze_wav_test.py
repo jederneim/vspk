@@ -67,4 +67,10 @@ with tempfile.TemporaryDirectory() as folder:
     dropout[10000:10048] = [0.0] * 48
     write(path, [dropout], rate, 32)
     check("a dropout of 1 ms", run(path, "--expect", "1"), 1)
+    mix = [a + b for a, b in zip(tone(1, 0.05, rate), tone(3, 0.02, rate))]
+    write(path, [[0.0] * 4800 + mix, [0.0] * (len(mix) + 4800)], rate, 32)
+    check("a mix", run(path, "--expect", "1*0.5+3*0.2,-", "--from", "0.1"), 0)
+    check("a mix, wrong factor", run(path, "--expect", "1*0.5+3*0.3,-", "--from", "0.1"), 1)
+    check("a mix, tone too many", run(path, "--expect", "1*0.5,-", "--from", "0.1"), 1)
+    check("from the wrong place", run(path, "--expect", "1*0.5+3*0.2,-"), 1)
 sys.exit(failed)

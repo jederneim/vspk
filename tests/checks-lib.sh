@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSL-1.0
+#
+# What driver-checks.sh and router-checks.sh share. Sourced, with TOOLS set to the directory that
+# holds the tools.
+
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+BASE=io.github.jederneim.vspk
+DEVCTL=/Library/PrivilegedHelperTools/$BASE.devctl
+CLIENT=$HOME/.vspk-staging/vspk-testclient
+TONE=$TOOLS/vspk-tone
+ANALYZE=$TOOLS/analyze_wav.py
+TEMP=$(mktemp -d) || exit 1
+failed=0
+jobs=()
+
+ok() { echo "ok   $1"; }
+fail() { echo "FAIL $1"; failed=1; [ ! -s "$TEMP/out" ] || sed 's/^/     | /' "$TEMP/out"; }
+check() {  # check DESCRIPTION COMMAND...
+    local what=$1
+    shift
+    if "$@"; then ok "$what"; else fail "$what"; fi
+}
+run() { "$@" < /dev/null > "$TEMP/out" 2>&1; }
+client() { run "$CLIENT" "$@"; }
+tone() { run "$TONE" "$@"; }
+devctl() { run sudo -n "$DEVCTL" "$@"; }
+shows() {  # shows LINE...: all of these are in the last output
+    local line
+    for line in "$@"; do
+        grep -qxF -- "$line" "$TEMP/out" || { echo "     missing: $line"; return 1; }
+    done
+}
+look() { tone --show && shows "$@"; }
+detail() { sed -n "s/^$1/$1/p" "$TEMP/out" | tail -1; }
+
+# In the background, with the output in $TEMP/NAME. Sets $last.
+start() {
+    local name=$1
+    shift
+    "$@" < /dev/null > "$TEMP/$name" 2>&1 &
+    last=$!
+    jobs+=("$last")
+}
+finish() { wait "$1" 2> /dev/null; }
+end() { kill "$1" 2> /dev/null; finish "$1"; }
+
+default_output() { "$TONE" --default | sed 's/^default=//'; }
+
+# A Mac that is only reached over ssh would fall asleep, or not play at all.
+stay_awake() {
+    caffeinate -u -t 2
+    caffeinate -i -w $$ < /dev/null > /dev/null 2>&1 &
+}
+
+# Sets $default, which clean_up_checks restores.
+remember_default_output() { default=$(default_output); }
+clean_up_checks() {
+    local job now
+    for job in ${jobs[@]+"${jobs[@]}"}; do kill "$job" 2> /dev/null; done
+    now=$(default_output)
+    if [ "$now" != "$default" ]; then
+        echo "     the default output became $now; restoring it"
+        "$TONE" --device "$default" --set-default
+    fi
+    rm -rf "$TEMP"
+}

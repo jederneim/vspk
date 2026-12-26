@@ -4,10 +4,12 @@
 
     analyze_wav.py FILE                      print a table of levels in dBFS
     analyze_wav.py FILE --expect 1,2,-,3 [--gain 0.1] [--tolerance 0.1] [--floor -80]
+    analyze_wav.py FILE --expect 1*0.5+3*0.35,2*0.5+3*0.35 --from 1.5
 
---expect names, for each channel of the file in order, the client channel whose tone must be there
-("-" = silence). Exits 1 unless every tone is only in its channel, within the tolerance (dB) of
-the gain, and everything else, including the noise between the tones, is below the floor (dBFS).
+--expect names, for each channel of the file in order, the client channels whose tones must be there
+("-" = silence), each with a factor for the gain if it is not 1. Exits 1 unless every tone is only
+in its channels, within the tolerance (dB) of its level, and everything else, including the noise
+between the tones, is below the floor (dBFS). Looks at half a second, from the time --from on.
 Takes 16-bit and 32-bit float files. Needs only the standard library.
 """
 import argparse
@@ -75,6 +77,18 @@ def analyze(samples, rate):
     return [decibels(level) for level in levels], decibels(math.sqrt(max(power, 0) * 2))
 
 
+def parse_expected(text):
+    """Returns a dictionary from tone (from 1) to factor for each channel."""
+    channels = []
+    for channel in text.split(","):
+        tones = {}
+        for part in channel.split("+") if channel != "-" else []:
+            tone, _, factor = part.partition("*")
+            tones[int(tone)] = float(factor or 1)
+        channels.append(tones)
+    return channels
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("file")
@@ -82,24 +96,26 @@ def main():
     parser.add_argument("--gain", type=float, default=0.1)
     parser.add_argument("--tolerance", type=float, default=0.1)
     parser.add_argument("--floor", type=float, default=-80)
+    parser.add_argument("--from", type=float, default=0, dest="start")
     options = parser.parse_args()
     rate, channels = read_wav(options.file)
 
     print("channel " + "".join("%8d" % (k + 1) for k in range(len(TONES))) + "    rest")
-    table = [analyze(samples, rate) for samples in channels]
+    table = [analyze(samples[int(options.start * rate):], rate) for samples in channels]
     for c, (levels, rest) in enumerate(table):
         print("%7d " % (c + 1) + "".join("%8.2f" % v for v in levels) + "%8.2f" % rest)
     if options.expect is None:
         return 0
 
-    expected = options.expect.split(",")
+    expected = parse_expected(options.expect)
     if len(expected) != len(channels):
         parser.error("%d channels expected, %d found" % (len(expected), len(channels)))
     failed = 0
     for c, (levels, rest) in enumerate(table):
         for k, level in enumerate(levels):
-            if expected[c] == str(k + 1):
-                good = abs(level - decibels(options.gain)) <= options.tolerance
+            if k + 1 in expected[c]:
+                wanted = decibels(options.gain * expected[c][k + 1])
+                good = abs(level - wanted) <= options.tolerance
             else:
                 good = level < options.floor
             if not good:

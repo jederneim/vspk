@@ -333,6 +333,15 @@ a 10 s average lags behind the drift, and starts were about 10 frames early. The
 smooths over 10 s once it knows the rate and over 1 s before that. The latency it reports wanders
 with the time stamps, although the sound itself does not.
 
+**F-74 On macOS 27.3 every restart of coreaudiod doubles the work of the next one** (VM). At each
+restart AirPlayXPCHelper registers its driver again once for every registration it has made before:
+the log counts 1, 2, 4, 8 ... 2048, 4096 lines "Registering remote driver" in thirteen coreaudiod
+processes after one boot. 1024 took 4 s, 2048 took 25 s and 4096 about 2 min, and coreaudiod
+kept a full core busy for more than 5 min after that. Meanwhile every audio client hung and the
+load rose to 50. A freeze of the VM during repeated deployments probably had the same cause. The
+count starts again when AirPlayXPCHelper does, that is with a reboot.
+
+@@VM@@
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
