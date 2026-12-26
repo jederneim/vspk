@@ -6,7 +6,7 @@
 # it. It prevents accidents, not attacks: its user decides what gets installed as root.
 #
 # Increase VERSION with every change; tools/deploy.sh compares it with the installed one.
-VERSION=1
+VERSION=2
 STAGING='@STAGING@'
 
 # Ignore the caller's environment. (-p already ignores BASH_ENV and inherited functions.)
@@ -121,7 +121,15 @@ broker_load() {
     die "cannot load $JOB"
 }
 
+# On newer systems AirPlayXPCHelper registers with every new coreaudiod, twice as often each time,
+# until audio stops working (F-74). A new helper begins again with one. macOS 12 does not need it.
+restart_airplay_helper() {
+    [ "$(sw_vers -productVersion | cut -d. -f1)" -gt 12 ] || return 0
+    if killall -9 AirPlayXPCHelper 2>/dev/null; then say "restarted AirPlayXPCHelper"; fi
+}
+
 restart_audio() {
+    restart_airplay_helper
     # Not running is fine: launchd is starting it, perhaps after a crash.
     if killall -9 coreaudiod 2>/dev/null; then
         say "restarted coreaudiod"
@@ -130,6 +138,19 @@ restart_audio() {
     else
         say "coreaudiod was not running; launchd starts it"
     fi
+}
+
+# Stands for an audio system that does not answer.
+pause_audio() {
+    local pid
+    pid=$(pgrep -x coreaudiod) || die "coreaudiod does not run"
+    # Whatever happens, it must go on.
+    uninterrupted
+    kill -STOP $pid
+    say "stopped coreaudiod for $1 s"
+    sleep "$1"
+    kill -CONT $pid || die "coreaudiod has gone meanwhile"
+    say "coreaudiod goes on"
 }
 
 # ---- Subcommands
@@ -197,9 +218,16 @@ install_all() {
     for entry in "$(dirname "$DRIVER")" "$SUPPORT"; do
         [ -d "$entry" ] || install -d -o root -g wheel -m 755 "$entry"
     done
-    rm -rf "$DRIVER"
-    mv "$copy/VirtualSpeakers.driver" "$DRIVER"
-    say "installed $DRIVER"
+    # Audio goes on if the same driver is there already.
+    local same_driver=
+    if [ ! -L "$DRIVER" ] && diff -r "$copy/VirtualSpeakers.driver" "$DRIVER" > /dev/null 2>&1; then
+        same_driver=1
+        say "kept $DRIVER, which is the same"
+    else
+        rm -rf "$DRIVER"
+        mv "$copy/VirtualSpeakers.driver" "$DRIVER"
+        say "installed $DRIVER"
+    fi
     mv -f "$copy/$LABEL" "$BROKER"
     say "installed $BROKER"
     mv -f "$TEMP/router.req" "$REQUIREMENT"
@@ -207,7 +235,7 @@ install_all() {
     mv -f "$copy/$LABEL.plist" "$JOB"
     say "installed $JOB"
     attempt broker_load
-    restart_audio
+    [ -n "$same_driver" ] || restart_audio
     [ $failed = 0 ] || exit 1
 }
 
@@ -312,6 +340,7 @@ power_restore() {
 usage() {
     cat >&2 << 'EOF'
 usage: devctl install | uninstall | restart-audio | restart-broker | reset-state
+       devctl pause-audio SECONDS         (1-60 s)
        devctl sleep-test MINUTES WAKE     (1-60 min, 60-3600 s)
        devctl restore-power | version
 EOF
@@ -322,6 +351,8 @@ command=${1:-}
 case $command in
 install | uninstall | restart-audio | restart-broker | reset-state | restore-power | version)
     [ $# -eq 1 ] || usage ;;
+pause-audio)
+    [ $# -eq 2 ] && number_in "$2" 1 60 || usage ;;
 sleep-test)
     [ $# -eq 3 ] && number_in "$2" 1 60 && number_in "$3" 60 3600 || usage ;;
 *) usage ;;
@@ -337,6 +368,7 @@ case $command in
 install) install_all ;;
 uninstall) uninstall_all ;;
 restart-audio) restart_audio ;;
+pause-audio) pause_audio "$2" ;;
 restart-broker) restart_broker ;;
 reset-state) reset_state ;;
 sleep-test) sleep_test "$2" "$3" ;;

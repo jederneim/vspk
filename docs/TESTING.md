@@ -22,9 +22,10 @@ contains one.
 
 | Subcommand | Effect |
 |---|---|
-| `install` | Install driver, broker and `router.req` from the staging directory; restart both |
+| `install` | Install driver, broker and `router.req` from the staging directory; restart the broker, and coreaudiod unless the same driver is installed already |
 | `uninstall` | Remove everything `install` and the broker created; restart coreaudiod |
-| `restart-audio` | `killall -9 coreaudiod` (F-2) |
+| `restart-audio` | `killall -9 coreaudiod` (F-2), on systems after macOS 12 together with AirPlayXPCHelper (F-80) |
+| `pause-audio SECONDS` | Stop coreaudiod for 1-60 s, as if it did not answer, then let it go on |
 | `restart-broker` | Kill the broker; launchd starts it on the next request |
 | `reset-state` | Delete `state.plist` and restart the broker |
 | `sleep-test MINUTES WAKE` | Save the power settings, set the idle sleep timer (1-60 min), turn off TCP keepalive and Power Nap, and schedule a wake in WAKE seconds (60-3600) |
@@ -144,9 +145,9 @@ within a quarter of it. How exactly starts are placed on such an output is teste
 the swing that was measured.
 
 Deployments restart coreaudiod. Leave some minutes between many of them, and run nothing heavy,
-such as the sanitizer tests, at the same time. On macOS 27.3 each restart takes twice as long as the
-one before (F-74): reboot after about eight, or audio stops working. Installing and uninstalling
-restart it once each, `tests/driver-checks.sh` once more. With `--keep` a live test leaves its build
+such as the sanitizer tests, at the same time. On macOS 27.3 each restart by other means than `devctl`
+takes twice as long as the one before (F-74). Installing (unless only the broker or the CLI has
+changed) and uninstalling restart it once each, `tests/driver-checks.sh` once more. With `--keep` a live test leaves its build
 installed, and with `--no-install` the next one uses that and restarts nothing.
 
 What each machine can show:

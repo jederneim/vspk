@@ -373,6 +373,15 @@ coreaudiod before it gives up (seen during F-74), so probably one HAL call got n
 happen in 39 more starts, with a new broker, a new coreaudiod and other clients at the same time.
 `tests/router-checks.sh` takes a sample of the router if it happens again.
 
+## Recovery
+
+From M4, December 2026.
+
+**F-80 Restarting AirPlayXPCHelper ends the doubling of F-74** (VM). After a boot coreaudiod logged
+1, 2 and 4 registrations at its first three starts. Then only the helper was killed: the new one
+registered once with the running coreaudiod, and twice with the next one instead of 8 times.
+`devctl` therefore restarts both together.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

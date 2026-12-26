@@ -29,7 +29,9 @@ install() {  # without -o and -g
     done
     command install "${args[@]}"
 }
-pgrep() { return 1; }
+pgrep() { [ -e "$FAKE/audio-pid" ] && command cat "$FAKE/audio-pid"; }
+kill() { echo "kill $*" >> "$LOG"; }
+sw_vers() { if [ -e "$FAKE/macos12" ]; then echo 12.7; else echo 27.3; fi; }
 sleep() { :; }
 killall() { echo "killall $*" >> "$LOG"; [ ! -e "$FAKE/no-coreaudiod" ]; }
 launchctl() {
@@ -96,7 +98,8 @@ chmod +x "$TEMP/plain"
 for arguments in "" "unknown" "install /tmp" "version x" "sleep-test" "sleep-test 1" \
     "sleep-test 0 60" "sleep-test 61 60" "sleep-test 1 59" "sleep-test 1 3601" \
     "sleep-test 01 60" "sleep-test 1 60 1" "sleep-test 1;id 60" "sleep-test -1 60" \
-    "sleep-test 99999999999999999999 60" "--help"; do
+    "sleep-test 99999999999999999999 60" "pause-audio" "pause-audio 0" "pause-audio 61" \
+    "pause-audio 1 1" "--help"; do
     # shellcheck disable=SC2086
     "$TEMP/plain" $arguments > /dev/null 2>&1
     [ $? = 2 ] || fail "arguments '$arguments' are accepted"
@@ -107,7 +110,7 @@ chmod +x "$TEMP/evil/id"
 version=$(PATH="$TEMP/evil:$PATH" BASH_ENV="$TEMP/evil/rc" ENV="$TEMP/evil/rc" "$TEMP/plain" version)
 [ "$version" = "$(sed -n 's/^VERSION=//p' "$SOURCE/tools/devctl.in")" ] || fail "version: $version"
 for command in install uninstall restart-audio restart-broker reset-state restore-power \
-    "sleep-test 5 120"; do
+    "sleep-test 5 120" "pause-audio 5"; do
     # shellcheck disable=SC2086
     out=$(PATH="$TEMP/evil:$PATH" "$TEMP/plain" $command 2>&1) && fail "$command works without root"
     [ "$out" = "devctl: error: must run as root" ] || fail "$command: $out"
@@ -178,8 +181,9 @@ rejected "a job with a Program key" "Program is not allowed"
 
 restage
 chmod 777 "$STAGE/vspk" "$STAGE/VirtualSpeakers.driver"
+restarted="killall -9 AirPlayXPCHelper killall -9 coreaudiod "
 run 0 install
-[ "$(tr '\n' ' ' < "$LOG")" = "load killall -9 coreaudiod " ] || fail "install: $(cat "$LOG")"
+[ "$(tr '\n' ' ' < "$LOG")" = "load $restarted" ] || fail "install: $(cat "$LOG")"
 support="$SYSTEM/Library/Application Support/$BASE"
 want=$(cat << EOF
 ./Library/Application Support/$BASE/router.req
@@ -205,7 +209,15 @@ codesign --verify -R "$support/router.req" "$STAGE/$BASE.broker" 2> /dev/null &&
 
 touch "$support/state.plist"
 run 0 install
-[ "$(tr '\n' ' ' < "$LOG")" = "unload load killall -9 coreaudiod " ] || fail "again: $(cat "$LOG")"
+[ "$(tr '\n' ' ' < "$LOG")" = "unload load " ] || fail "the same driver again: $(cat "$LOG")"
+[ "$(installed_files)" = "$(printf '%s\n' "$want" "./Library/Application Support/$BASE/state.plist" |
+    sort)" ] || fail "files after a second install: $(installed_files)"
+echo x >> "$SYSTEM/Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/Info.plist"
+run 0 install
+[ "$(tr '\n' ' ' < "$LOG")" = "unload load $restarted" ] || fail "another driver: $(cat "$LOG")"
+cmp -s "$STAGE/VirtualSpeakers.driver/Contents/Info.plist" \
+    "$SYSTEM/Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/Info.plist" ||
+    fail "another driver was not replaced"
 [ -e "$support/state.plist" ] || fail "a new install lost the state"
 run 0 restart-broker
 grep -q "kill SIGKILL" "$LOG" || fail "restart-broker"
@@ -214,8 +226,17 @@ run 0 reset-state
 [ "$(tr '\n' ' ' < "$LOG")" = "unload load " ] || fail "reset-state: $(cat "$LOG")"
 touch "$TEMP/no-coreaudiod"
 run 0 restart-audio
+run 1 pause-audio 5
 run 0 uninstall
 rm "$TEMP/no-coreaudiod"
+touch "$TEMP/macos12"
+run 0 restart-audio
+[ "$(cat "$LOG")" = "killall -9 coreaudiod" ] || fail "restart-audio on macOS 12: $(cat "$LOG")"
+rm "$TEMP/macos12"
+echo 4711 > "$TEMP/audio-pid"
+run 0 pause-audio 5
+[ "$(tr '\n' ' ' < "$LOG")" = "kill -STOP 4711 kill -CONT 4711 " ] || fail "pause: $(cat "$LOG")"
+rm "$TEMP/audio-pid"
 [ ! -e "$TEMP/loaded" ] || fail "uninstall left the job loaded"
 empty_system uninstall
 run 0 uninstall
