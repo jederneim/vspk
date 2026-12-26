@@ -1,17 +1,19 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSL-1.0
 #
-# Checks the installed router and CLI on this machine's default output, with quiet tones and
-# silence. Needs devctl and the staging directory, and somebody logged in at the console; restarts
+# Checks the installed router and CLI on one output of this machine, with quiet tones and silence.
+# Needs devctl and the staging directory, and somebody logged in at the console; restarts
 # the broker, not coreaudiod. Prints one line per check, exits nonzero if one fails. Run by
 # tests/router-live.sh.
 #
 #   router-checks.sh TOOLS [--long SECONDS] [--rate HZ] [--starts N] [--wander FRAMES]
+#                   [--output UID]
 #
 # TOOLS holds vspk-tone, the Python scripts and checks-lib.sh; the statistics are left in
 # TOOLS/results. --long is the length of the sound for the latency (default 30), --rate the rate the
 # output must have (default 48000), --starts how many sounds are started (default 20). --wander is for
-# outputs whose time stamps wander, see router_stats.py.
+# outputs whose time stamps wander, see router_stats.py. --output is the output to use instead of the
+# default one.
 #
 # The router runs as a LaunchAgent: from a terminal, an output that also has an input would ask for
 # the microphone (F-40, F-41).
@@ -20,13 +22,14 @@ usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-long=30 rate=48000 starts=20 wander=0
+long=30 rate=48000 starts=20 wander=0 output=
 while [ $# -gt 1 ]; do
     case $1 in
     --long) long=$2 ;;
     --rate) rate=$2 ;;
     --starts) starts=$2 ;;
     --wander) wander=$2 ;;
+    --output) output=$2 ;;
     *) usage ;;
     esac
     shift 2
@@ -147,6 +150,17 @@ check_start() {
         exits 1 run grep -E "Created for PID: $router_pid\b" "$TEMP/assertions"
 }
 
+# Once, on macOS 27.3, the control loop stood still for the first 30 s (F-79). If it happens again,
+# the sample shows what it waits for.
+check_loop() {
+    if eventually 3 grep -q '"event":"status"' "$TEMP/main.jsonl"; then
+        ok "the control loop runs"
+        return
+    fi
+    run sample "$router_pid" 1 -file "$TEMP/sample.err"
+    fail "the control loop runs; see sample.err"
+}
+
 check_starts() {
     local i left
     # Until the output's clock has been measured (F-70) and its time stamps are smoothed with it.
@@ -251,7 +265,7 @@ main() {
     volume= muted=
     stay_awake
     remember_default_output
-    output=$default
+    output=${output:-$default}
     [ -n "$output" ] && [ "$output" != "$VIRTUAL" ] || { fail "no output to test with"; exit 1; }
     now=$(output_rate "$output")
     [ "$now" = "$rate" ] || { fail "the output runs at $now Hz, not $rate"; exit 1; }
@@ -260,6 +274,7 @@ main() {
     client monitor wait-driver 10
     check_commands
     check_start
+    check_loop
     look
     volume=$(sed -n 's/^volume=//p' "$TEMP/out")
     muted=$(sed -n 's/^muted=//p' "$TEMP/out")

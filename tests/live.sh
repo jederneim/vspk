@@ -8,9 +8,9 @@
 #
 #   tests/live.sh NAME [--local | --remote] [--keep] [--no-install] [-- ARGUMENT...]
 #
-# --keep leaves everything installed. --no-install checks the driver and the broker that --keep has
-# left, with the tools of the build, and spares two restarts of coreaudiod (F-74); it implies --keep.
-# The arguments go to the checks.
+# --keep leaves everything installed. --no-install checks what an earlier run with --keep has left,
+# the CLI too, because the broker admits only the one it was installed with. It spares restarts of
+# coreaudiod (F-74) and implies --keep. The arguments go to the checks.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,7 +19,7 @@ SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
 targets=(--local)
 [ -z "${VSPK_REMOTE:-}" ] || targets+=(--remote)
 keep=
-action=install
+install=1
 name=${1:-}
 [ -f "$ROOT/tests/$name-checks.sh" ] || { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 shift
@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     --local) targets=(--local) ;;
     --remote) : "${VSPK_REMOTE:?set VSPK_REMOTE=user@host}"; targets=(--remote) ;;
     --keep) keep=1 ;;
-    --no-install) keep=1 action=stage ;;
+    --no-install) keep=1 install= ;;
     *) sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
     esac
 done
@@ -46,7 +46,7 @@ arguments=$([ $# = 0 ] || printf ' %q' "$@")
 run_on() {
     local target=$1 result=0
     shift
-    "$ROOT/tools/deploy.sh" "$target" --no-build "$action" || result=1
+    [ -z "$install" ] || "$ROOT/tools/deploy.sh" "$target" --no-build install || result=1
     if [ $result = 0 ]; then
         echo "== ${target#--}: $name checks"
         if [ "$target" = --local ]; then

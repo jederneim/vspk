@@ -4,12 +4,11 @@
 # Installs the build on this machine and, if VSPK_REMOTE=user@host is set, on the test Mac.
 # Needs the one-time setup (tools/devctl-setup.sh) on each machine, and no password after it.
 #
-#   tools/deploy.sh [--local | --remote] [--no-build] [install | uninstall | stage]
+#   tools/deploy.sh [--local | --remote] [--no-build] [install | uninstall]
 #   tools/deploy.sh push-setup         copy the setup scripts to ~/.vspk-setup on the test Mac
 #
 # BUILD_DIR selects the build directory (default: build). --no-build installs what was staged
-# last, so that two deployments can run at the same time. stage copies the files to the staging
-# directory but installs nothing and restarts nothing.
+# last, so that two deployments can run at the same time.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,7 +29,7 @@ for argument in "$@"; do
     --local) remote_too= ;;
     --remote) local_too= ; remote_too=1 ;;
     --no-build) build= ;;
-    install | uninstall | stage | push-setup) action=$argument ;;
+    install | uninstall | push-setup) action=$argument ;;
     *) usage ;;
     esac
 done
@@ -58,7 +57,7 @@ deploy() {
     [ "$version" = "$WANTED" ] ||
         die "$target: devctl has version $version, not $WANTED; run tools/devctl-setup.sh again"
     check=clean
-    if [ "$action" != uninstall ]; then
+    if [ "$action" = install ]; then
         check=installed
         # rsync would empty the target of a link.
         on "$target" '[ ! -L ~/.vspk-staging ]' || die "$target: ~/.vspk-staging is a symlink"
@@ -68,12 +67,11 @@ deploy() {
             rsync -a --delete -e "${SSH[*]}" "$BUILD_DIR/stage/" "$VSPK_REMOTE:.vspk-staging/"
         fi
     fi
-    [ "$action" != stage ] || return 0
     on "$target" "sudo -n $DEVCTL $action"
     on "$target" "bash -s $check" < "$ROOT/tools/check-target.sh"
 }
 
-if [ "$action" != uninstall ] && [ -n "$build" ]; then
+if [ "$action" = install ] && [ -n "$build" ]; then
     cmake --build "$BUILD_DIR" --target stage > /dev/null
 fi
 [ -z "$local_too" ] || deploy local

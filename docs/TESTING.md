@@ -128,12 +128,12 @@ The router and the CLI have two kinds of tests:
   (`router_test`, also under ThreadSanitizer); then the C API from C and from Swift. `cli/tests`
   tests the options, the statistics and the WAV files. None of them starts IO on a device.
 - `tests/router-live.sh` installs the build on both machines, runs `tests/router-checks.sh` on their
-  default outputs and uninstalls again. Arguments after `--` go to the checks. With the defaults (20
-  starts, 30 s of latency) it takes about three minutes. It plays quiet tones and silence, changes
-  no rate, and keeps the statistics files in `logs/`.
+  default outputs and uninstalls again. Arguments after `--` go to the checks; `--output UID` chooses
+  another output. With the defaults (20 starts, 30 s of latency) it takes about three minutes. It
+  plays quiet tones and silence, changes no rate, and keeps the statistics files in `logs/`.
 
 ```
-tests/router-live.sh --local
+tests/router-live.sh --local -- --output AVIODevice
 tests/router-live.sh --remote -- --rate 44100 --long 305 --wander 20    # drift, on a USB DAC
 ```
 
