@@ -1,0 +1,413 @@
+# Specification
+
+Status: Phase 1. Items marked **(verify)** are design decisions without a measurement behind
+them yet; the milestone that implements them must test them. F- and R-numbers refer to
+[FINDINGS.md](FINDINGS.md).
+
+## 1. Purpose and scope
+
+Apps see an output device named **Virtual Speakers** with eight channels. What they play is
+handed to a router process over shared memory, rendered to two channels, and played on a
+physical device the user chose. The virtual device's rate is locked to the physical device, so
+nothing is resampled and the latency is fixed.
+
+Phase 1 delivers:
+
+- the virtual speakers (an AudioServerPlugIn driver),
+- the shared memory broker (a LaunchDaemon),
+- the router library,
+- the router CLI, mainly for automated tests.
+
+Phase 1 renders with a plain downmix. Out of scope until Phase 2: binaural DSP, the menu bar
+app, an installer and uninstaller, and possibly a second virtual device for system sounds
+([ROADMAP.md](ROADMAP.md)). Also out of scope: capture of other apps' audio, more than one
+router at a time, following the system's default output.
+
+Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
+
+## 2. Architecture
+
+```
+ apps ──> coreaudiod ──> VirtualSpeakers.driver ──┐  writes: ring, time line, volume
+                          (_coreaudiod)           │
+                                                  ▼
+ broker (root LaunchDaemon) ──owns──────> shared memory
+   decides who may attach                         ▲
+                                                  │  writes: configuration, clock request
+ physical device <── router library ──────────────┘
+                     (user process: CLI, later the app)
+```
+
+| Component | Language | Role |
+|---|---|---|
+| Driver | C17 | Presents the device, writes audio to the ring, derives its clock from the router's request |
+| Broker | C17 | Owns the memory, checks who attaches, saves the configuration, forwards notifications |
+| Router library `libvspkrouter` | C++20 core (Objective-C++ for app watching), C API with a module map for Swift | Plays the ring on the physical device, controls clock and latency, implements the operating modes |
+| CLI `vspk` | C++20, uses only the C API | Runs and inspects the router |
+| Protocol header | C17 and C++20 | Memory layout, messages, ring functions; shared by all |
+
+Build: CMake with CTest, no third-party dependencies. Standard library features that need a
+newer system than the deployment target are not used; availability warnings are errors.
+
+### 2.1 Names and locations
+
+| Item | Value |
+|---|---|
+| Device name | `Virtual Speakers` |
+| Base ID | `io.github.jederneim.vspk` |
+| Driver bundle ID | `io.github.jederneim.vspk.driver` |
+| Device UID | `io.github.jederneim.vspk.driver.speakers` |
+| Model UID | `io.github.jederneim.vspk.driver.model.speakers` |
+| Broker label and mach service | `io.github.jederneim.vspk.broker` |
+| CLI signing identifier | `io.github.jederneim.vspk.cli` |
+| Log subsystem | `io.github.jederneim.vspk` |
+
+| Path | Content |
+|---|---|
+| `/Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver` | Driver |
+| `/Library/PrivilegedHelperTools/io.github.jederneim.vspk.broker` | Broker |
+| `/Library/LaunchDaemons/io.github.jederneim.vspk.broker.plist` | Broker job |
+| `/Library/Application Support/io.github.jederneim.vspk/router.req` | Code requirement for routers, root-owned |
+| `/Library/Application Support/io.github.jederneim.vspk/state.plist` | Saved configuration, written by the broker |
+| `~/Library/Application Support/io.github.jederneim.vspk/rate-offsets.plist` | Clock offsets per device and rate, written by the router |
+
+A second virtual device, if it is ever added, gets its own suffix next to `speakers`.
+
+## 3. Shared memory protocol
+
+### 3.1 Attaching
+
+A client looks up the broker's mach service and sends one attach request with its role, the
+protocol version and a send right to a port it keeps for its lifetime (F-5, F-7). The reply
+holds a status, the size, a memory entry, and a send right to the broker's **liveness port**.
+
+| Role | Who | Access | Number |
+|---|---|---|---|
+| driver | euid `_coreaudiod` (F-3) | read-write | 1; a new driver replaces the old one |
+| router | code satisfying `router.req` (F-6) | read-write | 1; others are refused as busy |
+| monitor | code satisfying `router.req` | read-only entry **(verify)** | any |
+
+- Refusals have distinct codes: unknown role, version mismatch, not coreaudiod, code check
+  failed, busy, no usable requirement. `router.req` is ignored unless root owns it and nobody
+  else can write it. Without it, only the driver is admitted.
+- The broker logs every decision with pid, uid and path.
+- There is no other way to the audio: no POSIX shared memory (R-1).
+
+### 3.2 Broker restart
+
+The prototype could not recover from this (F-8). The liveness port is a port the broker
+allocates itself. The service port does not serve this purpose, because its receive right goes
+back to launchd when the broker dies.
+
+- Driver and router request a dead-name notification on the liveness port. When it fires, they
+  attach again; the lookup makes launchd start a new broker, which restores the saved
+  configuration.
+- The driver replaces its mapping without blocking IO. Every path that touches the memory,
+  including `GetZeroTimeStamp`, first raises a use count and then loads the mapping pointer
+  (both sequentially consistent). The replacing thread swaps the pointer, then waits for a count
+  of zero before it unmaps the old memory **(verify)**. The router stops its output before it
+  remaps.
+- The replacing thread does not publish a time line itself. It sets a flag, and the next
+  `GetZeroTimeStamp` publishes the running time line as a new start in the new memory (3.4). An
+  audible gap is acceptable; staying silent is not.
+- If no broker answers, the driver retries once a second. The device keeps working and its audio
+  is dropped.
+
+### 3.3 Notifications
+
+Shared memory carries the values. To avoid polling, a client that changed something the other
+side must act on sends the broker a small `NOTIFY` message; the broker forwards it to the other
+client's port without waiting **(verify)**. It is used for configuration, rate and latency
+changes (router to driver) and for rate requests (driver to router). On a notification from the
+router the broker also saves the configuration if it changed. Notifications carry no data and
+may be merged; receivers compare the memory with what they last saw. Realtime code never sends
+them.
+
+### 3.4 Memory layout
+
+Every field has exactly one writer. Each writer's fields are on their own cache lines. Access
+goes through helper functions built on the compiler's `__atomic` operations, usable from C and
+C++.
+
+| Writer | Fields |
+|---|---|
+| Broker | magic, protocol version; attached clients (role, pid, attach generation); the saved configuration, until a router attaches |
+| Driver | IO running, time line, write positions, volume, mute, requested rate and its counter, statistics |
+| Router | configuration (configured flag, offered rates, output rate, latency to report), clock request and its time, status (mode, output state, measured latency, counters) |
+
+- **Time line**: one record under a sequence counter: start number, sample rate, ring position
+  and sample time of the start's first frame, and an anchor (sample, host time, host ticks per
+  frame). A new start number means the reader must place the sound again. A reader tries a few
+  times. If it fails, it goes on with its last record, or plays silence until the next callback
+  if it has no valid one.
+- **One writer at a time**: `StartIO` writes the record when IO starts from idle, before the HAL
+  asks for time stamps. While IO runs, only `GetZeroTimeStamp` writes it. Concurrent calls take
+  a try-flag; a call that does not get it returns the last pair.
+- **Driver restart**: the memory outlives coreaudiod. On attach the driver resets all its fields
+  before anything else, and start numbers begin at a value derived from the host time, so they
+  never repeat. The router ignores the fields of a driver that the broker no longer lists as
+  attached.
+- **Configuration**: also one record under a sequence counter, with at most 16 rates. Readers
+  copy it, then validate the copy.
+- **Clock request**: host ticks per frame in one 64-bit value, so the driver never retries.
+- **Ring**: 32768 frames of 8 interleaved float32 channels (683 ms at 48 kHz, 171 ms at 192
+  kHz).
+
+**Trust.** The driver runs inside the audio system and must survive any content. Channel count
+and ring size are constants, not read from memory. Rates outside 8-384 kHz and clock requests
+more than 500 ppm from nominal are ignored; a reported latency above the ring size counts as 0.
+The driver keeps its own positions privately, publishes copies, never reads them back, and masks
+every ring index.
+
+### 3.5 Ring
+
+A frame's position is `start position + (sample time - start sample)`. The writer always writes
+and never checks the reader; it fills gaps with silence, and a gap of a whole ring or more
+clears the ring. This replaces the prototype's queue, whose writer stopped when the reader was
+late, and removes the failure in F-9 **(verify)**.
+
+Because the writer may overwrite what is being read, it publishes two positions: `write_begin`,
+the end of the range it is about to write (including filled gaps), before touching the samples,
+and `write_end` after them. A reader accepts positions below `write_end`, copies, and then
+checks that they are still at or above `write_begin - ring size`. Samples are accessed as
+relaxed 32-bit atomics, so the overlap is not a data race; the header's functions contain the
+necessary fences.
+
+The reader asks for the positions it needs:
+
+- not written in time, while IO runs: silence, counted as **late frames**;
+- already overwritten: silence, counted as **lost frames**;
+- written, but due before the output could play them, at a start or when a router joins a
+  running sound: skipped, counted as **skipped at start**. This is expected in `on-demand`
+  (F-26).
+
+The padding before the first IO cycle (F-23) and the time after the last write of a stopped
+sound are not counted. Since reading changes nothing, monitors can record the ring while a
+router plays it.
+
+## 4. Virtual speakers (driver)
+
+- One output stream: 8 channels, float32, interleaved. **No input stream**, so apps are not
+  asked for microphone access (F-40).
+- Preferred channel layout, as channel descriptions: L R C LFE Ls Rs Rls Rrs (F-10).
+- **Presence**: the device exists while an output is configured, whether or not a router runs or
+  the output is plugged in (F-34, R-6). Without a router its audio is dropped. With no saved
+  configuration it is hidden.
+- **Nominal rates**: exactly the rates the router published; its current rate follows the
+  output's. A client's rate change becomes a request to the router if one runs, else the driver
+  changes by itself (F-35). Rates are announced again when the device appears (F-37).
+- **Clock**: `GetZeroTimeStamp` uses a period of 16384 frames. At each period it re-anchors at
+  the last returned pair and moves its ticks per frame towards the request, by at most 2 ppm
+  (F-19). When IO starts from idle and after a nominal rate change, it takes a valid request at
+  once (F-15). A request older than 3 s means there is no router, and the driver returns to the
+  nominal rate. The seed stays constant.
+- **StartIO** starts the time line at once and returns. It never waits for the router (F-20).
+- **Latency**: reports the value the router published, 0 if there is none.
+- **Volume and mute**: a master volume of -96 to 0 dB and a mute control, so the volume keys
+  work. The driver publishes the linear gain and the mute state, and does not change the audio
+  itself. Both survive restarts through the plug-in host's storage **(verify)**.
+- Derived from Apple's NullAudio sample, reduced to what is needed: no input, data source,
+  play-through or box objects **(verify that presence changes still work without the box,
+  F-31)**.
+
+## 5. Router library
+
+### 5.1 Output
+
+- Plays through AUHAL with input disabled, at the device's nominal rate, on the device's
+  preferred stereo channels. Any existing output can be chosen by UID except Virtual Speakers
+  itself and aggregates that contain it.
+- Follows devices by UID and moves its listeners when IDs change (F-32).
+- While the chosen output is missing the router waits, and resumes when it returns. It never
+  switches to another device by itself.
+- Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30).
+
+### 5.2 Latency
+
+```
+target   = 2 x output IO buffer + output safety offset + margin (default 256 frames)
+reported = target + processor latency + output device latency
+```
+
+The target is fixed for a device, rate and buffer size, and does not depend on when a sound
+starts (F-16). It is computed again whenever one of them changes. An output whose target exceeds
+half the ring is refused.
+
+At every new start number, the render callback places the start's first frame `target` frames
+after its presentation time: silence before it if there is time left, otherwise the frames
+already due are skipped (F-22). Latency measurements from before are discarded, and implausible
+ones rejected. The time line is never shifted to catch up, and nothing is trimmed (R-4).
+
+### 5.3 Clock
+
+- Rate estimate: least-squares slope over the last 60 s of render time stamps, one per second,
+  used from 30 s on (F-14).
+- Before that: the offset saved for this device and rate, else 0 ppm (F-15).
+- Correction: the measured latency, averaged over each second and smoothed over 10 s, is pulled
+  to the target with a 60 s time constant, by at most 50 ppm (F-17).
+- The request is refreshed every second for as long as the router runs, also while the output is
+  stopped.
+
+### 5.4 Rate changes
+
+When the output's rate changes, the router rebuilds its output at the new rate, waits until it
+runs, and then publishes the rate (F-36). If the output is meant to be off (idle `on-demand`,
+sleep), it publishes at once instead of waiting. In both cases it computes the target again and
+loads the offset for the new rate, and leaves nothing pending that could drop the start of the
+next sound (F-39). Until the virtual device has followed, it plays silence. A client's request
+is applied to the output; if the output refuses, both stay as they are.
+
+### 5.5 Processing
+
+Rendering is a replaceable processor: 8 channels in, 2 channels out, same frame count, with a
+declared latency. It is called on the render thread under the realtime rules.
+
+The built-in downmix, with a default gain of 0.5:
+
+```
+L = gain * (FL + 0.707 * (C + Ls + Rls))
+R = gain * (FR + 0.707 * (C + Rs + Rrs))        LFE is ignored
+```
+
+The router then applies volume and mute, with a ramp of about 10 ms on changes, clips to ±1, and
+counts clipped samples (F-11). The physical device's own volume is not touched.
+
+### 5.6 Operating modes
+
+| Mode | The physical output runs | Beginning of a sound |
+|---|---|---|
+| `always` | while the router runs | complete |
+| `on-demand` | from the start of IO on the virtual device until a hold time (default 10 s) after it ends | may be cut off by the output's start time (F-26) |
+| `apps` | as `always` while one of the listed apps runs, else as `on-demand` | complete for listed apps, once the output runs |
+
+- **Sleep**: in every mode the router allows sleep while its output runs
+  (`kAudioHardwarePropertySleepingIsAllowed`, F-28), stops the output when the system is about
+  to sleep, and starts it again on wake if the mode asks for it (F-29). An app that is playing
+  still keeps the Mac awake, as with any device.
+- **on-demand** starts on `IsRunningSomewhere` of the virtual device (F-25), not by polling.
+  Frames already due are skipped, so the latency is the same as in the other modes.
+- **apps** matches bundle identifiers against `NSWorkspace.runningApplications`, observed by
+  KVO. This covers apps without a Dock icon, which the launch notifications leave out **(verify
+  on both systems, including under a LaunchAgent)**. KVO is delivered on the main thread, so in
+  this mode the host process must run its main run loop. Helper processes do not count; the app
+  itself must run.
+- Changing the mode or the app list takes effect without interrupting a running sound. Going
+  from `always` to `on-demand` while the device is idle stops the output after the hold time.
+
+### 5.7 C API
+
+Opaque handle, plain C types, no exceptions across the boundary. Structs that may grow start
+with their size. Sketch; M3 fixes the details:
+
+```c
+typedef struct vspk_router vspk_router;
+typedef enum { VSPK_MODE_ALWAYS, VSPK_MODE_ON_DEMAND, VSPK_MODE_APPS } vspk_mode;
+
+vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **out);
+vspk_result vspk_router_start(vspk_router *);     // attach, configure, run
+void        vspk_router_stop(vspk_router *);      // stays configured
+void        vspk_router_destroy(vspk_router *);
+
+vspk_result vspk_router_set_output(vspk_router *, const char *device_uid);
+vspk_result vspk_router_set_mode(vspk_router *, vspk_mode, const char *const *bundle_ids, size_t count);
+vspk_result vspk_router_set_processor(vspk_router *, const vspk_processor *);  // only while stopped
+void        vspk_router_get_status(vspk_router *, vspk_status *);
+
+vspk_result vspk_unconfigure(void);               // hides the virtual device
+vspk_result vspk_list_outputs(vspk_output_callback, void *context);
+vspk_result vspk_monitor_open(vspk_monitor **out); // read-only: status and recording
+```
+
+Events (state changes, errors) arrive through a callback on the library's own serial queue.
+
+### 5.8 Process and permissions
+
+- The router runs in the user's session, not as root (R-8). It stops at logout; the virtual
+  device stays and drops audio.
+- With fast user switching the first router keeps the ring; others get "busy".
+- Executables using the library are signed with the hardened runtime, **without** the
+  `com.apple.security.device.audio-input` entitlement and without
+  `NSMicrophoneUsageDescription`. Then outputs that also have an input cause no prompt, provided
+  the process is its own responsible process (F-41). A CLI started from a terminal is not; run
+  it as a LaunchAgent for such outputs.
+
+- Release signatures do not carry `com.apple.security.get-task-allow`; with it, other processes
+  of the user could read the router's memory, and so the audio.
+
+## 6. Broker
+
+- LaunchDaemon started on demand through its mach service; no polling, no other interface.
+  launchd starts a job at most once every 10 s by default, so the job sets `ThrottleInterval` to
+  1 **(verify)**.
+- Holds the memory, runs the policy in 3.1, forwards notifications (3.3).
+- Saves the configured flag, offered rates and output rate to `state.plist` (written to a
+  temporary file and renamed), and restores them at start, before any router runs (F-34). Values
+  are range-checked in both directions.
+- The router requirement is `router.req`. Development builds pin the code directory hash. A
+  universal binary has **one hash per architecture**, and all of them are listed. Releases
+  (Phase 2) use the Developer ID team and signing identifier.
+
+## 7. CLI
+
+```
+vspk devices [--json]                      list outputs: UID, name, rates, has input
+vspk run --device UID [options]            run the router in the foreground
+vspk status [--json]                       configuration, attached clients, rates, latency, counters
+vspk dump --seconds S OUT.wav              record the ring (8 channels), also while a router runs
+vspk unconfigure                           hide Virtual Speakers; refused while a router runs
+```
+
+Options of `run`:
+
+| Option | Meaning |
+|---|---|
+| `--mode always\|on-demand\|apps` | Operating mode, default `always` |
+| `--app BUNDLE_ID` | Repeatable; with `--mode apps` |
+| `--hold SECONDS` | Hold time of `on-demand`, default 10 |
+| `--margin FRAMES` | Latency margin, default 256 |
+| `--gain G` | Downmix gain, default 0.5 |
+| `--stats FILE` | JSON Lines: one record per second and one per event (`-` for stdout) |
+| `--record FILE.wav` | Also write the final two channels to a file |
+| `--duration SECONDS` | Stop by itself |
+| `--check` | At the end, fail on late or lost frames, output restarts, or latency off target. Frames skipped at a start are reported but do not fail it |
+
+Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is
+running, 5 device not found, 6 `--check` failed. SIGINT and SIGTERM stop cleanly.
+
+Recording and logging happen outside the render callback, which only fills a preallocated queue.
+
+## 8. Failure behavior
+
+| Event | Behavior |
+|---|---|
+| Router stops or crashes | Device stays; audio is dropped; the clock returns to nominal after 3 s. A new router is admitted at once and joins a running sound. |
+| Broker stops or crashes | Driver and router attach again by themselves (3.2). |
+| coreaudiod restarts | The driver loads and attaches again; the router notices, rebuilds its output and moves its listeners. |
+| Output unplugged | Router waits; the virtual device stays. Playback resumes when the output returns, at whatever rate it has (F-38). |
+| Output rate changes | 5.4. |
+| Sleep, dark wake | 5.6; no restarts while system audio is unavailable (F-30). |
+| Client jumps in sample time | Heard as silence for the gap; the time line is kept (3.5). |
+| Mismatched versions | The broker refuses the attach; the driver keeps retrying. |
+
+## 9. Targets
+
+| Quantity | Target |
+|---|---|
+| Late, lost and skipped frames, output running | 0 at starts and during 30 min |
+| Latency at a start | equal to the target, ±2 frames |
+| Latency during a sound | within ±1 ms of the target |
+| Same latency in all modes | yes |
+| Idle sleep with an idle router | not prevented in any mode |
+| Recovery after any event in section 8 | without user action, within 5 s of the cause ending |
+
+## 10. Risks and open points
+
+- Real hardware on macOS newer than 12, Bluetooth outputs, and outputs with input on real
+  hardware are untested. Bluetooth is not a Phase 1 target, but must not crash or hang the
+  router.
+- The driver role is checked by uid only; any `_coreaudiod` process could claim it. Root can
+  read the audio in any case.
+- The margin has been tried only with 512-frame buffers and without CPU load, and after a rate
+  change as little as 13 frames were left (F-42). M4 records the spare frames; M6 tests load.
+- Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of short sounds.
+  M5 measures how much; that decides whether a separate device for system sounds is needed.
