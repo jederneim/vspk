@@ -1,0 +1,231 @@
+# Findings
+
+Facts the design rests on, measured with a throwaway prototype in December 2026 before this
+repository existed. Items are numbered so that other documents can cite them; numbers are never
+reused. Add new measurements under the next free number, with the environment and date.
+
+Environments:
+
+- **VM**: macOS 27.3, arm64, virtual machine. Its only real output, the virtual sound device,
+  also has an input stream and runs on the host's clock.
+- **Mac**: an Intel Mac on macOS 12.7.6 with a built-in output (44.1 kHz), HDMI and a USB DAC
+  (own crystal, 44.1 kHz and up). None of its outputs has input streams.
+
+"Both" means both environments. Clock, start and rate-change runs played silence: "no glitches"
+there means clean counters, not a listening test. Frames are at 48 kHz unless noted. The
+prototype's driver was derived from Apple's NullAudio sample; its consumer process is called the
+router here.
+
+## Loading, processes and transport
+
+**F-1 Ad-hoc signing is enough to load the driver** (both, SIP on). AMFI logs a complaint and
+coreaudiod loads the plug-in anyway. Not tested: unsigned, Developer ID.
+
+**F-2 Restarting coreaudiod.** `launchctl kickstart -k system/com.apple.audio.coreaudiod` is
+refused while SIP is on (error 150, VM). `killall -9 coreaudiod` as root works; launchd
+relaunches it.
+
+**F-3 The driver runs in its own process** as `_coreaudiod` (uid 202), one process per plug-in.
+The host executable's path differs between macOS versions, so identify it by uid, not path.
+
+**F-4 Sandbox of the driver's host.** File writes outside the cache and temporary directories
+are denied. Mach lookups are not restricted, even for names missing from
+`AudioServerPlugIn_MachServices` (both). The key is the documented contract, so list the name
+anyway.
+
+**F-5 Shared memory through a broker works** (both). A root LaunchDaemon allocates the memory
+and answers one mach request per client with a memory-entry send right, which the client maps.
+After that the data path is a lock-free ring with no messages per IO cycle. launchd starts the
+broker on demand.
+
+**F-6 The broker can enforce who attaches** (both). It reads the audit token of the request.
+Driver role: only euid `_coreaudiod`. Router role: `SecCodeCopyGuestWithAttributes` with the
+audit token, then `SecCodeCheckValidity` against a requirement file owned by root. Other code
+was refused with -67050. Without a certificate the requirement pins the build's cdhash, so every
+rebuild must be allowed again.
+
+**F-7 One router at a time.** The request carries a send right to a port the router keeps; the
+broker frees the slot on its dead-name notification. A restarted router was admitted 12-214 ms
+after the old one went away. Being root does not bypass the rule.
+
+**F-8 A restarted broker hands out new memory** that an already attached driver does not use.
+The prototype did not solve this; only restarting coreaudiod did.
+
+**F-9 A producer jump beyond the ring must move the write position.** While a client
+reconfigures, the HAL skips cycles and the sample time can jump by more than the ring size.
+Dropping such a write without moving the position made every later write fail too, until the
+sound ended. Marking the hole and playing it as silence fixed it.
+
+## Channels
+
+**F-10 Channel order.** With the preferred layout L R C LFE Ls Rs Rls Rrs, published as channel
+descriptions, the HAL remaps client streams by speaker label: MPEG 7.1 (both), WAVE 7.1 and two
+5.1 orders (VM) all landed on the right device channels, without leakage. Without a client
+layout, channels map 1:1 by index. Stereo and 5.1 are not upmixed; the other channels are
+silent.
+
+**F-11 Downmix headroom.** With L/R at 1, C and surrounds at 0.707 and LFE ignored, seven
+full-scale channels peak at 3.12. A gain of 0.5 therefore still clips (1.56) in the worst case.
+
+## Clock and latency
+
+**F-12 Drift without slaving.** USB DAC: +40 ppm against the host clock, the ring lost 115
+frames/min and would underrun after about 18 min from a 2048-frame fill. Built-in output: no
+drift (same crystal). VM: none measurable, so drift can only be tested on real hardware.
+
+**F-13 The HAL follows a slowly changing zero time stamp rate.** Requested offsets of ±200 ppm
+moved the ring fill as calculated, without glitches and with a constant seed (VM). Closed loop
+on the USB DAC: 30 min with a constant fill, 0 underruns and 0 overruns, no resampler.
+
+**F-14 Rate estimate.** Render time stamps of the USB DAC jitter. End points of a 20 s window
+gave ±10 ppm of noise; a least-squares fit over 60 s of one-second samples gave ±1 ppm. An
+estimate from a few seconds can be far off (-21 and +454 ppm were seen), so only estimates from
+30 s or more are usable.
+
+**F-15 Keep the offset.** The DAC's offset was stable between runs (37.9 and 38.5 ppm). With it
+saved per device and applied from the first frame, the latency stayed on target from the start.
+With nothing saved, a long sound drifted about 40 frames (0.9 ms) in its first 30 s, once.
+
+**F-16 Fixed latency target.** `2 x IO buffer + safety offset + 256 frames` of margin worked on
+both: 1380 frames (28.8 ms, VM) and 1353 frames (28.2 ms, USB DAC), with 512-frame buffers.
+Every start on a running output landed exactly on target. The safety offset depends on the rate.
+
+**F-17 Latency precision.** Controlling the latency measured from time stamps (60 s correction
+time, 10 s smoothing) held it within about ±20 frames (±0.4 ms) on the USB DAC over 5 min. The
+rest is the HAL's own view of the USB clock; a faster loop only chased the noise.
+
+**F-18 Another process cannot read the virtual device's clock** unless it runs IO on it
+(`AudioDeviceGetCurrentTime` fails). The driver must publish the origin and rate of its time
+line.
+
+**F-19 Clock steps.** The prototype's driver re-anchored every 16384 frames and changed its rate
+by at most 2 ppm per period. That hides estimate noise and is fast enough for crystal drift.
+
+## Starting IO
+
+**F-20 `StartIO` must not wait for the router** (VM). On macOS 27.3, starting a built-in or
+aggregate output makes the client process query every device, including the virtual one, and
+those queries wait while the virtual device's `StartIO` runs. A `StartIO` that waits for the
+router's output then ends in its timeout. macOS 12 with USB does not do this. The same handshake
+had worked in the VM before a restart, for an unknown reason, and USB or Bluetooth outputs on
+newer systems were not tried; the design must not depend on either.
+
+**F-21 A blocked `StartIO` freezes property reads** on that device in every process, although
+the HAL itself accepted delays up to 10 s. `IsRunningSomewhere` changes only after it returns.
+
+**F-22 Non-blocking start works.** The driver starts its time line at once and publishes the
+ring position and host time of sample 0; the router's render callback places sample 0 exactly
+`target` after its presentation time. With the output already running, 18 of 18 starts were on
+target with 0 late frames, 272-698 frames to spare on the USB DAC, and start calls of 13-27 ms
+(VM).
+
+**F-23 The first IO cycle comes about 10 ms after the start.** The gap before it is silence the
+driver pads, not lost audio; do not count it as an underrun.
+
+**F-24 Output start times**, from the start call to the first render callback: virtual device
+25-38 ms; built-in output 13 ms, about 125 ms after a long idle; USB DAC 72-77 ms (the call
+itself blocks 61-66 ms). Keeping the unit initialized does not make it faster. A stalled
+built-in output took 10 s to fail (F-30).
+
+**F-25 Activity signal.** `kAudioDevicePropertyDeviceIsRunningSomewhere` on the virtual device
+fires about 12 ms after a client's start call, about 12 ms before the driver's first IO cycle,
+and about 11 ms after a stop (both). It also works in a process outside a user session.
+
+**F-26 Starting the output only on demand loses the beginning of a sound.** With the target of
+F-16, 673-747 frames (14-16 ms) were skipped on the VM. A slower device loses more; F-24
+suggests about 50-100 ms on a USB DAC. A margin covering the slowest start avoids the loss at
+the cost of latency (100 ms margin: 123 ms in total, nothing lost, VM), but that start time is
+not known in advance.
+
+## Power
+
+**F-27 A running output keeps the Mac awake.** coreaudiod holds `PreventUserIdleSystemSleep` for
+as long as any client runs a physical output.
+
+**F-28 `kAudioHardwarePropertySleepingIsAllowed` = 1 removes that** for the setting process
+only. An app playing to the virtual device still holds the assertion, as usual (both). The Mac
+really went to idle sleep with the router's output running.
+
+**F-29 Sleep and wake.** Stopping the output on `kIOMessageSystemWillSleep` avoids useless
+restarts. After `kIOMessageSystemHasPoweredOn` the output ran again within 73 ms, and sounds
+started right after the wake were on target with 0 late frames.
+
+**F-30 Outputs can fail silently.** In dark wake no audio device runs IO, yet
+`AudioOutputUnitStart` returns success; the built-in output also once timed out this way. A
+watchdog on missing render callbacks (3 s) recovers. It must not count while audio is
+unavailable: `System Capabilities` of IOPMrootDomain has no audio bit in a dark wake (9, against
+15 when awake).
+
+## Device presence and rates
+
+**F-31 The virtual device can be added and removed at run time** by notifying the change of the
+plug-in's device list (the prototype also notified its box object). Apps see it like a hot-plug.
+If it was the default output, macOS moves the default away on removal and back when it returns
+(VM).
+
+**F-32 Object IDs are not stable.** A device that comes back has a new ID, and IDs differ
+between processes. Only the UID identifies a device; listeners must be moved to the new ID.
+
+**F-33 Clients do not survive a removal.** A client bound to the removed device keeps getting
+render callbacks without an error, and its audio goes nowhere, even after the device returns.
+
+**F-34 Presence follows the configuration, not the hardware.** The broker saves "an output is
+configured" and the output's rates, and restores them when it starts. The device was then right
+after a restart of broker and coreaudiod, before any router ran, and stayed hidden after
+unconfiguring (both).
+
+**F-35 The virtual device can follow the output's nominal rate** through
+`RequestDeviceConfigurationChange`: within 106-341 ms (VM) and 952-1169 ms including the DAC's
+own 680 ms (Mac). A client setting the rate is served by the router setting the output (184-384
+ms, VM).
+
+**F-36 Order of a rate change.** The router must rebuild its output at the new rate and see it
+running before it publishes the rate. The other order made the restart 3399-4194 frames late.
+
+**F-37 Rate changes announced while the device is hidden are lost** (Mac). Announce the rates
+again after the device appears. (The fix was checked only with rates unchanged while hidden.)
+
+**F-38 A USB DAC may come back at another rate** after a replug (44.1 instead of 48 kHz).
+
+**F-39 Unplug and replug** of the USB DAC were detected at once through the device list. A
+queued reset that ran at the next start dropped its first 200 ms; clear state when the event
+happens.
+
+**F-42 Starts after a rate change have less time to spare**: 13-675 frames on the USB DAC,
+87-603 on the VM, all still on target. At the low end the 256-frame margin is nearly used up.
+
+**F-43 The VM's output sometimes nearly stops after a rate change** (1-2 callbacks/s for up to
+about 6 s), which makes starts late. This is the virtual sound device, not the design. A
+watchdog on missing callbacks does not notice it.
+
+## Microphone permission
+
+**F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
+whichever API it uses and even with input disabled (VM; nine variants). While the dialog is up,
+the start call blocks. Denying does not stop output. Output-only devices never prompt.
+
+**F-41 Hardened runtime without the `com.apple.security.device.audio-input` entitlement** is
+denied silently, without a dialog or a delay, if the process is its own responsible process
+(LaunchAgent or app). A program started from a terminal is attributed to the terminal (VM).
+
+## Rejected alternatives
+
+| | Alternative | Why not |
+|---|---|---|
+| R-1 | POSIX shared memory created by the driver | Works, but any local process could read or inject audio without a permission prompt. |
+| R-2 | `StartIO` waits for the output | F-20, F-21. |
+| R-3 | Controlling the ring fill to a learned level | Quantized by the IO buffer, relearned after every start, latency differs between starts. |
+| R-4 | Trimming the ring after a slow start | Audible skip about a second into the sound. |
+| R-5 | A margin that covers the output's start | Start time is unbounded across devices (F-26). |
+| R-6 | Hiding the device while the output is unplugged | Clients do not survive a removal (F-33), and state tracking is complex. |
+| R-7 | Resampling in the router | Not needed with slaving and rate following (F-13, F-35). |
+| R-8 | A root daemon as the router | Works and survives logout, but a root process doing audio is a poor fit for a per-user app, and it cannot follow apps in the user's session. |
+
+## Not tested
+
+- Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
+- Developer ID and notarized signing.
+- Clicks when the output starts or stops, and listening tests of rate changes.
+- Real multichannel apps, and the speaker setup in Audio MIDI Setup.
+- IO buffer sizes other than 512 frames; behavior under CPU load.
+- That a monitor's mapping is really read-only; a router crash (only restarts by launchd).
