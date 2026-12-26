@@ -336,12 +336,28 @@ with the time stamps, although the sound itself does not.
 **F-74 On macOS 27.3 every restart of coreaudiod doubles the work of the next one** (VM). At each
 restart AirPlayXPCHelper registers its driver again once for every registration it has made before:
 the log counts 1, 2, 4, 8 ... 2048, 4096 lines "Registering remote driver" in thirteen coreaudiod
-processes after one boot. 1024 took 4 s, 2048 took 25 s and 4096 about 2 min, and coreaudiod
-kept a full core busy for more than 5 min after that. Meanwhile every audio client hung and the
-load rose to 50. A freeze of the VM during repeated deployments probably had the same cause. The
-count starts again when AirPlayXPCHelper does, that is with a reboot.
+processes after one boot. 1024 took 4 s, 2048 took 25 s and 4096 about 2 min; after that coreaudiod
+kept a core busy for more than 20 min. At first every audio client hung and the load rose to 50;
+later each client spent 21 s of processor time before its first answer. A freeze of the VM
+during repeated deployments probably had the same cause. The count starts again when
+AirPlayXPCHelper does, that is with a reboot.
 
-@@VM@@
+**F-75 Starts are on target** (Mac, USB DAC at 44.1 kHz, target 1349 frames, reported 1417). Two runs of
+20 sounds, the output running and its rate measured: measured latency -14.2 to +11.6 frames from the
+target, mean +1.1 and -0.9, which is the wander of F-73; no frame late, lost, missed or skipped.
+Between the first block's arrival and its turn 286-765 frames were left (first run) and 390-752
+(second), against 13-675 after rate changes (F-42).
+
+**F-76 The latency holds on a drifting output** (Mac, 305 s, output +34.8 to +37.7 ppm): every
+one-second mean within -12.2 and +11.6 frames of the target (0.28 ms), mean -0.2, correction -4.4 to
++0.9 ppm, no frame late or lost, no restart.
+
+**F-77 A killed broker costs well under a second** (Mac, during a sound). The router was attached again and
+its output ran 24 ms after it noticed; the sound went on by itself, with the 935 and 1274 frames
+skipped that had come late. The latency was at most 28.7 frames (0.65 ms) off in the next sound.
+
+**F-78 The router does not keep the Mac awake** (Mac). With sleep allowed (F-28), neither the router
+nor coreaudiod on its behalf holds a sleep assertion while the output runs.
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
