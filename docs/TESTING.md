@@ -104,6 +104,26 @@ The broker has three kinds of tests:
 All of them use `vspk-testclient`, which attaches in any role and carries out actions in order;
 without arguments it lists them. Its `abuse` command sends the broker what it must refuse or ignore.
 
+The driver has two kinds of tests:
+
+- `driver/tests` tests the clock, the ring writer, the property tables and the handling of the
+  configuration as functions. `driver_test` runs the whole driver in a process of its own, with a
+  stand-in for the HAL, against a real broker under another service name. All of them also run under
+  sanitizers.
+- `tests/driver-live.sh` installs the build on both machines, runs `tests/driver-checks.sh` there
+  and uninstalls again (`--keep` leaves it installed). It takes about two minutes, restarts
+  coreaudiod three times on each machine and starts no IO on a physical output.
+
+`vspk-testclient` stands in for the router. Its `record` command writes the ring to a WAV file,
+`follow` answers rate requests, `clock` requests a clock and `garbage` fills everything the driver
+reads with random and extreme values. After `garbage` the broker must be restarted (F-56).
+`vspk-tone` plays a tone of another frequency on each of 1-8 channels, with or without a layout,
+and shows the device as a client sees it. It refuses devices that have an input. `analyze_wav.py`
+prints the level of each tone in each channel of a recording.
+
+Deployments restart coreaudiod. Leave some minutes between many of them, and run nothing heavy,
+such as the sanitizer tests, at the same time.
+
 What each machine can show:
 
 | | VM | Test Mac |

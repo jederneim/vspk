@@ -57,6 +57,12 @@ broker_answers() {
     "$HOME/.vspk-staging/vspk-testclient" monitor > /dev/null || status=$?
     [ $status = 0 ] || [ $status = 3 ]
 }
+# The driver's process is the one the broker lists as attached: it has granted the driver's role.
+driver_attached() {
+    local listed
+    listed=$("$HOME/.vspk-staging/vspk-testclient" monitor show | sed -n 's/^driver=\([0-9]*\) .*/\1/p')
+    [ -n "$listed" ] && [ "$listed" != 0 ] && [ "$listed" = "$(driver_pid)" ]
+}
 broker_process() { ps -axo command= | grep "^/Library/PrivilegedHelperTools/$BASE\.broker" > /dev/null; }
 broker_job() { launchctl print "system/$BASE.broker" > /dev/null 2>&1; }
 owned_by_root() { [ -e "$1" ] && [ "$(stat -f %Su:%Sg "$1")" = root:wheel ]; }
@@ -69,6 +75,7 @@ installed)
     check "broker answers" broker_answers
     check "coreaudiod runs" eventually audio_runs
     check "driver process exists" eventually driver_process
+    check "broker has granted the driver's attach" eventually driver_attached
     check "coreaudiod and the driver process stay up" stable audio_and_driver_pids
     ;;
 clean)
