@@ -8,7 +8,7 @@ deploy and test is in [TESTING.md](TESTING.md).
 | | Milestone | Status |
 |---|---|---|
 | M0 | Foundation: build, protocol, deployment | done 2026-12-26 |
-| M1 | Broker | planned |
+| M1 | Broker | done 2026-12-26 |
 | M2 | Driver | planned |
 | M3 | Router library and CLI, `always` mode | planned |
 | M4 | Rate following and recovery | planned |
