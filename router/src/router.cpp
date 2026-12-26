@@ -13,6 +13,7 @@ namespace {
 
 constexpr double kStallSeconds = 3;       // without callbacks (SPEC 5.1)
 constexpr double kStallAfterWakeSeconds = 1.5;  // when audio has only just become available
+constexpr double kSilentSeconds = 0.5;       // without callbacks: not running, for the state
 constexpr double kFirstCallbackSeconds = 2;  // USB outputs take 0.1 s (F-24)
 constexpr double kNoAnswerSeconds = 5;       // from the audio system, until that is reported
 constexpr double kSleepSeconds = 5;          // for closing the output before the Mac sleeps anyway
@@ -796,7 +797,10 @@ void Router::check_stall() {
 void Router::update_report() {
     renderer_.load_report(&report_);
     if (report_.callbacks == seen_callbacks_) {
-        if (state_ != VSPK_STATE_MISSING) set_state(VSPK_STATE_STARTING);
+        // The last look may have been only a moment ago.
+        if (state_ != VSPK_STATE_MISSING &&
+            host_seconds(seen_callbacks_at_, host_now()) > kSilentSeconds)
+            set_state(VSPK_STATE_STARTING);
         return;
     }
     seen_callbacks_ = report_.callbacks;

@@ -1309,6 +1309,29 @@ void notices_by_listening() {
     }
 }
 
+// The look that comes once a second may follow the first callback at once. With a long buffer there
+// is no second one yet, which does not mean that the output has stopped.
+void running_stays_running() {
+    Rig rig;
+    rig.world->set_timing("a", {4096, 73, 0});
+    start_with_sound(rig);
+    std::uint32_t rate = 48000;
+    for (int i = 0; i < 10; i++) {
+        const int events = rig.log.count(VSPK_ROUTER_EVENT_STATUS);
+        EVENTUALLY(rig.log.count(VSPK_ROUTER_EVENT_STATUS) > events);
+        sleep_seconds(0.45 + 0.055 * i);
+        const int restarts = rig.log.count(VSPK_ROUTER_EVENT_RESTARTED);
+        rate = rate == 48000 ? 44100 : 48000;
+        rig.world->set_rate("a", rate);
+        EVENTUALLY(rig.log.count(VSPK_ROUTER_EVENT_RESTARTED) > restarts);
+        const std::uint64_t restarted = now();
+        sleep_seconds(0.4);
+        const std::lock_guard guard(rig.log.lock);
+        for (const Event &event : rig.log.events)
+            CHECK(event.at < restarted || event.type != VSPK_ROUTER_EVENT_STATE);
+    }
+}
+
 void notices_by_looking() {
     Rig rig;
     World &world = *rig.world;
@@ -1344,6 +1367,7 @@ const std::vector<List> kLists = {
                  {"request_rebuild", client_asks_during_a_rebuild},
                  {"request_noticed", notices_a_request}}},
     {"changes", {{"timing", timing_changes}, {"timing_and_rate", timing_before_the_rate},
+                 {"running", running_stays_running},
                  {"attempts_fail", attempts_fail}}},
     {"changes", {{"timing_returns", timing_returns}, {"timing_never_fits", timing_never_fits}}},
     {"changes", {{"listening", notices_by_listening}, {"looking", notices_by_looking}}},
