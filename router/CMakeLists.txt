@@ -6,8 +6,11 @@ add_library(vspk-router-core STATIC
   src/clock_control.cpp
   src/downmix.cpp
   src/latency_controller.cpp
+  src/output_line.cpp
   src/output_stage.cpp
-  src/rate_estimator.cpp)
+  src/rate_estimator.cpp
+  src/renderer.cpp
+  src/ring_reader.cpp)
 target_include_directories(vspk-router-core PUBLIC src)
 target_link_libraries(vspk-router-core PUBLIC vspk-protocol)
 

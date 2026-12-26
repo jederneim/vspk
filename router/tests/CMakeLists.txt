@@ -29,3 +29,9 @@ function(vspk_router_test name)
 endfunction()
 
 vspk_router_test(spec_control_test)
+vspk_router_test(spec_reader_test)
+vspk_router_test(threads_test)
+vspk_router_test(threads_test SUFFIX tsan SANITIZE thread)
+# Nonsense in the shared memory must not cause undefined behavior.
+vspk_router_test(spec_reader_test SUFFIX asan
+  SANITIZE address,undefined,float-cast-overflow)
