@@ -74,8 +74,8 @@ and the wrapper.
   `--local` and `--remote` select one of the two.
 - After installing it checks that the files are in place, the broker's job is loaded, coreaudiod
   runs, the driver's process exists and the broker answers, and watches for 12 s that neither
-  coreaudiod nor the driver's process restarts. From M2 on it also checks that the broker granted the
-  driver's attach. After uninstalling it checks that no file, job or process is left.
+  coreaudiod nor the driver's process restarts. From M2 on it also checks that the broker
+  granted the driver's attach. After uninstalling it checks that no file, job or process is left.
 - If audio breaks: `devctl uninstall`. It must work even when coreaudiod keeps crashing.
 
 ## 3. Test layers
