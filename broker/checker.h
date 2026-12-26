@@ -15,7 +15,8 @@
 
 #define VSPK_CHECK_SECONDS 2
 
-// Blocks for at most about VSPK_CHECK_SECONDS. A check that does not finish counts as rejected.
+// Blocks for at most about VSPK_CHECK_SECONDS. The result is
+// VSPK_CODE_UNFINISHED if the check did not finish.
 vspk_code_check vspk_checker_run(const char *directory, uid_t owner, const audit_token_t *token,
                                  char *why, size_t size);
 

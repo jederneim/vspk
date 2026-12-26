@@ -113,7 +113,7 @@ vspk_code_check vspk_checker_run(const char *directory, uid_t owner, const audit
     check_result result;
     if (pipe(ends) != 0) {
         snprintf(why, size, "pipe: %d", errno);
-        return VSPK_CODE_REJECTED;
+        return VSPK_CODE_UNFINISHED;
     }
     const int error = spawn_checker(directory, owner, token, ends[1], &child);
     close(ends[1]);
@@ -121,14 +121,14 @@ vspk_code_check vspk_checker_run(const char *directory, uid_t owner, const audit
     close(ends[0]);
     if (error) {
         snprintf(why, size, "cannot start the code check: %d", error);
-        return VSPK_CODE_REJECTED;
+        return VSPK_CODE_UNFINISHED;
     }
     // Not waited for yet, so the process ID is still the child's.
     kill(child, SIGKILL);
     while (waitpid(child, NULL, 0) < 0 && errno == EINTR) continue;
     if (!answered) {
         snprintf(why, size, "the code check did not finish");
-        return VSPK_CODE_REJECTED;
+        return VSPK_CODE_UNFINISHED;
     }
     result.why[sizeof result.why - 1] = 0;
     snprintf(why, size, "%s", result.why);

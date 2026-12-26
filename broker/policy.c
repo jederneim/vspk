@@ -9,8 +9,8 @@ bool vspk_policy_needs_code(uint32_t protocol_version, uint32_t role) {
            (role == VSPK_ROLE_ROUTER || role == VSPK_ROLE_MONITOR);
 }
 
-static vspk_decision refuse(vspk_refusal reason) {
-    return (vspk_decision){.status = (int32_t)reason, .access = VSPK_ACCESS_NONE};
+static vspk_decision refuse(int32_t reason) {
+    return (vspk_decision){.status = reason, .access = VSPK_ACCESS_NONE};
 }
 
 vspk_decision vspk_policy_decide(const vspk_attach_facts *facts) {
@@ -26,6 +26,8 @@ vspk_decision vspk_policy_decide(const vspk_attach_facts *facts) {
     case VSPK_ROLE_ROUTER:
     case VSPK_ROLE_MONITOR:
         if (facts->code == VSPK_CODE_NO_REQUIREMENT) return refuse(VSPK_REFUSED_NO_REQUIREMENT);
+        // Says nothing about the code; the client may try again.
+        if (facts->code == VSPK_CODE_UNFINISHED) return refuse(KERN_OPERATION_TIMED_OUT);
         if (facts->code != VSPK_CODE_ACCEPTED) return refuse(VSPK_REFUSED_CODE);
         if (facts->role == VSPK_ROLE_MONITOR)
             return (vspk_decision){.status = 0, .access = VSPK_ACCESS_READ_ONLY};

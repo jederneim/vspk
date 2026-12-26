@@ -56,8 +56,8 @@ static void make_request(any_message *m, uint32_t role, mach_port_t client_port)
     m->attach.protocol_version = VSPK_PROTOCOL_VERSION;
 }
 
-// Sends the message with a reply port and says what came back.
-static int32_t send_it(any_message *m) {
+// Sends the message with a reply port and says what came back. `wait_ms` limits the silence.
+static int32_t send_it(any_message *m, uint32_t wait_ms) {
     union {
         mach_msg_header_t header;
         vspk_attach_reply reply;
@@ -74,7 +74,7 @@ static int32_t send_it(any_message *m) {
         result = NOT_SENT;
     } else {
         kr = mach_msg(&in.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof in, reply_port,
-                      SILENCE_MS, MACH_PORT_NULL);
+                      wait_ms, MACH_PORT_NULL);
         if (kr == KERN_SUCCESS) {
             result = in.header.msgh_id == VSPK_MSG_ATTACH_REPLY ? in.reply.status : DESTROYED;
             mach_msg_destroy(&in.header);
@@ -94,7 +94,7 @@ static bool alive(void) {
 }
 
 static void expect(any_message *m, int32_t wanted, const char *what) {
-    const int32_t got = send_it(m);
+    const int32_t got = send_it(m, wanted == SILENCE ? SILENCE_MS : TIMEOUT_MS);
     if (got != wanted) printf("     got %d instead of %d\n", got, wanted);
     report(got == wanted && alive(), what);
 }

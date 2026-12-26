@@ -178,6 +178,7 @@ static vspk_decision specified(const vspk_attach_facts *f) {
         {is_driver && !(f->audio_uid_known && f->euid == f->audio_uid),
          VSPK_REFUSED_NOT_COREAUDIOD},
         {by_code && f->code == VSPK_CODE_NO_REQUIREMENT, VSPK_REFUSED_NO_REQUIREMENT},
+        {by_code && f->code == VSPK_CODE_UNFINISHED, KERN_OPERATION_TIMED_OUT},
         {by_code && f->code != VSPK_CODE_ACCEPTED, VSPK_REFUSED_CODE},
         {is_router && f->router_attached, VSPK_REFUSED_BUSY},
     };
@@ -190,7 +191,8 @@ static void test_all(void) {
     static const uid_t euids[] = {AUDIO_UID, 0, USER_UID, AUDIO_UID + 1, (uid_t)-2, (uid_t)-1};
     static const uid_t audio_uids[] = {AUDIO_UID, 0, (uid_t)-1};
     static const vspk_code_check codes[] = {VSPK_CODE_NOT_CHECKED, VSPK_CODE_NO_REQUIREMENT,
-                                            VSPK_CODE_REJECTED, VSPK_CODE_ACCEPTED};
+                                            VSPK_CODE_REJECTED, VSPK_CODE_ACCEPTED,
+                                            VSPK_CODE_UNFINISHED};
     for (size_t v = 0; v < COUNT(versions); v++)
     for (size_t r = 0; r < COUNT(roles); r++)
     for (size_t e = 0; e < COUNT(euids); e++)

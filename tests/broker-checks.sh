@@ -254,7 +254,7 @@ EOF
     wait "${pids[@]}"
     cp "$TEMP/trap1" "$TEMP/out"
     check "  they are refused" \
-        [ "$(cat "$TEMP"/trap[123] | grep -c "status 0x56530104")" = 3 ]
+        [ "$(cat "$TEMP"/trap[123] | grep -c "status 0x31 ")" = 3 ]
 }
 
 check_abuse() {

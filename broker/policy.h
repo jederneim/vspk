@@ -14,6 +14,7 @@ typedef enum {
     VSPK_CODE_NOT_CHECKED = 0,  // counts as rejected
     VSPK_CODE_NO_REQUIREMENT,   // router.req is missing, unsafe or not a requirement
     VSPK_CODE_REJECTED,
+    VSPK_CODE_UNFINISHED,       // the check took too long or could not run
     VSPK_CODE_ACCEPTED
 } vspk_code_check;
 
@@ -30,7 +31,7 @@ typedef struct {
 typedef enum { VSPK_ACCESS_NONE = 0, VSPK_ACCESS_READ_ONLY, VSPK_ACCESS_READ_WRITE } vspk_access;
 
 typedef struct {
-    int32_t status;      // 0 or a vspk_refusal
+    int32_t status;      // 0, a vspk_refusal or KERN_OPERATION_TIMED_OUT
     vspk_access access;  // VSPK_ACCESS_NONE in a refusal
 } vspk_decision;
 

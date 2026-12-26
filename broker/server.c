@@ -48,6 +48,7 @@ typedef struct {
     audit_token_t token;
     vspk_code_check code;
     char why[160];
+    uint32_t done;  // set last by the thread, read first by the server
 } check;
 
 struct server {
@@ -358,12 +359,16 @@ static void *run_check(void *argument) {
     check *c = argument;
     c->code = vspk_checker_run(c->server->options.directory, c->server->options.owner, &c->token,
                                c->why, sizeof c->why);
+    // The server's thread owns the check from here on, so nothing below may use it.
+    const mach_port_t notices = c->server->notices;
+    const mach_msg_id_t id = CHECK_DONE + (mach_msg_id_t)(c - c->server->checks);
+    __atomic_store_n(&c->done, 1, __ATOMIC_RELEASE);
     mach_msg_header_t done;
     memset(&done, 0, sizeof done);
     done.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0);
     done.msgh_size = sizeof done;
-    done.msgh_remote_port = c->server->notices;
-    done.msgh_id = CHECK_DONE + (mach_msg_id_t)(c - c->server->checks);
+    done.msgh_remote_port = notices;
+    done.msgh_id = id;
     // Waits if the queue is full; the server's thread always reads on.
     mach_msg(&done, MACH_SEND_MSG, sizeof done, 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
              MACH_PORT_NULL);
@@ -391,6 +396,8 @@ static bool start_check(server *s, const vspk_attach_request *request, const aud
 
 static void finish_check(server *s, size_t index) {
     check *c = &s->checks[index];
+    // Always true: the message is sent after it. This orders the two threads' memory accesses.
+    if (!__atomic_load_n(&c->done, __ATOMIC_ACQUIRE)) return;
     finish_attach(s, &c->request, &c->token, c->code, c->why);
     memset(c, 0, sizeof *c);
 }

@@ -389,9 +389,9 @@ Events (state changes, errors) arrive through a callback on the library's own se
   file above 16 KB, more than 16 entries in `Rates`, or a value of another type makes it unusable.
 - Checking a client's code means reading files that the client controls, and these can make the
   check wait for ever (F-49). It therefore runs in a process of its own, which the broker starts
-  from its own executable and ends after 2 s; the attach is then refused as code check failed. At
-  most 16 checks run at once; further requests are refused with `KERN_RESOURCE_SHORTAGE`, and the
-  client should try again. The driver's attach needs no such check and never waits for one.
+  from its own executable and ends after 2 s; the attach is then refused with `KERN_OPERATION_TIMED_OUT`. At
+  most 16 checks run at once; further requests are refused with `KERN_RESOURCE_SHORTAGE`. After
+  either the client should try again. The driver's attach needs no such check and never waits for one.
 - The router requirement is `router.req`. Development builds pin the code directory hash. A
   universal binary has **one hash per architecture**, and all of them are listed. Releases
   (Phase 2) use the Developer ID team and signing identifier.
