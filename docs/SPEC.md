@@ -487,10 +487,26 @@ Options of `run`:
 | `--stats FILE` | JSON Lines: one record per second and one per event (`-` for stdout) |
 | `--record FILE.wav` | Also write the final two channels to a file |
 | `--duration SECONDS` | Stop by itself |
-| `--check` | At the end, fail on late or lost frames, output restarts, or latency off target. Frames skipped at a start are reported but do not fail it |
+| `--check` | At the end, fail on late, lost or missed frames, output restarts, gaps in the recording, errors, an output that never played or did not play all the time, or a one-second mean of the latency more than 1 ms off target. Frames skipped at a start are reported but do not fail it |
+
+`--mode` accepts only `always` until M5.
 
 Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is
 running, 5 device not found, 6 `--check` failed. SIGINT and SIGTERM stop cleanly.
+
+Every line of the statistics is an object with `event` and `time` (seconds since the start), an
+event's `message`, and the whole status: `state` (`stopped`, `starting`, `running`, `missing`), `attached`,
+`playing`, `rate`, `buffer`, `target`, `reported`, `latency` (mean of the last second, or null),
+`offset_ppm`, `offset_source` (`none`, `saved`, `measured`), `correction_ppm`, `callbacks`, `start`
+(the sound's number), `placements`, `spare`, and the counters `late`, `lost`, `missed`, `skipped`,
+`clipped`, `restarts`, `recording_lost`. `event` is `status` once a second, else `state`, `start`,
+`replaced`, `restart` or `error`. A start is noticed up to a second later; of two sounds that begin
+within a second only the last is reported.
+
+`dump` runs for S seconds, or until it is interrupted, and records what apps play in that time. Time
+in which nothing plays is left out. It ends early when the rate changes, and exits with 1 if frames
+were lost or nothing was played. WAV files are 32-bit float; a file's rate is that of its first
+frames.
 
 Recording and logging happen outside the render callback, which only fills a preallocated queue.
 
