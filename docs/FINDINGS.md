@@ -342,22 +342,37 @@ later each client spent 21 s of processor time before its first answer. A freeze
 during repeated deployments probably had the same cause. The count starts again when
 AirPlayXPCHelper does, that is with a reboot.
 
-**F-75 Starts are on target** (Mac, USB DAC at 44.1 kHz, target 1349 frames, reported 1417). Two runs of
-20 sounds, the output running and its rate measured: measured latency -14.2 to +11.6 frames from the
-target, mean +1.1 and -0.9, which is the wander of F-73; no frame late, lost, missed or skipped.
-Between the first block's arrival and its turn 286-765 frames were left (first run) and 390-752
-(second), against 13-675 after rate changes (F-42).
+**F-75 Starts are on target.** Two runs of 20 sounds on each machine, the output running and its rate
+measured. No frame was late, lost, missed or skipped.
 
-**F-76 The latency holds on a drifting output** (Mac, 305 s, output +34.8 to +37.7 ppm): every
-one-second mean within -12.2 and +11.6 frames of the target (0.28 ms), mean -0.2, correction -4.4 to
-+0.9 ppm, no frame late or lost, no restart.
+| | VM, 48 kHz | Mac, USB DAC, 44.1 kHz |
+|---|---|---|
+| Target / reported latency | 1380 / 1380 frames | 1349 / 1417 frames |
+| Off target | -0.5 to +0.5 frames | -14.2 to +11.6 frames, the wander of F-73 |
+| Mean | -0.0 and +0.1 | +1.1 and -0.9 |
+| Frames to spare | 275-676 and 277-758 | 286-765 and 390-752 |
 
-**F-77 A killed broker costs well under a second** (Mac, during a sound). The router was attached again and
-its output ran 24 ms after it noticed; the sound went on by itself, with the 935 and 1274 frames
-skipped that had come late. The latency was at most 28.7 frames (0.65 ms) off in the next sound.
+After rate changes there had been as little as 13 frames to spare (F-42).
 
-**F-78 The router does not keep the Mac awake** (Mac). With sleep allowed (F-28), neither the router
-nor coreaudiod on its behalf holds a sleep assertion while the output runs.
+**F-76 The latency holds for 5 min.** One-second means over 305 s: on the drifting output (Mac, +34.8 to
++37.7 ppm) within -12.2 and +11.6 frames of the target (0.28 ms), mean -0.2, correction -4.4 to +0.9
+ppm; on the VM within 0.2 frames. No frame late or lost, no restart.
+
+**F-77 A killed broker costs well under a second** (both, during a sound). On the Mac the router was
+attached again and its output ran 24 ms after it noticed; the sound went on by itself, with the
+frames skipped that had come late (935 and 1274; VM 1469 and 1601). The latency of the next sound
+was at most 28.7 frames (0.65 ms) off on the Mac, 0.5 on the VM.
+
+**F-78 The router does not keep the Mac awake** (both). With sleep allowed (F-28), the system lists no
+sleep assertion made for the router while its output runs.
+
+**F-79 The control loop once stood still for 30 s** (VM, unexplained). In the first run after a reboot
+the router's first status came 30.3 s after its start instead of 1 s. The output went on without a
+gap, but the measurement of its rate began that much later. 30 s is also how long a client waits for
+coreaudiod before it gives up (seen during F-74), so probably one HAL call got no answer. It did not
+happen in 39 more starts, with a new broker, a new coreaudiod and other clients at the same time.
+`tests/router-checks.sh` takes a sample of the router if it happens again.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
