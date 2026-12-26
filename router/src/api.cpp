@@ -12,6 +12,7 @@
 
 #include "broker_link.h"
 #include "core_audio.h"
+#include "power.h"
 #include "host_clock.h"
 #include "latency.h"
 #include "monitor.h"
@@ -153,7 +154,7 @@ vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **o
         auto offsets = std::make_unique<vspk::OffsetFile>(
             c.offsets_path ? c.offsets_path : vspk::OffsetFile::default_path());
         *out = new vspk_router{{std::move(options), std::make_unique<vspk::CoreAudioSystem>(),
-                                std::move(offsets)}};
+                                vspk::make_power_system(), std::move(offsets)}};
         return VSPK_OK;
     });
 }

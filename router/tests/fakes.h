@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -32,6 +33,7 @@
 
 #include "audio_system.h"
 #include "check.h"
+#include "power.h"
 #include "vspk/client.h"
 
 extern char **environ;
@@ -69,6 +71,7 @@ struct Block {
     std::uint32_t rate;
     std::uint32_t frames;
     std::size_t at;  // in the samples
+    int output;      // the number of the output that played it, from 1
 };
 
 struct World {
@@ -80,10 +83,33 @@ struct World {
     bool start_fails = false;
     double start_delay = 0;  // before the first callback, seconds
     int opens = 0;
+    int starts = 0;
+    std::vector<std::uint64_t> open_times;
     std::string opened;  // UID of the last one
     std::vector<Block> blocks;
     std::vector<float> samples;
 
+    std::uint64_t epoch = 1;
+    std::set<std::uint32_t> refused_rates;
+    std::vector<std::uint32_t> asked_rates;  // by set_rate()
+    double rate_delay = 0;                   // from set_rate() until the device follows, seconds
+    // What look() gives while an output is open, if it is not what that was opened with.
+    std::map<std::string, vspk::OutputTiming> shown_timings;
+    std::function<void()> changed;           // the router's listener
+    std::function<void(long)> on_sleep;
+    std::function<void()> on_wake;
+    struct AllowedSleep {
+        std::uint64_t at;
+        int outputs, threads;  // that were left
+    };
+    std::map<long, AllowedSleep> allowed_sleeps;
+    long last_token = 0;
+
+    std::atomic<bool> listeners{true};  // off: only the look every second can notice a change
+    std::atomic<bool> hung{false};      // the audio system does not answer: every call waits
+    std::atomic<int> hanging{0};        // calls that wait
+    std::atomic<bool> hang_at_open{false};  // from the next call that opens an output on
+    std::atomic<bool> hang_at_stop{false};  // the same with one that stops it
     std::atomic<bool> available{true};
     std::atomic<int> silent_up_to{0};  // outputs opened so far that call back no more
     std::atomic<int> outputs{0};       // that exist
@@ -102,14 +128,82 @@ struct World {
         d.rates = {44100, 48000, 96000};
         devices[uid] = d;
         timings[uid] = timing;
+        announce();
     }
     void remove(const std::string &uid) {
         const std::lock_guard guard(lock);
         devices.erase(uid);
+        announce();
     }
     void set_rate(const std::string &uid, std::uint32_t rate) {
         const std::lock_guard guard(lock);
         devices.at(uid).rate = rate;
+        announce();
+    }
+    void set_timing(const std::string &uid, vspk::OutputTiming timing) {
+        const std::lock_guard guard(lock);
+        timings.at(uid) = timing;
+        announce();
+    }
+    void show_timing(const std::string &uid, vspk::OutputTiming timing) {
+        const std::lock_guard guard(lock);
+        shown_timings[uid] = timing;
+        announce();
+    }
+    // With the lock held. False if there is no such device.
+    bool change_rate(std::uint32_t id, std::uint32_t rate) {
+        for (auto &[uid, device] : devices)
+            if (device.id == id) {
+                device.rate = rate;
+                announce();
+                return true;
+            }
+        return false;
+    }
+    // The audio system restarts: outputs that exist play no more, and devices get other IDs.
+    void restart(bool same_ids = false) {
+        const std::lock_guard guard(lock);
+        epoch++;
+        silent_up_to = opens;
+        if (!same_ids)
+            for (auto &[uid, device] : devices) device.id = ++last_id;
+        announce();
+    }
+    // With the lock held.
+    void announce() {
+        if (changed && listeners) changed();
+    }
+    // Every call into the audio system passes here, without the lock.
+    void wait_for_answer() {
+        if (!hung) return;
+        hanging++;
+        while (hung) usleep(1000);
+        hanging--;
+    }
+
+    // Returns the token.
+    long sleep() {
+        const std::lock_guard guard(lock);
+        CHECK(on_sleep);
+        on_sleep(++last_token);
+        return last_token;
+    }
+    void wake() {
+        const std::lock_guard guard(lock);
+        CHECK(on_wake);
+        on_wake();
+    }
+    bool may_sleep(long token) {
+        const std::lock_guard guard(lock);
+        return allowed_sleeps.count(token) != 0;
+    }
+    AllowedSleep allowed_sleep(long token) {
+        const std::lock_guard guard(lock);
+        return allowed_sleeps.at(token);
+    }
+    std::vector<std::uint32_t> rates_asked() {
+        const std::lock_guard guard(lock);
+        return asked_rates;
     }
     bool exists(const std::string &uid, std::uint32_t id) {
         const std::lock_guard guard(lock);
@@ -124,6 +218,17 @@ struct World {
         const std::lock_guard guard(lock);
         return opens;
     }
+    int start_count() {
+        const std::lock_guard guard(lock);
+        return starts;
+    }
+    std::uint64_t open_time(int number) {
+        const std::lock_guard guard(lock);
+        return open_times.at(static_cast<std::size_t>(number) - 1);
+    }
+    // Whether an output opened after the first `after_opens` ones now plays the numbered sound at
+    // this rate.
+    bool sounds(int after_opens, std::uint32_t rate);
     std::string opened_uid() {
         const std::lock_guard guard(lock);
         return opened;
@@ -158,10 +263,12 @@ public:
     }
     vspk::OutputTiming timing() const override { return timing_; }
     bool start() override {
+        world_->wait_for_answer();
         double delay;
         {
             const std::lock_guard guard(world_->lock);
             if (world_->start_fails) return false;
+            world_->starts++;
             delay = world_->start_delay;
         }
         CHECK(!thread_.joinable());
@@ -170,6 +277,10 @@ public:
         return true;
     }
     void stop() override {
+        if (thread_.joinable()) {
+            if (world_->hang_at_stop.exchange(false)) world_->hung = true;
+            world_->wait_for_answer();
+        }
         quit_ = true;
         if (thread_.joinable()) thread_.join();
     }
@@ -199,7 +310,8 @@ private:
                             frames);
             for (const float v : out) CHECK(std::fabs(v) <= 1);
             const std::lock_guard guard(world_->lock);
-            world_->blocks.push_back({host, device_.rate, frames, world_->samples.size()});
+            world_->blocks.push_back({host, device_.rate, frames, world_->samples.size(),
+                                      number_});
             world_->samples.insert(world_->samples.end(), out.begin(), out.end());
         }
         world_->threads--;
@@ -226,35 +338,61 @@ public:
         return all;
     }
     vspk::DeviceResult find(const std::string &uid, vspk::OutputDevice *out) override {
+        world_->wait_for_answer();
         const std::lock_guard guard(world_->lock);
         const auto found = world_->devices.find(uid);
         if (found == world_->devices.end()) return vspk::DeviceResult::kNotFound;
         if (world_->refused.count(uid)) return vspk::DeviceResult::kRefused;
         *out = found->second;
+        out->epoch = world_->epoch;
         return vspk::DeviceResult::kOk;
     }
-    bool look(const std::string &uid, std::uint32_t *id, std::uint32_t *rate) override {
+    bool look(const std::string &uid, vspk::OutputLook *out) override {
+        world_->wait_for_answer();
         const std::lock_guard guard(world_->lock);
         const auto found = world_->devices.find(uid);
         if (found == world_->devices.end() || world_->refused.count(uid)) return false;
-        *id = found->second.id;
-        *rate = found->second.rate;
+        const auto shown = world_->shown_timings.find(uid);
+        *out = {found->second.id, found->second.rate, world_->epoch,
+                world_->outputs > 0 && shown != world_->shown_timings.end()
+                    ? shown->second
+                    : world_->timings.at(uid)};
         return true;
+    }
+    bool set_rate(std::uint32_t id, std::uint32_t rate) override {
+        world_->wait_for_answer();
+        const std::lock_guard guard(world_->lock);
+        world_->asked_rates.push_back(rate);
+        if (world_->refused_rates.count(rate)) return false;
+        if (world_->rate_delay == 0) return world_->change_rate(id, rate);
+        std::thread([world = world_, id, rate, delay = world_->rate_delay] {
+            sleep_seconds(delay);
+            const std::lock_guard later(world->lock);
+            (void)world->change_rate(id, rate);
+        }).detach();
+        return true;
+    }
+    void watch(std::function<void()> changed) override {
+        const std::lock_guard guard(world_->lock);
+        world_->changed = std::move(changed);
     }
     std::unique_ptr<vspk::Output> open(const vspk::OutputDevice &device,
                                        vspk::OutputClient *client) override {
+        if (world_->hang_at_open.exchange(false)) world_->hung = true;
+        world_->wait_for_answer();
         const std::lock_guard guard(world_->lock);
         const auto found = world_->devices.find(device.uid);
         if (world_->open_fails || found == world_->devices.end() || found->second.id != device.id)
             return nullptr;
         world_->opens++;
+        world_->open_times.push_back(now());
         world_->opened = device.uid;
         world_->output_callbacks = 0;
         return std::make_unique<FakeOutput>(world_, device, world_->timings.at(device.uid), client,
                                             world_->opens);
     }
-    bool available() override { return world_->available; }
     bool allow_sleep() override {
+        world_->wait_for_answer();
         world_->sleep_allowed++;
         return true;
     }
@@ -263,11 +401,75 @@ private:
     const std::shared_ptr<World> world_;
 };
 
+class FakePower final : public vspk::PowerSystem {
+public:
+    explicit FakePower(std::shared_ptr<World> world) : world_(std::move(world)) {}
+    void watch(std::function<void(long)> on_sleep, std::function<void()> on_wake) override {
+        const std::lock_guard guard(world_->lock);
+        world_->on_sleep = std::move(on_sleep);
+        world_->on_wake = std::move(on_wake);
+    }
+    void allow_sleep(long token) override {
+        const std::lock_guard guard(world_->lock);
+        CHECK(world_->allowed_sleeps
+                  .insert({token, {now(), world_->outputs.load(), world_->threads.load()}})
+                  .second);
+    }
+    bool audio_available() override { return world_->available; }
+
+private:
+    const std::shared_ptr<World> world_;
+};
+
+// ---- Other processes
+
+// Ends at the end of its standard input at the latest, and so with this process.
+class Process {
+public:
+    Process() = default;
+    ~Process() { kill(); }
+    Process(const Process &) = delete;
+    Process &operator=(const Process &) = delete;
+
+    void start(std::vector<std::string> arguments) {
+        // One at a time, or a process would inherit the pipe that ends another one.
+        static std::mutex spawning;
+        const std::lock_guard guard(spawning);
+        CHECK(!pid_);
+        std::vector<char *> argv;
+        for (std::string &argument : arguments) argv.push_back(argument.data());
+        argv.push_back(nullptr);
+        int ends[2];
+        CHECK(pipe(ends) == 0);
+        for (const int end : ends) CHECK(fcntl(end, F_SETFD, FD_CLOEXEC) == 0);
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_adddup2(&actions, ends[0], 0);
+        CHECK(posix_spawn(&pid_, argv[0], &actions, nullptr, argv.data(), environ) == 0);
+        posix_spawn_file_actions_destroy(&actions);
+        close(ends[0]);
+        input_ = ends[1];
+    }
+    // As a crash.
+    void kill() {
+        if (!pid_) return;
+        ::kill(pid_, SIGKILL);
+        waitpid(pid_, nullptr, 0);
+        close(input_);
+        pid_ = 0;
+    }
+
+private:
+    pid_t pid_ = 0;
+    int input_ = -1;
+};
+
 // ---- The broker
 
 class Broker {
 public:
     static inline const char *executable = nullptr;
+    static constexpr const char *kOtherVersion = "-v2";  // the suffix of one with another protocol
     static constexpr const char *kIdentifier = "io.github.jederneim.vspk.test.router";
 
     Broker() {
@@ -280,7 +482,7 @@ public:
         admit(kIdentifier);
     }
     ~Broker() {
-        if (pid_) kill();
+        kill();
         remove(directory_);
     }
     Broker(const Broker &) = delete;
@@ -294,32 +496,13 @@ public:
         std::fprintf(file, "identifier \"%s\"\n", identifier.c_str());
         CHECK(std::fclose(file) == 0 && chmod(path.c_str(), 0644) == 0);
     }
-    void start() {
-        // One at a time, or a broker would inherit the pipe that ends another one.
-        static std::mutex spawning;
-        const std::lock_guard guard(spawning);
+    void start(bool other_version = false) {
         const char *const user = getenv("USER");
         CHECK(user);
-        std::string arguments[] = {executable, service, directory_, user};
-        char *argv[] = {arguments[0].data(), arguments[1].data(), arguments[2].data(),
-                        arguments[3].data(), nullptr};
-        int ends[2];
-        CHECK(pipe(ends) == 0);
-        for (const int end : ends) CHECK(fcntl(end, F_SETFD, FD_CLOEXEC) == 0);
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_adddup2(&actions, ends[0], 0);
-        CHECK(posix_spawn(&pid_, executable, &actions, nullptr, argv, environ) == 0);
-        posix_spawn_file_actions_destroy(&actions);
-        close(ends[0]);
-        input_ = ends[1];
+        process_.start({std::string(executable) + (other_version ? kOtherVersion : ""), service,
+                        directory_, user});
     }
-    void kill() {
-        ::kill(pid_, SIGKILL);
-        waitpid(pid_, nullptr, 0);
-        close(input_);
-        pid_ = 0;
-    }
+    void kill() { process_.kill(); }
 
     std::string service;
 
@@ -342,8 +525,7 @@ private:
     }
 
     std::string directory_;
-    pid_t pid_ = 0;
-    int input_ = -1;
+    Process process_;
 };
 
 // ---- The driver
@@ -377,6 +559,26 @@ public:
     Driver(const Driver &) = delete;
     Driver &operator=(const Driver &) = delete;
 
+    // A client sets the rate of the virtual device: a request to the router. One in this process
+    // notices it only when it looks: the broker takes the notification for the router's own.
+    void request_rate(std::uint32_t rate) {
+        const std::lock_guard guard(lock_);
+        CHECK(attachment_.shared);
+        vspk_store_u64(&attachment_.shared->driver.rate_request,
+                       vspk_rate_request_pack(rate, ++requests_));
+        CHECK(vspk_client_notify(&attachment_) == KERN_SUCCESS);
+    }
+    // It ends with the audio system and is loaded again after a while.
+    void restart(double away) {
+        const std::lock_guard guard(lock_);
+        away_ = away;
+        restart_ = true;
+    }
+    // How long the virtual device takes to follow another rate of the output.
+    void set_follow_delay(double seconds) {
+        const std::lock_guard guard(lock_);
+        follow_delay_ = seconds;
+    }
     // Begins a new sound, or ends it.
     void play(Signal signal) {
         const std::lock_guard guard(lock_);
@@ -408,7 +610,16 @@ public:
         const std::lock_guard guard(lock_);
         return config_;
     }
-    // The same, as seen on the last notification.
+    // What the virtual device goes by: the same, or what the broker has saved.
+    vspk_config device() {
+        const std::lock_guard guard(lock_);
+        vspk_config c{};
+        if (attachment_.shared && !vspk_config_load(attachment_.shared, &c) &&
+            !vspk_saved_config_load(attachment_.shared, &c))
+            c = {};
+        return c;
+    }
+    // The same as config(), as seen on the last notification.
     vspk_config notified_config() {
         const std::lock_guard guard(lock_);
         return notified_config_;
@@ -451,6 +662,11 @@ public:
                 vspk_load_u32(&r.target_latency_frames), vspk_load_u64(&r.output_restarts)};
     }
 
+    std::uint32_t rate() {
+        const std::lock_guard guard(lock_);
+        return rate_;
+    }
+
     // When the virtual device presented the sample with this number.
     double presented(std::int64_t number, double *ticks_per_frame) {
         const std::lock_guard guard(lock_);
@@ -478,11 +694,14 @@ private:
             }
             const vspk_client_event event = vspk_client_wait(&attachment_, 4);
             CHECK(event != VSPK_EVENT_ERROR);
-            const std::lock_guard guard(lock_);
-            if (event == VSPK_EVENT_BROKER_GONE) {
+            std::unique_lock guard(lock_);
+            if (event == VSPK_EVENT_BROKER_GONE || restart_) {
                 vspk_client_detach(&attachment_);
                 config_ = notified_config_ = {};
                 config_seq_ = 0;
+                const double away = std::exchange(restart_, false) ? away_ : 0;
+                guard.unlock();
+                sleep_seconds(away);
                 continue;
             }
             look_at_config(event == VSPK_EVENT_NOTIFY);
@@ -519,10 +738,12 @@ private:
             config_seq_ = seq;
             if (world_) callbacks_at_config_ = world_->output_callbacks;
             // As the driver does, the virtual device follows the output's rate.
-            if (config_.configured && config_.output_rate != rate_) {
-                rate_ = config_.output_rate;
-                begin_ = true;
-            }
+            follow_from_ = now();
+        }
+        if (config_.configured && config_.output_rate != rate_ &&
+            seconds_since(follow_from_) >= follow_delay_) {
+            rate_ = config_.output_rate;
+            begin_ = true;
         }
         if (notified) notified_config_ = config_;
     }
@@ -593,6 +814,10 @@ private:
     float gain_ = 1;
     bool muted_ = false;
     std::uint32_t rate_ = 48000;
+    double follow_delay_ = 0;
+    std::uint64_t follow_from_ = 0;
+    bool restart_ = false;
+    double away_ = 0;
     vspk_record_writer line_writer_{};
     vspk_ring_writer ring_{};
     vspk_timeline line_{};
@@ -605,12 +830,20 @@ private:
     std::uint64_t callbacks_at_config_ = 0;
     Clock clock_;
     std::uint64_t clock_time_ = 0;
+    std::uint32_t requests_ = 1000;
 
     std::atomic<bool> quit_{false};
     std::thread thread_;
 };
 
 // ---- What came out
+
+inline bool World::sounds(int after_opens, std::uint32_t rate) {
+    const std::lock_guard guard(lock);
+    if (blocks.empty() || blocks.back().output <= after_opens || blocks.back().rate != rate)
+        return false;
+    return decode(2 * samples[samples.size() - 2], 2 * samples.back()) >= 0;
+}
 
 struct Heard {
     std::uint64_t frames = 0;  // that carried a number

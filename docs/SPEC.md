@@ -283,10 +283,19 @@ router plays it.
 - Follows devices by UID and moves its listeners when IDs change (F-32).
 - While the chosen output is missing the router waits, and resumes when it returns. It never
   switches to another device by itself.
-- Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30).
-- Every change of the output (another rate or ID, a stall, new shared memory) leads to the same
-  step: the output is built anew and the target computed again. The router looks at the output's
-  ID and rate once a second.
+- Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30), or
+  for 1.5 s right after system audio has become available again.
+- Every change of the output (another rate, ID or timing, a stall, a restarted audio system, new shared
+  memory) leads to the same step: the output is built anew and the target computed again. An output
+  that shows another timing whenever it is open, within 3 s of being built, is rebuilt only once for
+  that timing.
+- The router listens to the device list, to restarts of the audio system, and to the output's rate,
+  presence, buffer size, safety offset and latency. At each notification, and once a second in case
+  one is missing, it compares all of these with what the output was built for. A failed attempt is
+  repeated at the next notification or after a second.
+- A call into the audio system can stay without an answer for long (F-79). None of them runs on the
+  control loop: the clock request, the status and the events go on meanwhile. After 5 s
+  without an answer the router reports an error, and it goes on when the answer comes.
 - Starting the router fails if the output does not exist at that moment. Only a running router
   waits for it.
 - Offers the rates that the output names, the usual ones within its ranges, and always the current
@@ -354,11 +363,15 @@ because the broker lists another client while the start number is still the same
 ### 5.4 Rate changes
 
 When the output's rate changes, the router rebuilds its output at the new rate, waits until it
-runs, and then publishes the rate (F-36). If the output is meant to be off (idle `on-demand`,
-sleep), it publishes at once instead of waiting. In both cases it computes the target again and
+runs, and then publishes the rate (F-36). If the output is meant to be off (idle `on-demand`), it
+publishes at once instead of waiting; during sleep it does nothing, because the wake builds the output
+anyway. In both cases it computes the target again and
 loads the offset for the new rate, and leaves nothing pending that could drop the start of the
 next sound (F-39). Until the virtual device has followed, it plays silence. A client's request
-is applied to the output; if the output refuses, both stay as they are.
+is applied to the output if it offers that rate; if the output refuses, both stay as they are and the
+router reports an error. If requests follow each other faster than the output changes (F-35), the last one
+counts. A request made while no router runs, while the Mac sleeps, or while the output is missing, is
+not applied later.
 
 ### 5.5 Processing
 
@@ -385,7 +398,10 @@ counts clipped samples (F-11). A sample that is not a number becomes 0 and count
 
 - **Sleep**: in every mode the router allows sleep while its output runs
   (`kAudioHardwarePropertySleepingIsAllowed`, F-28), stops the output when the system is about
-  to sleep, and starts it again on wake if the mode asks for it (F-29). An app that is playing
+  to sleep, and starts it again on wake if the mode asks for it (F-29). The system may sleep once the
+  output is closed, or after 5 s if the audio system does not answer. Until the wake the state is
+  `stopped`, and while system audio is unavailable (dark wake) no output is started. The router's own
+  loop goes on in a dark wake. An app that is playing
   still keeps the Mac awake, as with any device.
 - **on-demand** starts on `IsRunningSomewhere` of the virtual device (F-25), not by polling.
   Frames already due are skipped, so the latency is the same as in the other modes.
@@ -423,7 +439,9 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
   of its own instead of the main run loop, and sleep is allowed while audio runs (5.6).
 
 One serial queue owns the router's state: the public functions, the broker's events and the
-one-second loop run on it. The render callback shares with it only the renderer and the recording
+one-second loop run on it. A second one makes every call into the audio system and sends the results
+back; the first never waits for it. `_start`, `_stop` and `_set_output` wait on the caller's thread
+until both have done their part. The render callback shares with it only the renderer and the recording
 queue, which change only while no callback can run. The library ensures this itself, with a count
 of running callbacks, because the audio system does not promise it.
 

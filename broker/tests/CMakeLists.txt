@@ -2,6 +2,15 @@
 add_executable(test_broker test_broker.c)
 target_link_libraries(test_broker PRIVATE vspk-broker-core)
 
+# One with another protocol version. The router's recovery_test finds it next to test_broker.
+get_target_property(broker_sources vspk-broker-core SOURCES)
+list(TRANSFORM broker_sources PREPEND "${PROJECT_SOURCE_DIR}/broker/")
+add_executable(test_broker-v2 test_broker.c ${broker_sources})
+target_compile_definitions(test_broker-v2 PRIVATE VSPK_PROTOCOL_VERSION=2u)
+target_include_directories(test_broker-v2 PRIVATE "${PROJECT_SOURCE_DIR}/broker")
+target_link_libraries(test_broker-v2 PRIVATE vspk-protocol
+  "-framework CoreFoundation" "-framework Security" bsm)
+
 # Unit tests written from the specification. Each also runs with AddressSanitizer and
 # UndefinedBehaviorSanitizer, with the broker's sources compiled in so that they are checked too.
 function(vspk_broker_test name)

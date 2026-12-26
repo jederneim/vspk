@@ -28,6 +28,7 @@ add_library(vspk-router STATIC
   src/core_audio.cpp
   src/monitor.cpp
   src/offset_file.cpp
+  src/power.cpp
   src/router.cpp
   $<TARGET_OBJECTS:vspk-router-core>)
 set_target_properties(vspk-router PROPERTIES OUTPUT_NAME vspkrouter)

@@ -54,16 +54,21 @@ endfunction()
 # The whole router in a process of its own, against a real broker run as this user, with outputs
 # that need no hardware. Also under ThreadSanitizer, with the library's sources compiled in.
 set(router_src "${CMAKE_CURRENT_SOURCE_DIR}/../src")
-function(vspk_router_process_test name)
-  add_executable(${name} router_test.cpp)
+# vspk_router_process_test(name source [sanitizer]) only builds it; the tests are added below.
+function(vspk_router_process_test name source)
+  add_executable(${name} ${source})
+  add_dependencies(${name} test_broker test_broker-v2)
   target_include_directories(${name} PRIVATE
     "${router_src}" "${CMAKE_SOURCE_DIR}/protocol/tests")
   target_link_libraries(${name} PRIVATE vspk-protocol)
   if(ARGN)
     target_sources(${name} PRIVATE ${router_sources}
       "${router_src}/api.cpp" "${router_src}/broker_link.cpp" "${router_src}/core_audio.cpp"
-      "${router_src}/monitor.cpp" "${router_src}/offset_file.cpp" "${router_src}/router.cpp")
+      "${router_src}/monitor.cpp" "${router_src}/offset_file.cpp" "${router_src}/power.cpp"
+      "${router_src}/router.cpp")
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+    target_sources(${name} PRIVATE tsan_map.c)
+    target_compile_definitions(${name} PRIVATE mach_vm_map=vspk_tsan_vm_map)
     target_compile_options(${name} PRIVATE ${ARGN})
     target_link_options(${name} PRIVATE ${ARGN})
     target_link_libraries(${name} PRIVATE "-framework AudioToolbox" "-framework CoreAudio"
@@ -77,15 +82,25 @@ function(vspk_router_process_test name)
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
       --identifier "${VSPK_BASE_ID}.test.router" "$<TARGET_FILE:${name}>"
     VERBATIM)
-  add_test(NAME router.${name} COMMAND ${name} "$<TARGET_FILE:test_broker>")
-  set_tests_properties(router.${name} PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
 endfunction()
 
-vspk_router_process_test(router_test)
-vspk_router_process_test(router_test-tsan -fsanitize=thread)
-target_sources(router_test-tsan PRIVATE tsan_map.c)
-target_compile_definitions(router_test-tsan PRIVATE mach_vm_map=vspk_tsan_vm_map)
-set_tests_properties(router.router_test-tsan PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
+vspk_router_process_test(router_test router_test.cpp)
+vspk_router_process_test(router_test-tsan router_test.cpp -fsanitize=thread)
+vspk_router_process_test(recovery_test recovery_test.cpp)
+vspk_router_process_test(recovery_test-tsan recovery_test.cpp -fsanitize=thread)
+foreach(suffix IN ITEMS "" "-tsan")
+  add_test(NAME router.router_test${suffix}
+    COMMAND router_test${suffix} "$<TARGET_FILE:test_broker>")
+  set(tests router.router_test${suffix})
+  # Rate changes and recovery, from the specification, in groups that take less than 40 s each.
+  foreach(group IN ITEMS changes losses waits)
+    add_test(NAME router.recovery_test${suffix}-${group}
+      COMMAND recovery_test${suffix} "$<TARGET_FILE:test_broker>" ${group})
+    list(APPEND tests router.recovery_test${suffix}-${group})
+  endforeach()
+  set_tests_properties(${tests} PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+    ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
+endforeach()
 add_test(NAME router.router_test-silent COMMAND router_test "$<TARGET_FILE:test_broker>" silent)
 set_tests_properties(router.router_test-silent PROPERTIES TIMEOUT 60)
 

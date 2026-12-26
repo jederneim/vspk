@@ -4,12 +4,13 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <IOKit/IOKitLib.h>
+#include <dispatch/dispatch.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <optional>
 #include <type_traits>
 
@@ -80,6 +81,20 @@ std::vector<AudioObjectID> streams(AudioObjectID device, AudioObjectPropertyScop
 std::uint32_t nominal_rate(AudioObjectID device) {
     return usable_rate(
         get<Float64>(device, address(kAudioDevicePropertyNominalSampleRate)).value_or(0));
+}
+
+OutputTiming timing_of(AudioObjectID device) {
+    const auto output = kAudioObjectPropertyScopeOutput;
+    const auto number = [](AudioObjectID object, const AudioObjectPropertyAddress &a) {
+        return get<UInt32>(object, a).value_or(0);
+    };
+    OutputTiming t;
+    t.buffer_frames = number(device, address(kAudioDevicePropertyBufferFrameSize));
+    t.safety_offset = number(device, address(kAudioDevicePropertySafetyOffset, output));
+    t.latency = number(device, address(kAudioDevicePropertyLatency, output));
+    const std::vector<AudioObjectID> list = streams(device, output);
+    if (!list.empty()) t.latency += number(list[0], address(kAudioStreamPropertyLatency));
+    return t;
 }
 
 // ---- Which devices can be used
@@ -219,19 +234,7 @@ bool AuhalOutput::map_channels() {
                                 static_cast<UInt32>(map.size() * sizeof map[0])) == noErr;
 }
 
-OutputTiming AuhalOutput::timing() const {
-    const auto output = kAudioObjectPropertyScopeOutput;
-    const auto number = [](AudioObjectID object, const AudioObjectPropertyAddress &a) {
-        return get<UInt32>(object, a).value_or(0);
-    };
-    OutputTiming t;
-    t.buffer_frames = number(device_, address(kAudioDevicePropertyBufferFrameSize));
-    t.safety_offset = number(device_, address(kAudioDevicePropertySafetyOffset, output));
-    t.latency = number(device_, address(kAudioDevicePropertyLatency, output));
-    const std::vector<AudioObjectID> list = streams(device_, output);
-    if (!list.empty()) t.latency += number(list[0], address(kAudioStreamPropertyLatency));
-    return t;
-}
+OutputTiming AuhalOutput::timing() const { return timing_of(device_); }
 
 bool AuhalOutput::start() {
     enabled_.store(true);
@@ -310,6 +313,101 @@ std::vector<std::int32_t> stereo_channel_map(std::uint32_t channels,
     return map;
 }
 
+// Property listeners on the system and on one device. The audio system may still call one after its
+// removal, so the blocks hold what they need themselves.
+class CoreAudioSystem::Listeners {
+public:
+    explicit Listeners(std::function<void()> changed)
+        : queue_(dispatch_queue_create("io.github.jederneim.vspk.listeners", nullptr)) {
+        state_->changed = std::move(changed);
+        add_all(kAudioObjectUnknown);
+    }
+    ~Listeners() {
+        {
+            // Waits for a call that runs, and there will be no other.
+            const std::lock_guard guard(state_->lock);
+            state_->changed = nullptr;
+        }
+        remove_all();
+        dispatch_release(queue_);
+    }
+    Listeners(const Listeners &) = delete;
+    Listeners &operator=(const Listeners &) = delete;
+
+    std::uint64_t epoch() const { return state_->epoch; }
+
+    void follow(AudioObjectID device) {
+        const std::uint64_t now = epoch();
+        if (device == device_ && now == added_in_) return;
+        // After a restart of the audio system nothing says that the old ones still work.
+        remove_all();
+        add_all(device);
+        added_in_ = now;
+    }
+
+private:
+    struct State {
+        std::mutex lock;
+        std::function<void()> changed;
+        std::atomic<std::uint64_t> epoch{1};
+    };
+    struct Listener {
+        AudioObjectID object;
+        AudioObjectPropertyAddress address;
+        AudioObjectPropertyListenerBlock block;
+    };
+
+    void add(AudioObjectID object, const AudioObjectPropertyAddress &a) {
+        const std::shared_ptr<State> state = state_;
+        const bool restarted = a.mSelector == kAudioHardwarePropertyServiceRestarted;
+        const AudioObjectPropertyListenerBlock block =
+            Block_copy(^(UInt32, const AudioObjectPropertyAddress *) {
+              if (restarted) state->epoch++;
+              const std::lock_guard guard(state->lock);
+              if (state->changed) state->changed();
+            });
+        if (AudioObjectAddPropertyListenerBlock(object, &a, queue_, block) == noErr)
+            all_.push_back({object, a, block});
+        else
+            Block_release(block);
+    }
+    void add_all(AudioObjectID device) {
+        add(kAudioObjectSystemObject, address(kAudioHardwarePropertyServiceRestarted));
+        add(kAudioObjectSystemObject, address(kAudioHardwarePropertyDevices));
+        device_ = device;
+        if (device == kAudioObjectUnknown) return;
+        add(device, address(kAudioDevicePropertyNominalSampleRate));
+        add(device, address(kAudioDevicePropertyDeviceIsAlive));
+        add(device, address(kAudioDevicePropertyBufferFrameSize));
+        add(device, address(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput));
+        add(device, address(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput));
+    }
+    void remove_all() {
+        for (const Listener &l : all_) {
+            AudioObjectRemovePropertyListenerBlock(l.object, &l.address, queue_, l.block);
+            Block_release(l.block);
+        }
+        all_.clear();
+    }
+
+    const dispatch_queue_t queue_;
+    const std::shared_ptr<State> state_ = std::make_shared<State>();
+    std::vector<Listener> all_;
+    AudioObjectID device_ = kAudioObjectUnknown;
+    std::uint64_t added_in_ = 1;
+};
+
+CoreAudioSystem::~CoreAudioSystem() = default;
+
+void CoreAudioSystem::watch(std::function<void()> changed) {
+    listeners_.reset();
+    if (changed) listeners_ = std::make_unique<Listeners>(std::move(changed));
+}
+std::uint64_t CoreAudioSystem::epoch() const { return listeners_ ? listeners_->epoch() : 0; }
+void CoreAudioSystem::follow(std::uint32_t id) {
+    if (listeners_) listeners_->follow(id);
+}
+
 CoreAudioSystem::CoreAudioSystem() {
     // By default the HAL waits for the main thread's run loop to handle its notifications, which a
     // host may not have. It would never see a device come or go then (macOS 12).
@@ -331,37 +429,38 @@ std::vector<OutputDevice> CoreAudioSystem::outputs() {
 DeviceResult CoreAudioSystem::find(const std::string &uid, OutputDevice *out) {
     // Also while the device is hidden.
     if (uid == kVirtualSpeakers) return DeviceResult::kRefused;
+    const std::uint64_t now = epoch();
     const AudioObjectID id = device_with_uid(uid);
-    return id == kAudioObjectUnknown ? DeviceResult::kNotFound : describe(id, out);
+    follow(id);
+    if (id == kAudioObjectUnknown) return DeviceResult::kNotFound;
+    const DeviceResult result = describe(id, out);
+    if (result == DeviceResult::kOk) out->epoch = now;
+    return result;
 }
 
-bool CoreAudioSystem::look(const std::string &uid, std::uint32_t *id, std::uint32_t *rate) {
-    *id = device_with_uid(uid);
-    if (*id == kAudioObjectUnknown || !alive(*id)) return false;
+bool CoreAudioSystem::look(const std::string &uid, OutputLook *out) {
+    OutputLook l;
+    l.epoch = epoch();  // first: a restart in between then shows the next time
+    l.id = device_with_uid(uid);
+    follow(l.id);
+    if (l.id == kAudioObjectUnknown || !alive(l.id)) return false;
     // An aggregate can be changed while it is in use. No rate: find() has to decide again.
-    *rate = contains_virtual_speakers(*id, uid, kMaxNesting) ? 0 : nominal_rate(*id);
+    l.rate = contains_virtual_speakers(l.id, uid, kMaxNesting) ? 0 : nominal_rate(l.id);
+    l.timing = timing_of(l.id);
+    *out = l;
     return true;
+}
+
+bool CoreAudioSystem::set_rate(std::uint32_t id, std::uint32_t rate) {
+    const AudioObjectPropertyAddress a = address(kAudioDevicePropertyNominalSampleRate);
+    const Float64 value = rate;
+    return AudioObjectSetPropertyData(id, &a, 0, nullptr, sizeof value, &value) == noErr;
 }
 
 std::unique_ptr<Output> CoreAudioSystem::open(const OutputDevice &device, OutputClient *client) {
     auto output = std::make_unique<AuhalOutput>(device.id, client);
     if (!output->open(device.rate)) return nullptr;
     return output;
-}
-
-bool CoreAudioSystem::available() {
-    const io_service_t root =
-        IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching("IOPMrootDomain"));
-    if (!root) return true;
-    const CfRef<CFTypeRef> value(IORegistryEntryCreateCFProperty(
-        root, CFSTR("System Capabilities"), kCFAllocatorDefault, 0));
-    IOObjectRelease(root);
-    std::int32_t capabilities = 0;
-    if (!value || CFGetTypeID(value.get()) != CFNumberGetTypeID() ||
-        !CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberSInt32Type, &capabilities))
-        return true;
-    constexpr std::int32_t kAudioCapability = 0x04;  // kIOPMSystemCapabilityAudio, not in the SDK
-    return (capabilities & kAudioCapability) != 0;
 }
 
 bool CoreAudioSystem::allow_sleep() {

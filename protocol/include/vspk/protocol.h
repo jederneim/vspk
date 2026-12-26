@@ -24,7 +24,9 @@
 #include <string.h>
 
 #define VSPK_MAGIC            0x4B505356u  // "VSPK" in memory
+#ifndef VSPK_PROTOCOL_VERSION  // tests build programs of another version
 #define VSPK_PROTOCOL_VERSION 1u
+#endif
 
 #define VSPK_CHANNELS    8u
 #define VSPK_RING_FRAMES 32768u  // a power of two

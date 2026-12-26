@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSL-1.0
 #include "broker_link.h"
 
+#include <mach/mach_vm.h>
 #include <unistd.h>
 
 #include <utility>
@@ -41,6 +42,15 @@ vspk_result attach_result(std::int32_t status) {
     }
 }
 
+SharedMemory::SharedMemory(vspk_attachment *attachment)
+    : shared_(attachment->shared), size_(attachment->size) {
+    attachment->shared = nullptr;
+    attachment->size = 0;
+}
+SharedMemory::~SharedMemory() {
+    mach_vm_deallocate(mach_task_self(), reinterpret_cast<mach_vm_address_t>(shared_), size_);
+}
+
 BrokerLink::BrokerLink(std::string service, dispatch_queue_t queue,
                        std::function<void(bool)> on_event)
     : service_(std::move(service)), queue_(queue), on_event_(std::move(on_event)),
@@ -59,6 +69,7 @@ std::int32_t BrokerLink::attach() {
     const std::int32_t status =
         attach_to_broker(service_, VSPK_ROLE_ROUTER, attachment.get());
     if (status != 0) return status;
+    memory_ = std::make_shared<SharedMemory>(attachment.get());
     attachment_ = std::move(attachment);
 
     source_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, attachment_->port, 0,
@@ -90,6 +101,7 @@ void BrokerLink::detach() {
     source_ = nullptr;
     vspk_client_detach(attachment_.get());
     attachment_.reset();
+    memory_.reset();
 }
 
 bool BrokerLink::notify() {

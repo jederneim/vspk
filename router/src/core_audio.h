@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: BSL-1.0
 #pragma once
 
+#include <memory>
+
 #include "audio_system.h"
 
 namespace vspk {
 
-// Plays through AUHAL. Has no state of its own, so any thread may use it.
+// Plays through AUHAL. One thread at a time, as its listeners follow the device.
 class CoreAudioSystem final : public AudioSystem {
 public:
     CoreAudioSystem();
+    ~CoreAudioSystem() override;
     std::vector<OutputDevice> outputs() override;
     DeviceResult find(const std::string &uid, OutputDevice *out) override;
-    bool look(const std::string &uid, std::uint32_t *id, std::uint32_t *rate) override;
+    bool look(const std::string &uid, OutputLook *out) override;
+    bool set_rate(std::uint32_t id, std::uint32_t rate) override;
+    void watch(std::function<void()> changed) override;
     std::unique_ptr<Output> open(const OutputDevice &device, OutputClient *client) override;
-    bool available() override;
     bool allow_sleep() override;
+
+private:
+    class Listeners;
+    std::uint64_t epoch() const;
+    void follow(std::uint32_t id);
+
+    std::unique_ptr<Listeners> listeners_;  // null before watch()
 };
 
 // Rates to offer for an output (at most VSPK_MAX_RATES): those it names, the usual ones within its

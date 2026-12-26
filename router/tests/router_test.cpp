@@ -5,171 +5,17 @@
 //   router_test TEST_BROKER [SCENARIO]
 #include <cmath>
 #include <cstring>
-#include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "fakes.h"
-#include "latency.h"
-#include "router.h"
+#include "rig.h"
 
 namespace {
 
-using fake::Broker;
-using fake::Driver;
-using fake::now;
-using fake::seconds_since;
-using fake::sleep_seconds;
-using fake::World;
+using namespace fake;
 using Signal = Driver::Signal;
-
-constexpr vspk::OutputTiming kTiming = {512, 73, 31};
-constexpr std::uint32_t kMargin = 256;
-constexpr std::uint32_t kTarget = 2 * 512 + 73 + kMargin;
-constexpr vspk::OutputTiming kOtherTiming = {256, 100, 7};
-constexpr std::uint32_t kOtherTarget = 2 * 256 + 100 + kMargin;
-
-struct Event {
-    vspk_event_type type;
-    std::string message;
-    vspk_status status;
-    std::uint64_t at;
-};
-
-// What the callbacks were given.
-struct Log {
-    std::mutex lock;
-    std::vector<Event> events;
-    std::vector<float> audio;
-    std::uint32_t last_rate = 0;
-    std::atomic<bool> inside{false};
-    std::atomic<bool> closed{false};  // no callback may come now
-    std::function<void(const Event &)> on_event;
-    std::function<void()> on_audio;
-
-    std::size_t frames() {
-        const std::lock_guard guard(lock);
-        return audio.size() / 2;
-    }
-    int count(vspk_event_type type) {
-        const std::lock_guard guard(lock);
-        int n = 0;
-        for (const Event &e : events) n += e.type == type;
-        return n;
-    }
-    bool saw_state(vspk_state state) {
-        const std::lock_guard guard(lock);
-        for (const Event &e : events)
-            if (e.type == VSPK_ROUTER_EVENT_STATE && e.status.state == state) return true;
-        return false;
-    }
-    // Callbacks come one after the other, and none after the end.
-    void enter() { CHECK(!closed && !inside.exchange(true)); }
-    void leave() { CHECK(inside.exchange(false) && !closed); }
-};
-
-struct Rig {
-    explicit Rig(bool with_broker = true, bool record = true) {
-        world->add("a", 48000, kTiming);
-        if (with_broker) {
-            broker.start();
-            driver = std::make_unique<Driver>(broker.service);
-            driver->watch(world);
-            EVENTUALLY(driver->attached());
-        }
-        make(record);
-    }
-    ~Rig() { destroy(); }
-
-    void make(bool record = true, float gain = vspk::kDefaultDownmixGain) {
-        vspk::Router::Options options;
-        options.output_uid = "a";
-        options.margin_frames = kMargin;
-        options.gain = gain;
-        options.service = broker.service;
-        options.on_event = [this](vspk_event_type type, const std::string &message,
-                                  const vspk_status &status) {
-            log.enter();
-            const Event event = {type, message, status, now()};
-            {
-                const std::lock_guard guard(log.lock);
-                log.events.push_back(event);
-            }
-            if (log.on_event) log.on_event(event);
-            log.leave();
-        };
-        if (record) {
-            options.on_audio = [this](const float *stereo, std::size_t frames, std::uint32_t rate) {
-                log.enter();
-                if (log.on_audio) log.on_audio();
-                {
-                    const std::lock_guard guard(log.lock);
-                    log.audio.insert(log.audio.end(), stereo, stereo + 2 * frames);
-                    log.last_rate = rate;
-                }
-                log.leave();
-            };
-        }
-        router = std::make_unique<vspk::Router>(std::move(options),
-                                                std::make_unique<fake::FakeAudio>(world), nullptr);
-    }
-    void destroy() {
-        router.reset();
-        log.closed = true;
-        CHECK(world->outputs == 0 && world->threads == 0);
-    }
-
-    vspk_state state() { return router->status().state; }
-    bool runs() {
-        const vspk_status s = router->status();
-        return s.state == VSPK_STATE_RUNNING && s.attached;
-    }
-    void check_stopped() {
-        const vspk_status s = router->status();
-        CHECK(s.state == VSPK_STATE_STOPPED && !s.attached && !s.playing);
-        CHECK(world->outputs == 0 && world->threads == 0);
-        if (driver) EVENTUALLY(!driver->has_router());
-    }
-
-    // The sound that plays from now on is complete and at the right time.
-    void check_sound(double seconds = 0.4) {
-        const std::uint64_t begun = now();
-        std::size_t from = 0;
-        for (;;) {
-            from = world->block_count();
-            sleep_seconds(seconds);
-            const fake::Heard heard = fake::listen(*world, *driver, from);
-            const double target = router->status().target_latency_frames;
-            if (heard.frames > 1000 && heard.jumps == 0 &&
-                std::fabs(heard.min_latency - target) <= 2 &&
-                std::fabs(heard.max_latency - target) <= 2)
-                return;
-            if (seconds_since(begun) > 15) {
-                std::fprintf(stderr, "%llu frames, %d jumps, latency %f to %f, target %f\n",
-                             heard.frames, heard.jumps, heard.min_latency, heard.max_latency,
-                             target);
-                CHECK(seconds_since(begun) <= 15);
-            }
-        }
-    }
-
-    Broker broker;
-    std::shared_ptr<World> world = std::make_shared<World>();
-    std::unique_ptr<Driver> driver;
-    Log log;
-    std::unique_ptr<vspk::Router> router;
-};
-
-bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
-
-bool plays_constant(Rig &rig, float gain) {
-    using fake::constant;
-    const auto [l, r] = rig.world->last_frame();
-    const float side = 0.70710678f;
-    return near(l, gain * (constant(0) + side * (constant(2) + constant(4) + constant(6)))) &&
-           near(r, gain * (constant(1) + side * (constant(2) + constant(5) + constant(7))));
-}
 
 // ---- Scenarios
 
@@ -665,42 +511,19 @@ void counts_what_a_slow_callback_loses() {
     CHECK(rig.router->status().recording_lost_frames >= lost);
 }
 
-struct Scenario {
-    const char *name;
-    void (*run)();
-};
-// Each list runs in a thread of its own, to save time; there is little to do in all of them.
-const std::vector<std::vector<Scenario>> kScenarios = {
-    {{"plays", plays}, {"callbacks", callbacks_may_call}},
-    {{"stall", rebuilds_a_stalled_output}, {"processor", takes_another_processor}},
-    {{"missing", waits_for_a_missing_output}, {"overflow", counts_what_a_slow_callback_loses}},
-    {{"broker", survives_the_broker},
-     {"set_output", changes_the_output},
-     {"start", fails_to_start}},
+const std::vector<List> kLists = {
+    {"", {{"plays", plays}, {"callbacks", callbacks_may_call}}},
+    {"", {{"stall", rebuilds_a_stalled_output}, {"processor", takes_another_processor}}},
+    {"",
+     {{"missing", waits_for_a_missing_output}, {"overflow", counts_what_a_slow_callback_loses}}},
+    {"",
+     {{"broker", survives_the_broker},
+      {"set_output", changes_the_output},
+      {"start", fails_to_start}}},
     // Only by name: a CTest entry of its own.
-    {{"silent", starts_a_silent_output}},
+    {"", {{"silent", starts_a_silent_output}}, true},
 };
 
 }  // namespace
 
-int main(int argc, char **argv) {
-    CHECK(argc == 2 || argc == 3);
-    Broker::executable = argv[1];
-    setvbuf(stdout, nullptr, _IOLBF, 0);
-    const std::string only = argc == 3 ? argv[2] : "";
-    std::vector<std::thread> threads;
-    for (const auto &list : kScenarios) {
-        threads.emplace_back([&list, &only] {
-            for (const Scenario &scenario : list) {
-                const bool wanted = only.empty() ? scenario.run != starts_a_silent_output
-                                                 : only == scenario.name;
-                if (!wanted) continue;
-                const std::uint64_t begun = now();
-                scenario.run();
-                std::printf("ok   %-10s %.1f s\n", scenario.name, seconds_since(begun));
-            }
-        });
-    }
-    for (std::thread &thread : threads) thread.join();
-    return 0;
-}
+int main(int argc, char **argv) { return run_scenarios(argc, argv, kLists); }
