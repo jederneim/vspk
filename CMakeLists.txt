@@ -21,6 +21,27 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wshadow -Wconversion -Wundef -Wunguarded-availability -Werror)
 
+include(cmake/VspkSign.cmake)
+
+set(VSPK_BASE_ID "io.github.jederneim.vspk")
+
 enable_testing()
 
 add_subdirectory(protocol)
+add_subdirectory(broker)
+add_subdirectory(driver)
+add_subdirectory(cli)
+add_subdirectory(tests)
+
+# Everything the deploy script installs, under the names the devctl wrapper expects.
+set(VSPK_STAGE_DIR "${CMAKE_BINARY_DIR}/stage")
+add_custom_target(stage
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "${VSPK_STAGE_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${VSPK_STAGE_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "$<TARGET_BUNDLE_DIR:vspk-driver>" "${VSPK_STAGE_DIR}/VirtualSpeakers.driver"
+  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:vspk-broker>"
+    "${CMAKE_SOURCE_DIR}/broker/${VSPK_BASE_ID}.broker.plist"
+    "$<TARGET_FILE:vspk-cli>" "$<TARGET_FILE:vspk-testclient>" "${VSPK_STAGE_DIR}"
+  DEPENDS vspk-driver vspk-broker vspk-cli vspk-testclient
+  VERBATIM)

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSL-1.0 -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>VirtualSpeakers</string>
+	<key>CFBundleIdentifier</key>
+	<string>${VSPK_BASE_ID}.driver</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Virtual Speakers</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${PROJECT_VERSION}</string>
+	<key>CFBundleVersion</key>
+	<string>${PROJECT_VERSION}</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
+	<key>AudioServerPlugIn_MachServices</key>
+	<array>
+		<string>${VSPK_BASE_ID}.broker</string>
+	</array>
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>84322F56-D760-4B1B-B5BB-F1D93CB8289A</key>
+		<string>VspkDriverCreate</string>
+	</dict>
+	<key>CFPlugInTypes</key>
+	<dict>
+		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+		<array>
+			<string>84322F56-D760-4B1B-B5BB-F1D93CB8289A</string>
+		</array>
+	</dict>
+</dict>
+</plist>

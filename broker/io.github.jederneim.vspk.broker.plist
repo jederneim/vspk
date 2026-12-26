@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSL-1.0 -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.jederneim.vspk.broker</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/PrivilegedHelperTools/io.github.jederneim.vspk.broker</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>io.github.jederneim.vspk.broker</key>
+		<true/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
+</dict>
+</plist>
