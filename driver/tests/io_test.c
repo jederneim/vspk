@@ -936,7 +936,8 @@ static void test_garbage(void) {
 // ------------------------------------------------------------------------------------------------
 // Threads
 
-#define THREAD_SECONDS 2.0
+#define THREAD_SECONDS 2.0   // at least; on a busy machine as long as the progress below takes
+#define LIMIT_SECONDS  60.0  // longer than any load explains: something hangs
 #define THREAD_RATE    48000.0
 #define SPEED          20.0  // simulated time runs faster, so that there are more periods
 
@@ -945,18 +946,25 @@ static struct {
     double ticks_per_second;
     uint64_t start;
     uint32_t stop;
-    uint64_t stamps, periods, writes;  // read after the threads have ended
+    uint64_t stamps, periods, writes;  // progress, updated while the threads run
 } shared_test;
 
 static uint64_t real_time(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 static bool stopped(void) { return __atomic_load_n(&shared_test.stop, __ATOMIC_RELAXED) != 0; }
 
+static void count(uint64_t *progress) { __atomic_fetch_add(progress, 1, __ATOMIC_RELAXED); }
+static uint64_t counted(const uint64_t *progress) {
+    return __atomic_load_n(progress, __ATOMIC_RELAXED);
+}
+
+static double seconds_since(uint64_t begin) { return (double)(real_time() - begin) * 1e-9; }
+
 static void *stamp_main(void *context) {
     (void)context;
     const double nominal = shared_test.ticks_per_second / THREAD_RATE;
     int64_t last_sample = 0;
-    uint64_t stamps = 0, periods = 0;
+    uint64_t stamps = 0;
     while (!stopped()) {
         const uint64_t now = real_time();
         const vspk_clock_pair pair = vspk_io_zero_time_stamp(&shared_test.io, now);
@@ -965,12 +973,11 @@ static void *stamp_main(void *context) {
         CHECK(fabs(ppm(pair.ticks_per_frame, nominal)) < 1e-6);
         const double exact = (double)pair.sample * nominal;
         CHECK(fabs((double)(pair.host - shared_test.start) - exact) <= 1.001);
-        if (pair.sample != last_sample) periods++;
+        if (pair.sample != last_sample) count(&shared_test.periods);
         last_sample = pair.sample;
         if (++stamps % 16 == 0) usleep(20);
     }
     __atomic_fetch_add(&shared_test.stamps, stamps, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&shared_test.periods, periods, __ATOMIC_RELAXED);
     return NULL;
 }
 
@@ -978,7 +985,6 @@ static void *write_main(void *context) {
     (void)context;
     const double nominal = shared_test.ticks_per_second / THREAD_RATE;
     int64_t p = BLOCK;
-    uint64_t writes = 0;
     while (!stopped()) {
         const double elapsed = (double)(real_time() - shared_test.start) / nominal;
         if ((double)p > elapsed) {
@@ -989,9 +995,8 @@ static void *write_main(void *context) {
         const uint64_t host = shared_test.start + (uint64_t)llround((double)p * nominal);
         write_marked(&shared_test.io, (double)p, host, p, BLOCK);
         p += BLOCK;
-        writes++;
+        count(&shared_test.writes);
     }
-    shared_test.writes = writes;
     return NULL;
 }
 
@@ -1041,12 +1046,14 @@ static void test_threads(void) {
 
     const uint64_t begin = real_time();
     uint64_t replaced = 0, good = 0;
-    while ((double)(real_time() - begin) < THREAD_SECONDS * 1e9) {
+    while (seconds_since(begin) < THREAD_SECONDS || replaced <= 10 || good == 0 ||
+           counted(&shared_test.periods) <= 10 || counted(&shared_test.writes) <= 100) {
+        CHECK(seconds_since(begin) < LIMIT_SECONDS);
         // Every fifth time there is no memory for a moment, every third is replaced at once.
         vspk_link *next = replaced % 5 == 4 ? NULL : new_link(real_time());
         CHECK(vspk_io_replace_link(io, next, true, real_time()) == current);
         const uint64_t waiting = real_time();
-        while (!vspk_io_drained(io)) CHECK(real_time() - waiting < 5000000000);
+        while (!vspk_io_drained(io)) CHECK(seconds_since(waiting) < LIMIT_SECONDS);
         if (current) {
             memset(current->shared, POISON, sizeof *current->shared);
             free_link(poisoned[replaced % KEPT]);
@@ -1060,7 +1067,7 @@ static void test_threads(void) {
             vspk_timeline t;
             const uint64_t asked = real_time();
             while (vspk_timeline_load(current->shared, &t) != VSPK_LOAD_OK) {
-                CHECK(real_time() - asked < 5000000000);
+                CHECK(seconds_since(asked) < LIMIT_SECONDS);
                 usleep(20);
             }
             CHECK(t.start > last_start);
@@ -1089,7 +1096,6 @@ static void test_threads(void) {
            (unsigned long long)replaced, (unsigned long long)shared_test.stamps,
            (unsigned long long)shared_test.periods, (unsigned long long)shared_test.writes,
            (unsigned long long)good);
-    CHECK(replaced > 10 && shared_test.periods > 10 && shared_test.writes > 100 && good > 0);
 }
 
 int main(void) {
