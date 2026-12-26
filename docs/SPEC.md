@@ -519,20 +519,28 @@ Recording and logging happen outside the render callback, which only fills a pre
 | coreaudiod restarts | The driver loads and attaches again; the router notices, rebuilds its output and moves its listeners. |
 | Output unplugged | Router waits; the virtual device stays. Playback resumes when the output returns, at whatever rate it has (F-38). |
 | Output rate changes | 5.4. |
+| Output stops to play | Built anew after 3 s (5.1). |
+| Audio system does not answer | The router's loop goes on; playback resumes when the answer comes (5.1). |
 | Sleep, dark wake | 5.6; no restarts while system audio is unavailable (F-30). |
 | Client jumps in sample time | Heard as silence for the gap; the time line is kept (3.5). |
-| Mismatched versions | The broker refuses the attach; the driver keeps retrying. |
+| Mismatched versions | The broker refuses the attach; the driver and a running router keep retrying once a second. A router that is being started fails. |
 
 ## 9. Targets
 
 | Quantity | Target |
 |---|---|
 | Late, lost and skipped frames, output running | 0 at starts and during 30 min |
-| Latency at a start | equal to the target, ±2 frames |
+| Latency at a start | equal to the target, ±2 frames; on outputs whose time stamps wander, ± that wander (up to 20 frames seen), and ±5 frames in the mean over many starts |
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
 | Recovery after any event in section 8 | without user action, within 5 s of the cause ending |
+
+The second value for the latency at a start is needed for USB outputs. Their time stamps swing around the
+true line by up to 0.4 ms with a period of seconds (F-73), and the latency of a single start is measured
+with these time stamps. Most of the deviation is therefore an error of the measurement, not of the
+placement: the router places a sound by time stamps smoothed over 10 s, in simulation within 2
+frames of the true line. Only the mean over many starts shows this on a device.
 
 ## 10. Risks and open points
 
