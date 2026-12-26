@@ -44,8 +44,9 @@ public:
     // it passes over counts as missed.
     void configure(const Config &config);
 
-    // Starts a callback: takes over the driver's time line and the output's time.
-    void begin(const OutputTime &time) VSPK_REALTIME;
+    // Starts a callback: takes over the driver's time line and the output's time. The output's real
+    // host ticks per frame, if known, else 0: the virtual device's rate serves instead then.
+    void begin(const OutputTime &time, double output_ticks_per_frame = 0) VSPK_REALTIME;
 
     // Copies the callback's next frames, interleaved, VSPK_CHANNELS each. May be called several
     // times per callback. What cannot be played is silence.
@@ -76,6 +77,7 @@ public:
 private:
     void update_time_line() VSPK_REALTIME;
     bool usable(const vspk_timeline &t) const VSPK_REALTIME;
+    bool plausible(double ticks_per_frame) const VSPK_REALTIME;
     void place(std::uint64_t host) VSPK_REALTIME;
     void measure(std::uint64_t host) VSPK_REALTIME;
     std::uint64_t written_between(std::uint64_t from, std::uint64_t to) const VSPK_REALTIME;

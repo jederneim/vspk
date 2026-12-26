@@ -22,8 +22,8 @@ void OutputLine::restart(std::int64_t sample, std::uint64_t host) VSPK_REALTIME 
     deviations_ = 0;
 }
 
-OutputLine::Result OutputLine::update(const OutputTime &time,
-                                      double ticks_per_frame) VSPK_REALTIME {
+OutputLine::Result OutputLine::update(const OutputTime &time, double ticks_per_frame,
+                                      bool exact) VSPK_REALTIME {
     // Written so that NaN fails.
     if (!time.sample_valid || !time.host_valid || !(std::fabs(time.sample) < 0x1p62))
         return {Step::kNone, 0};
@@ -46,8 +46,9 @@ OutputLine::Result OutputLine::update(const OutputTime &time,
     deviations_ = 0;
     count_ = std::min(count_ + 1, 1000000u);
     // The mean at first, then an exponential one.
-    const double weight = std::min(
-        1.0, std::max(1.0 / count_, frames / (kSmoothingSeconds * sample_rate_)));
+    const double seconds = exact ? kSmoothingSeconds : kRoughSmoothingSeconds;
+    const double weight =
+        std::min(1.0, std::max(1.0 / count_, frames / (seconds * sample_rate_)));
     next_sample_ = sample_ = sample;
     host_ = expected + static_cast<std::uint64_t>(vspk_round_i64(error * weight));
     return {Step::kFollowed, skipped};

@@ -18,6 +18,7 @@ enum class OffsetSource { kNone, kSaved, kMeasured };
 
 struct ClockStatus {
     double ticks_per_frame = 0;  // the clock request for the driver
+    double output_ticks_per_frame = 0;  // of the output itself, 0 if nothing is known
     double request_ppm = 0;      // the same as an offset from nominal: offset + correction
     double offset_ppm = 0;       // the output's offset
     OffsetSource source = OffsetSource::kNone;

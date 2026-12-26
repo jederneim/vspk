@@ -769,8 +769,8 @@ void test_invalid_time_stamps(Via via) {
 }
 
 // Drift moves the latency slowly. The library's number must follow the true one, and the sound must
-// not be placed again although the total exceeds 5 ms. Time stamps smoothed over 1 s may lag behind
-// by the drift of about that time.
+// not be placed again although the total exceeds 5 ms. The latency is
+// measured with single time stamps and does not lag behind.
 void test_drift(double ppm, double jitter_seconds) {
     Rig rig(Via::kReader, kMhz24, 48000, 512);
     Random random(7);
@@ -795,10 +795,10 @@ void test_drift(double ppm, double jitter_seconds) {
     rig.check_no_counts();
 }
 
-// "The placement uses the output's time stamps smoothed over 1 s, not that of a single callback."
+// "The placement uses the output's time stamps smoothed over 10 s, not that of a single callback."
 // Uniform jitter of +-30 frames has a standard deviation of 17.3. The mean of the 94 time stamps of
-// a second has 1.8, an exponential filter with that time constant 1.3. Limits: five times 1.8 plus
-// rounding for each start, and 3 for the root mean square (about 16 independent seconds).
+// the first second has 1.8, later ones less. Limits: five times 1.8 plus rounding for each start,
+// and 3 for the root mean square.
 void test_jitter_at_the_start() {
     constexpr int kStarts = 100;
     Rig rig(Via::kReader, kMhz24, 48000, 512);

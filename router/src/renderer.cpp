@@ -34,7 +34,7 @@ void Renderer::render(const OutputTime &time, float *out, std::uint32_t frames) 
         std::memset(out, 0, std::size_t{frames} * 2 * sizeof *out);
         return;
     }
-    reader_.begin(time);
+    reader_.begin(time, vspk_bits_f64(vspk_load_u64(&output_ticks_per_frame_)));
     apply_volume();
 
     if (reader_.placement() != report_.placement) {

@@ -99,6 +99,8 @@ ClockStatus ClockControl::update(const RenderReport &report, std::uint64_t now) 
     status.request_ppm =
         std::clamp(offset_ppm_ + status.correction_ppm, -kMaxRequestPpm, kMaxRequestPpm);
     status.latency_frames = latency_;
+    if (rate_ > 0 && source_ != OffsetSource::kNone)
+        status.output_ticks_per_frame = ticks_per_second_ / (rate_ * (1 + offset_ppm_ * 1e-6));
     if (rate_ > 0)
         status.ticks_per_frame = ticks_per_second_ / (rate_ * (1 + status.request_ppm * 1e-6));
     return status;

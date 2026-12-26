@@ -34,6 +34,12 @@ public:
     // out: frames x 2, interleaved.
     void render(const OutputTime &time, float *out, std::uint32_t frames) VSPK_REALTIME;
 
+    // The output's real host ticks per frame, 0 if unknown. From another thread, whenever it likes.
+    // configure() leaves it alone, so set it for every new rate.
+    void set_output_rate(double ticks_per_frame) {
+        vspk_store_u64(&output_ticks_per_frame_, vspk_f64_bits(ticks_per_frame));
+    }
+
     // For other threads, whenever they like. False if the callback kept writing in every attempt;
     // *out is unchanged then.
     bool load_report(RenderReport *out) const;
@@ -49,6 +55,7 @@ private:
     RenderReport report_;
 
     vspk_record_writer writer_{};
+    alignas(VSPK_CACHE_LINE) std::uint64_t output_ticks_per_frame_ = 0;  // double bits
     alignas(VSPK_CACHE_LINE) std::uint64_t shared_seq_ = 0;
     std::uint64_t shared_report_[kRenderReportWords] = {};
 };

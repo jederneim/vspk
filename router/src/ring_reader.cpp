@@ -44,10 +44,14 @@ bool RingReader::latency(double &frames) const VSPK_REALTIME {
     return has_latency_;
 }
 
+bool RingReader::plausible(double ticks_per_frame) const VSPK_REALTIME {
+    return std::fabs(ticks_per_frame - nominal_ticks_per_frame_) <=
+           nominal_ticks_per_frame_ * (kMaxRatePpm * 1e-6);
+}
+
 bool RingReader::usable(const vspk_timeline &t) const VSPK_REALTIME {
     return std::fabs(t.sample_rate - config_.sample_rate) < 0.5 &&
-           std::fabs(t.host_ticks_per_frame - nominal_ticks_per_frame_) <=
-               nominal_ticks_per_frame_ * (kMaxRatePpm * 1e-6);
+           plausible(t.host_ticks_per_frame);
 }
 
 void RingReader::update_time_line() VSPK_REALTIME {
@@ -126,16 +130,18 @@ void RingReader::measure(std::uint64_t host) VSPK_REALTIME {
     has_latency_ = latency_ > 0 && latency_ < 2.0 * config_.target_frames;
 }
 
-void RingReader::begin(const OutputTime &time) VSPK_REALTIME {
+void RingReader::begin(const OutputTime &time, double output_ticks_per_frame) VSPK_REALTIME {
     has_latency_ = false;
     if (!config_.shared) return;
     update_time_line();
     const bool can_play = has_time_line_ && usable(time_line_);
     if (!can_play || placed_start_ != time_line_.start) placed_ = false;
 
-    const double ticks_per_frame =
-        can_play ? time_line_.host_ticks_per_frame : nominal_ticks_per_frame_;
-    const OutputLine::Result output = line_.update(time, ticks_per_frame);
+    const bool exact = plausible(output_ticks_per_frame);
+    const double ticks_per_frame = exact      ? output_ticks_per_frame
+                                   : can_play ? time_line_.host_ticks_per_frame
+                                              : nominal_ticks_per_frame_;
+    const OutputLine::Result output = line_.update(time, ticks_per_frame, exact);
     if (!can_play || !line_.known()) return;
 
     if (!placed_ || output.step == OutputLine::Step::kBroken) {

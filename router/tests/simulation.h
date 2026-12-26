@@ -77,6 +77,7 @@ struct Options {
     std::uint32_t client_buffer = 512;
     double output_ppm = 0;     // of the output's crystal against the host clock
     double jitter = 0;         // of the output's time stamps: uniform, +- frames
+    double wander = 0;         // of the same: a sawtooth, +- frames, with a period of 4 s (F-73)
     double wake_jitter = 0.002;  // the driver's IO cycles come up to this late, seconds
     bool control = true;       // close the loop
 };
@@ -262,8 +263,11 @@ private:
 
     void render() {
         const std::uint32_t frames = options_.output_buffer;
+        const double phase = output_host_ / (4 * kTicksPerSecond);
+        const double wander = options_.wander * (1 - 2 * (phase - std::floor(phase)));
         const double stamp =
-            output_host_ + random(-options_.jitter, options_.jitter) * output_tpf_ + wild_;
+            output_host_ + (random(-options_.jitter, options_.jitter) + wander) * output_tpf_ +
+            wild_;
         wild_ = 0;
         renderer_.render({output_sample_, static_cast<std::uint64_t>(stamp), true, true},
                          out_.data(), frames);
@@ -289,6 +293,7 @@ private:
         if (!options_.control) return;
         status_ = control_.update(report(), ticks());
         vspk_clock_request_store(shared_.get(), status_.ticks_per_frame, ticks());
+        renderer_.set_output_rate(status_.output_ticks_per_frame);
     }
 
     Options options_;

@@ -71,6 +71,30 @@ void test_starts_with_jitter() {
     CHECK(worst < 8);
 }
 
+// A USB output's time stamps wander slowly (F-73), too slowly for a mean over a second.
+// With nothing saved, the output's rate is known after 30 s.
+void test_starts_with_wander(bool saved) {
+    sim::MemoryStore store;
+    if (saved) store.offsets[{"device", 44100}] = 36;
+    Options options;
+    options.rate = 44100;
+    options.output_ppm = 36;
+    options.wander = 14;
+    Simulation s(options, &store);
+    s.run(saved ? 10 : 45);
+    double worst = 0;
+    for (int i = 0; i < 100; i++) {
+        s.run(0.77);
+        s.clear();
+        s.start_sound();
+        s.run(0.1);
+        s.stop_sound();
+        worst = std::max(worst, s.worst() * 44100);
+    }
+    printf("100 starts with a wander of +-14 frames: at most %.1f frames off\n", worst);
+    CHECK(worst < 3);
+}
+
 // The output starts after the sound: the beginning is lost, the latency is the same.
 void test_late_output() {
     Simulation s({});
@@ -281,6 +305,8 @@ void test_open_loop() {
 int main() {
     test_starts();
     test_starts_with_jitter();
+    test_starts_with_wander(true);
+    test_starts_with_wander(false);
     test_late_output();
     test_stalls();
     test_small_target();

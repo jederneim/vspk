@@ -311,9 +311,12 @@ The placement ties ring positions to the output's sample time, not to the number
   minute. The break is audible anyway. It has happened when the sample time goes back or jumps
   without the host clock agreeing, or when three time stamps in a row are more than 5 ms away from
   where the earlier ones lead. A single one is taken as wrong and ignored.
-- The placement uses the output's time stamps smoothed over 1 s, not that of a single callback:
-  its jitter would otherwise stay in the latency for about a minute. Right after the output has
-  started or broken off there are no earlier ones to smooth with.
+- The placement uses the output's time stamps smoothed over 10 s, not that of a single callback:
+  its jitter would otherwise stay in the latency for about a minute. The time stamps of a USB output
+  also wander with a period of seconds (F-73). The filter goes on from one to the next with the
+  output's measured rate. As long as none is known, it takes the virtual device's and smooths over
+  1 s only. Right after the output has started or broken off there are no earlier ones to smooth
+  with.
 - The sound is also placed again when three latencies in a row are implausible: not between 0 and
   twice the target. With a short target, steps below 5 ms can add up to that.
 

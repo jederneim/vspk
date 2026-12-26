@@ -12,11 +12,14 @@ namespace vspk {
 // (F-14), ignores single wrong ones, and notices when the line breaks.
 class OutputLine {
 public:
-    // A step that is taken for a break, and how many in a row it takes. USB time stamps jitter by
-    // less than 1 ms. Smaller steps are left to the clock correction.
+    // A step that is taken for a break, and how many in a row it takes. USB time stamps stay within
+    // 0.5 ms of the line. Smaller steps are left to the clock correction.
     static constexpr double kBreakSeconds = 0.005;
     static constexpr int kBreakCallbacks = 3;
-    static constexpr double kSmoothingSeconds = 1;
+    // USB time stamps wander with a period of some seconds (F-73), so smooth them for long. But the
+    // line falls behind by the error of the rate over that time, so not before the rate is known.
+    static constexpr double kSmoothingSeconds = 10;
+    static constexpr double kRoughSmoothingSeconds = 1;
 
     enum class Step {
         kNone,      // no time stamp that could be used; the line goes on as before
@@ -30,8 +33,9 @@ public:
 
     void configure(double sample_rate, double ticks_per_second);
 
-    // At the beginning of a callback. ticks_per_frame: the best known rate, to extrapolate.
-    Result update(const OutputTime &time, double ticks_per_frame) VSPK_REALTIME;
+    // At the beginning of a callback. ticks_per_frame: the best known rate, to extrapolate; exact
+    // if it is the output's own.
+    Result update(const OutputTime &time, double ticks_per_frame, bool exact) VSPK_REALTIME;
 
     // Forgets the earlier time stamps in favor of this callback's, which update() has followed.
     void begin_again(std::uint64_t host) VSPK_REALTIME { restart(next_sample_, host); }

@@ -319,6 +319,20 @@ reports every call from a function marked `[[clang::nonblocking]]` to one that m
 It accepts the functions of the protocol header. The runtime check (`-fsanitize=realtime`) could
 not be linked: its library is missing from the toolchain in use.
 
+## Router, live
+
+From M3b, December 2026: the router built from this repository, `always` mode, 512 frames per
+buffer, margin 256. `tests/router-live.sh` repeats these runs, except F-73's long recording.
+
+**F-73 A USB DAC's time stamps wander.** (Mac, 44.1 kHz, 100 s of render callbacks.) Around a
+straight line (+36.0 ppm) the HAL's time stamps follow a sawtooth of about +-14 frames (at most
+18.3, rms 8.1) with a period of about 4 s. A mean over 1 s is up to 14.6 frames off, so the 1 s of
+F-71 does not help: a sound was placed up to 8.3 frames off the line in a replay of the recording,
+3.0 with 5 s and 2.0 with 10 s, provided the output's rate is known. With the nominal rate instead,
+a 10 s average lags behind the drift, and starts were about 10 frames early. The router therefore
+smooths over 10 s once it knows the rate and over 1 s before that. The latency it reports wanders
+with the time stamps, although the sound itself does not.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
