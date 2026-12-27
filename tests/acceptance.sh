@@ -1,0 +1,179 @@
+#!/bin/bash
+# SPDX-License-Identifier: BSL-1.0
+#
+# The acceptance run: builds, runs the unit tests, installs the build on this machine and on the test
+# Mac, runs every live test that needs nobody there, uninstalls and prints a summary. The two machines
+# work side by side. A part that fails does not stop the others. Takes about 85 minutes, or about 30
+# with --quick, which leaves out the 30 min sound and idle sleep. Interrupts audio on both machines.
+#
+#   tests/acceptance.sh [--quick] [--local | --remote] [--only PART,...] [--no-unit]
+#
+# Parts: broker driver router recovery modes starts load buffers long, and on the test Mac sleep idle.
+#
+# The settings come from the environment or, for those that are not set there, from the file
+# tests/acceptance.conf, which git ignores: lines NAME=VALUE without quotes.
+#
+#   VSPK_REMOTE                           user@host of the test Mac; without it only this machine
+#   VSPK_LOCAL_OUTPUT, VSPK_REMOTE_OUTPUT the output's UID, default: the default output
+#   VSPK_..._RATE, VSPK_..._OTHER         its rate and another one it offers, default 48000 and 44100
+#   VSPK_..._WANDER                       for USB outputs, see tests/router_stats.py; default 0
+#   VSPK_..._LOAD                         numbers of busy threads for the load tests, default 2,4
+#
+# Exit code: 0 everything passed, 1 something failed, 2 usage. Output in logs/acceptance-*/.
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+quick= only= unit=1 machines="local remote"
+while [ $# -gt 0 ]; do
+    case $1 in
+    --quick) quick=1 ;;
+    --local | --remote) machines=${1#--} ;;
+    --only) [ $# -gt 1 ] || usage; only=$2; shift ;;
+    --no-unit) unit= ;;
+    *) usage ;;
+    esac
+    shift
+done
+if [ -f "$ROOT/tests/acceptance.conf" ]; then
+    while IFS='=' read -r name value; do
+        [[ $name =~ ^VSPK_[A-Z_]+$ ]] || continue
+        [ -n "${!name+x}" ] || export "$name=$value"
+    done < "$ROOT/tests/acceptance.conf"
+fi
+if [ -z "${VSPK_REMOTE:-}" ]; then
+    [ "$machines" != remote ] || { echo "set VSPK_REMOTE=user@host" >&2; exit 2; }
+    machines=local
+fi
+. "$ROOT/tests/live-lib.sh"
+
+log=$ROOT/logs/acceptance-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$log"
+copy=$(mktemp -d) || exit 1
+workers=()
+finish() {
+    trap - EXIT INT TERM
+    local worker
+    # Each of them uninstalls.
+    for worker in ${workers[@]+"${workers[@]}"}; do kill -TERM "$worker" 2> /dev/null; done
+    wait
+    rm -rf "$copy"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM
+
+selected() { [ -z "$only" ] || [[ ,$only, == *,$1,* ]]; }
+
+# run MACHINE PART COMMAND...: one line in MACHINE.results
+run() {
+    local machine=$1 part=$2 began=$SECONDS result=pass file=$log/$1-$2.txt
+    shift 2
+    # In the background, so that a signal is not held up until it ends.
+    "$@" > "$file" 2>&1 < /dev/null &
+    child=$!
+    wait $child || result=FAIL
+    printf '%s %s %s %d\n' "$machine" "$part" $result $((SECONDS - began)) >> "$log/$machine.results"
+    printf '%s  %-6s  %-9s  %s\n' "$(date +%H:%M)" "$machine" "$part" $result
+    [ $result = pass ]
+}
+
+# stop_tree PID: ends the scripts below a process; each cleans up after itself
+stop_tree() {
+    local below
+    for below in $(pgrep -P "$1"); do stop_tree "$below"; done
+    ps -o command= -p "$1" | grep -q 'bash .*[.]sh' && kill -TERM "$1" 2> /dev/null
+}
+# The interrupted checks must not go on while this machine is uninstalled.
+stop_checks() {
+    if [ "$1" = local ]; then
+        stop_tree "$child"
+    else
+        "${SSH[@]}" "$VSPK_REMOTE" "pkill -TERM -f 'bash [.]vspk-tests/'"
+    fi
+    wait "$child"
+}
+
+run_machine() {
+    local machine=$1 upper output rate other wander load part
+    upper=$(echo "$machine" | tr a-z A-Z)
+    setting() { local name=VSPK_${upper}_$1; echo "${!name:-$2}"; }
+    output=$(setting OUTPUT "") rate=$(setting RATE 48000) other=$(setting OTHER 44100)
+    wander=$(setting WANDER 0) load=$(setting LOAD 2,4)
+    local common=(--rate "$rate" --wander "$wander") live=(--"$machine" --no-install)
+    [ -z "$output" ] || common+=(--output "$output")
+    local sleeping=(--wander "$wander")
+    [ -z "$output" ] || sleeping+=(--output "$output")
+
+    clean() {
+        trap - EXIT TERM
+        [ -z "${interrupted:-}" ] || stop_checks "$machine"
+        run "$machine" uninstall "$ROOT/tools/deploy.sh" --"$machine" uninstall
+    }
+    trap clean EXIT
+    trap 'interrupted=1; exit 1' TERM
+
+    install() { "$ROOT/tools/deploy.sh" --"$machine" --no-build install; }
+    run "$machine" install install || return
+    # Installed again after a failure, in case it has left something wrong. The same driver again
+    # restarts nothing.
+    part() {
+        local name=$1
+        shift
+        selected "$name" || return 0
+        run "$machine" "$name" "$@" || install > "$log/$machine-$name-reinstall.txt" 2>&1
+    }
+    endurance() { "$ROOT/tests/endurance-live.sh" "${live[@]}" -- "${common[@]}" --load "$load" "$@"; }
+
+    part broker "$ROOT/tests/broker-live.sh" "${live[@]}"
+    part driver "$ROOT/tests/driver-live.sh" "${live[@]}"
+    part router "$ROOT/tests/router-live.sh" "${live[@]}" -- "${common[@]}"
+    part recovery "$ROOT/tests/recovery-live.sh" "${live[@]}" -- "${common[@]}" --other "$other"
+    part modes "$ROOT/tests/modes-live.sh" "${live[@]}" -- "${common[@]}" --other "$other"
+    part starts endurance --only starts
+    part load endurance --only load
+    part buffers endurance --only buffers
+    [ -n "$quick" ] || part long endurance --only long
+    if [ "$machine" = remote ]; then
+        part sleep "$ROOT/tests/sleep-live.sh" --no-install -- "${sleeping[@]}"
+        [ -n "$quick" ] || part idle "$ROOT/tests/sleep-live.sh" --no-install -- --only idle \
+            "${sleeping[@]}"
+    fi
+}
+
+summary() {
+    local machine part result seconds
+    echo
+    printf '%-8s %-10s %-6s %s\n' machine part result minutes
+    cat "$log"/*.results | while read -r machine part result seconds; do
+        printf '%-8s %-10s %-6s %5.1f\n' "$machine" "$part" "$result" "$(bc <<< "scale=1; $seconds / 60")"
+        [ "$result" = pass ] ||
+            grep -hE '^(FAIL|error:)|\*\*\*Failed|the whole machine|due to overload' \
+                "$log/$machine-$part.txt" | head -12 | cut -c 1-200 | sed 's/^/             /'
+    done
+}
+
+echo "output: $log"
+if [ -n "$unit" ]; then
+    ctest=$(sed -n 's/^CMAKE_CTEST_COMMAND:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")
+    build_and_test() { cmake --build "$BUILD_DIR" -j 4 && "$ctest" --test-dir "$BUILD_DIR" -j3; }
+    run build unit build_and_test
+fi
+if take_build "$copy" > "$log/copy.txt" 2>&1; then
+    export VSPK_SNAPSHOT=$copy
+    for machine in $machines; do
+        run_machine "$machine" &
+        workers+=($!)
+    done
+    wait
+    workers=()
+else
+    echo "build copy FAIL 0" >> "$log/build.results"
+fi
+summary | tee "$log/summary.txt"
+if grep -q " FAIL " "$log"/*.results ||
+    [ "$(cat "$log"/*.results | grep -c " uninstall pass ")" != "$(wc -w <<< "$machines" | tr -d ' ')" ]
+then
+    echo "SOMETHING FAILED"
+    exit 1
+fi
+echo "everything passed"

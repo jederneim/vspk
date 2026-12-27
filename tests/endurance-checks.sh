@@ -1,0 +1,267 @@
+#!/bin/bash
+# SPDX-License-Identifier: BSL-1.0
+#
+# Checks the installed router over a long time, under CPU load, with other IO buffer sizes and with
+# many sounds that have to start the output. Plays silence, and in the part "load" a tone at about -52
+# dBFS. Changes nothing on the machine that lasts. Needs devctl, the staging directory and somebody
+# logged in at the console. Prints one line per check, exits nonzero if one fails. Run by
+# tests/endurance-live.sh.
+#
+#   endurance-checks.sh TOOLS [--rate HZ] [--wander FRAMES] [--output UID] [--only NAME,...]
+#                   [--minutes M] [--load THREADS,...] [--load-seconds S] [--buffers FRAMES,...]
+#                   [--starts N] [--display-output UID]
+#
+# --rate, --wander and --output are as for router-checks.sh. --only selects from:
+#   long     one sound of --minutes (default 30) in the mode "always"
+#   load     sounds of --load-seconds (default 120) while so many threads of --load (default 2,4)
+#            compute; what comes out is recorded and searched for breaks
+#   buffers  the router's IO buffer, and then the app's, has each of the sizes in --buffers (default
+#            64,128,256,1024,2048), without load and with the first of --load
+#   starts   --starts sounds (default 20) that start the output in the mode "on-demand", without load
+#            and with the last of --load
+#   display  not run by default: the display goes to sleep and wakes up while --display-output runs,
+#            which should be the display's own
+#
+# If the whole machine pauses, as virtual machines do (F-86), frames are missed that no router could
+# play. The script says at the end of a part when that happened, but the part still fails.
+set -uo pipefail
+usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+TOOLS=$1
+shift
+rate=48000 wander=0 output= only=long,load,buffers,starts minutes=30 load=2,4 load_seconds=120
+buffers=64,128,256,1024,2048 starts=20 display_output=
+while [ $# -gt 1 ]; do
+    case $1 in
+    --rate) rate=$2 ;;
+    --wander) wander=$2 ;;
+    --output) output=$2 ;;
+    --only) only=$2 ;;
+    --minutes) minutes=$2 ;;
+    --load) load=$2 ;;
+    --load-seconds) load_seconds=$2 ;;
+    --buffers) buffers=$2 ;;
+    --starts) starts=$2 ;;
+    --display-output) display_output=$2 ;;
+    *) usage ;;
+    esac
+    shift 2
+done
+[ $# = 0 ] || usage
+. "$TOOLS/checks-lib.sh"
+. "$TOOLS/router-lib.sh"
+
+loads=(${load//,/ })
+busy=
+
+begin_load() {  # begin_load THREADS SECONDS
+    start load "$TOOLS/vspk-load" "$1" "$2"
+    busy=$last
+    sleep 1
+}
+end_load() { [ -z "$busy" ] || end "$busy"; busy=; }
+load_average() { sysctl -n vm.loadavg | awk '{ print $2 }'; }
+
+mark() { marked=$(wc -l < "$TEMP/$name.jsonl" | tr -d ' '); }
+# judge WHAT...: router_stats.py on the statistics since the mark
+judge() {
+    tail -n +$((marked + 1)) "$TEMP/$name.jsonl" > "$TEMP/part.stats"
+    stats_say "$TEMP/part.stats" "$@"
+}
+state_is() { status_is "state=\"$1\""; }
+begin() {  # begin NAME ARGUMENT...
+    name=$1
+    shift
+    marked=0
+    start_router "$name" "$@" || { fail "the router runs"; return 1; }
+}
+measured() { grep -q '"offset_source":"measured"' "$TEMP/$name.jsonl"; }
+# The first router lets the output's rate be measured, and saves it for the others.
+measure_rate() {
+    eventually 60 measured || { fail "the output's clock has been measured"; return 1; }
+    sleep 12  # the smoothing of its time stamps
+    mark
+}
+
+# ---- Checks
+
+check_long() {
+    local seconds=$((minutes * 60))
+    begin long --mode always --check || return
+    measure_rate || return
+    tone --seconds "$seconds" --gain 0 || fail "a sound"
+    sleep 1.5
+    check "$minutes min: no frame late, lost, missed or skipped, no restart, latency within 1 ms" \
+        judge endurance $((seconds - 5))
+    check "SIGTERM ends the router, --check passes" router_exits 0 long
+}
+
+check_load() {
+    local threads i=0
+    for threads in "${loads[@]}"; do
+        i=$((i + 1))
+        begin "load$threads" --mode always --record "$TEMP/load.wav" --check || return
+        measure_rate || return
+        begin_load "$threads" $((load_seconds + 30))
+        tone --seconds "$load_seconds" --gain 0.005 || fail "a sound"
+        echo "     load average $(load_average)"
+        end_load
+        sleep 1.5
+        check "$threads busy threads, $load_seconds s: no frame late, lost, missed or skipped" \
+            judge endurance $((load_seconds - 5))
+        check "  SIGTERM ends the router, --check passes" router_exits 0 "load$threads"
+        check "  the tone comes out without a break" run_say /usr/bin/python3 \
+            "$TOOLS/check_tone.py" "$TEMP/load.wav" --seconds $((load_seconds - 1))
+        rm -f "$TEMP/load.wav"
+    done
+}
+run_say() { run "$@"; local status=$?; sed 's/^/     /' "$TEMP/out"; return $status; }
+
+# sounds_with ARGUMENT...: some short sounds, one of 12 s, and another of 12 s under load
+sounds_with() {
+    local i
+    mark
+    for i in 1 2 3 4 5 6; do
+        tone --seconds 1.6 --gain 0 "$@" || fail "a sound"
+        sleep 0.6
+    done
+    sleep 1
+    check "  6 starts" judge starts 6 --wander "$wander"
+    mark
+    tone --seconds 12 --gain 0 "$@" || fail "a sound"
+    sleep 1.5
+    check "  12 s" judge endurance 8
+    mark
+    begin_load "${loads[0]}" 30
+    tone --seconds 12 --gain 0 "$@" || fail "a sound"
+    end_load
+    sleep 1.5
+    check "  12 s with ${loads[0]} busy threads" judge endurance 8
+}
+check_buffers() {
+    local size
+    begin measure --mode always || return
+    measure_rate || return
+    stop_router
+    for size in ${buffers//,/ }; do
+        begin "buffer$size" --mode always --buffer "$size" --check || return
+        sleep 12
+        check "the output's IO buffer has $size frames" \
+            run grep -m 1 "\"buffer\":$size," "$TEMP/$name.jsonl"
+        sounds_with
+        check "  SIGTERM ends the router, --check passes" router_exits 0 "buffer$size"
+    done
+    begin apps --mode always --check || return
+    sleep 12
+    for size in ${buffers//,/ }; do
+        ok "the app's IO buffer has $size frames"
+        sounds_with --buffer "$size"
+    done
+    check "SIGTERM ends the router, --check passes" router_exits 0 apps
+}
+
+start_often() {  # start_often DESCRIPTION
+    local i
+    mark
+    for ((i = 0; i < starts; i++)); do
+        eventually 8 state_is idle || fail "idle again"
+        sleep 1.5  # an output that has only just stopped starts faster (F-88)
+        tone --seconds 1.6 --gain 0 || fail "sound $i"
+    done
+    sleep 1.5
+    # Right after its start the output's time stamps cannot be smoothed, so the wander counts for the
+    # placement, too (F-88).
+    check "$1" judge cut-off "$starts" --wander "$(echo "$wander * 1.5" | bc)"
+}
+check_starts() {
+    local threads=${loads[${#loads[@]} - 1]}
+    begin starts --hold 1 --check || return
+    tone --seconds 45 --gain 0  # to measure the output's rate
+    check "the output's clock has been measured" measured
+    start_often "on-demand: $starts sounds that start the output have the right latency"
+    begin_load "$threads" $((starts * 12))
+    start_often "  and $starts with $threads busy threads"
+    echo "     load average $(load_average)"
+    end_load
+    check "SIGTERM ends the router, --check passes" router_exits 0 starts
+}
+
+display_off() { [ "$(display_state)" -lt 4 ]; }
+display_on() { [ "$(display_state)" -ge 4 ]; }
+display_state() {
+    ioreg -n IODisplayWrangler -r -d 1 | sed -n 's/.*"DevicePowerState"=\([0-9]*\).*/\1/p' | head -1
+}
+check_display() {
+    local real=$output mode
+    [ -n "$display_output" ] || { fail "--display-output is missing"; return; }
+    [ -n "$(display_state)" ] || { fail "the display's power state cannot be read"; return; }
+    output=$display_output
+    for mode in always on-demand; do
+        begin "display-$mode" --mode "$mode" --hold 5 || break
+        start sound "$TONE" --seconds 60 --gain 0
+        sleep 5
+        mark
+        # The assertion for the display must go; the one against sleep stays.
+        end "$awake"
+        caffeinate -i -w $$ < /dev/null > /dev/null 2>&1 &
+        awake=$!
+        pmset displaysleepnow
+        check "$mode: the display sleeps during a sound" eventually 10 display_off
+        sleep 25
+        display_off || fail "it still sleeps"
+        echo "     while it slept:"
+        judge summary
+        mark
+        end "$awake"
+        stay_awake
+        check "  the display is on again" eventually 10 display_on
+        sleep 8
+        echo "     after that:"
+        judge summary
+        check "  the router plays" state_is running
+        finish "$last"
+        sleep 2
+        mark
+        tone --seconds 3 --gain 0 || fail "a sound"
+        sleep 1.5
+        check "  the next sound has the right latency" judge cut-off 1
+        stop_router
+    done
+    output=$real
+}
+
+clean_up() {
+    end_load
+    stop_router
+    end "$watch"
+    "$VSPK" unconfigure 2> /dev/null
+    mkdir -p "$TOOLS/results"
+    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TEMP/pauses" "$TOOLS/results" 2> /dev/null
+    clean_up_checks
+}
+
+main() {
+    local part now begun
+    stay_awake
+    remember_default_output
+    output=${output:-$default}
+    [ -n "$output" ] && [ "$output" != "$VIRTUAL" ] || { fail "no output to test with"; exit 1; }
+    now=$(output_rate "$output")
+    [ "$now" = "$rate" ] || { fail "the output runs at $now Hz, not $rate"; exit 1; }
+    trap clean_up EXIT
+    devctl reset-state || { fail "reset-state"; exit 1; }
+    client monitor wait-driver 10
+    start pauses /usr/bin/python3 "$TOOLS/pause_watch.py"
+    watch=$last
+    for part in ${only//,/ }; do
+        begun=$(date '+%Y-%m-%d %H:%M:%S')
+        "check_$part"
+        end_load
+        stop_router
+        show_pauses "$begun"
+    done
+    check "unconfigure" exits 0 vspk unconfigure
+    check "the output still runs at $rate Hz" [ "$(output_rate "$output")" = "$rate" ]
+    exit $failed
+}
+main

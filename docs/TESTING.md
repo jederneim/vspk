@@ -81,13 +81,32 @@ and the wrapper.
 
 ## 3. Test layers
 
+`tests/acceptance.sh` runs everything below that needs nobody at a machine: it builds, runs the unit
+tests, installs the build on both machines, runs all live tests on them side by side, uninstalls and
+prints a summary. It exits with 0 only if every part passed and both machines were left clean. A part
+that fails does not stop the others. It takes about 85 minutes, or 30 with `--quick`, which leaves out
+the 30 min sound and idle sleep. `--only PART,...`, `--local`, `--remote` and `--no-unit` do less.
+
+What is particular to a machine comes from the environment or from `tests/acceptance.conf`, which git
+ignores; the head of the script lists the names. For example:
+
+```
+VSPK_REMOTE=user@host
+VSPK_LOCAL_OUTPUT=AVIODevice
+VSPK_LOCAL_OTHER=96000
+VSPK_REMOTE_RATE=44100
+VSPK_REMOTE_OTHER=48000
+VSPK_REMOTE_WANDER=20
+VSPK_REMOTE_LOAD=4,8
+```
+
 | Layer | Needs | Content |
 |---|---|---|
 | Unit (CTest) | nothing | Ring, time line, estimator, controller, downmix, gain; simulated clocks |
 | Broker | `devctl` for the installed one | Policy, state, restart, notifications |
 | Device | `devctl`, audio | Properties, channel order, presence, rates, volume |
 | Router | `devctl`, audio | Starts, latency, recovery, modes |
-| Endurance | test Mac | 30 min with drift, CPU load, sleep |
+| Endurance | `devctl`, audio | 30 min, on the test Mac with drift; CPU load, IO buffer sizes, many starts, sleep |
 
 Tests are scripts that need no interaction, print one line per check and exit nonzero on
 failure. They judge from `vspk status --json`, the statistics file and recorded WAV files, not
@@ -180,6 +199,28 @@ tests/modes-live.sh --local -- --output AVIODevice --other 96000
 tests/modes-live.sh --remote -- --rate 44100 --other 48000 --wander 20
 ```
 
+Acceptance adds one:
+
+- `tests/endurance-live.sh` plays one sound for 30 min; sounds while other threads compute, which it
+  records and searches for breaks; sounds with other IO buffer sizes of the router and of the app; and
+  many sounds that have to start the output, with and without load. `--only` selects parts. The load
+  (`vspk-load`) has a time limit of its own and ends with the script. Begin with few threads on a
+  virtual machine: one froze under load. The part `display`, which does not run by default, sends the
+  display to sleep and wakes it while its own output runs.
+
+```
+tests/endurance-live.sh --local -- --output AVIODevice --only load --load 1
+tests/endurance-live.sh --remote -- --rate 44100 --wander 20 --minutes 30 --only long
+tests/endurance-live.sh --remote -- --only display --display-output UID
+```
+
+During this test `pause_watch.py` notes when a process that only wants to wake up every few
+milliseconds could not. If frames were missed and the whole machine paused at that time, the script says
+so, and shows what the system log has about it. The part fails all the same.
+
+The live tests build and copy what they need under a lock and then use the copy, so that they can run
+side by side and the build directory can change meanwhile.
+
 What no live test produces, because no device here does it: an output that refuses a rate, and a jump
 in a client's sample time. Unit tests cover both.
 
@@ -190,7 +231,8 @@ changed) and uninstalling restart it once each, `tests/driver-checks.sh` once mo
 installed, and with `--no-install` the next one uses that and restarts nothing.
 
 On the VM a run of `tests/router-live.sh` sometimes fails because of missed frames alone, when the
-machine has paused (F-86). Look for "overload" in the system log at that time, and run it again.
+machine has paused (F-86). Look for "overload" in the system log at that time. If it is not there, the
+machine is not the cause.
 
 What each machine can show:
 
@@ -220,7 +262,8 @@ What each machine can show:
 |---|---|
 | Starts, output running | 20 of 20 on target ±2 frames (USB: see `--wander` in section 3), 0 late frames |
 | Latency during a sound | every one-second mean within ±1 ms of the target |
-| 30 min run | 0 late, 0 lost frames, 0 output restarts |
+| 30 min run | 0 late, lost and missed frames, 0 output restarts, every one-second mean within ±1 ms |
+| CPU load, other IO buffer sizes | as for the 30 min run, in a shorter time; no break in the recorded tone |
 | Channel order | each test tone only in its own channel, level within 0.1 dB |
 | Recovery | playing again within 5 s after the cause ends, without action |
 | `on-demand` | frames skipped at start recorded, 0 late, latency equal to `always`; output stopped after the hold time |

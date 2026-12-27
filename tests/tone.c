@@ -20,6 +20,7 @@
 
 static const char usage_text[] =
     "usage: vspk-tone [--device UID] [--channels N | --layout NAME] [--gain G] [--seconds S]\n"
+    "                 [--buffer FRAMES]        IO buffer of this program, default as it is\n"
     "       vspk-tone [--device UID] --show | --wait-present S | --wait-absent S\n"
     "       vspk-tone [--device UID] --set-rate HZ | --set-volume V | --set-mute 0|1\n"
     "       vspk-tone --default              print the UID of the default output\n"
@@ -258,10 +259,17 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
     return noErr;
 }
 
-static void play(AudioObjectID device, const char *layout, double seconds) {
+static void play(AudioObjectID device, const char *layout, double seconds, UInt32 buffer) {
     if (stream_count(device, kAudioObjectPropertyScopeInput) != 0) {
         fputs("the device has an input; not used\n", stderr);
         exit(1);
+    }
+    if (buffer) {
+        // Holds for this process only.
+        const AudioObjectPropertyAddress address = global(kAudioDevicePropertyBufferFrameSize);
+        check("set the buffer",
+              AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof buffer, &buffer));
+        if (get_u32(device, address) != buffer) fail("the buffer has another size", -1);
     }
     const Float64 rate = get_rate(device);
     AudioChannelLayout client = {0};
@@ -303,6 +311,10 @@ static void play(AudioObjectID device, const char *layout, double seconds) {
     check("set the callback",
           AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
                                0, &callback, sizeof callback));
+    const UInt32 slice = buffer > 4096 ? buffer : 4096;
+    check("set the largest buffer",
+          AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
+                               kAudioUnitScope_Global, 0, &slice, sizeof slice));
     check("initialize", AudioUnitInitialize(unit));
     const double start = now();
     check("start", AudioOutputUnitStart(unit));
@@ -327,6 +339,7 @@ static double number(const char *text, double low, double high) {
 int main(int argc, char **argv) {
     const char *uid = DEFAULT_DEVICE, *layout = NULL, *action = NULL, *value = NULL;
     double seconds = 3;
+    UInt32 buffer = 0;
     tones.channels = 2;
     tones.gain = 0.1f;
     (void)argc;
@@ -336,6 +349,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(*a, "--layout")) layout = *++a;
         else if (!strcmp(*a, "--gain")) tones.gain = (float)number(*++a, 0, 1);
         else if (!strcmp(*a, "--seconds")) seconds = number(*++a, 0, 3600);
+        else if (!strcmp(*a, "--buffer")) buffer = (UInt32)number(*++a, 1, 65536);
         else if (!strcmp(*a, "--show") || !strcmp(*a, "--default") || !strcmp(*a, "--set-default"))
             action = *a;
         else if (!strcmp(*a, "--wrap") || !strcmp(*a, "--unwrap")) {
@@ -373,7 +387,7 @@ int main(int argc, char **argv) {
         return 5;
     }
     if (!action) {
-        play(device, layout, seconds);
+        play(device, layout, seconds, buffer);
     } else if (!strcmp(action, "--show")) {
         show(device);
     } else if (!strcmp(action, "--set-default")) {

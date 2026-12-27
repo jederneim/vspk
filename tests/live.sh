@@ -14,8 +14,7 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BUILD_DIR=${BUILD_DIR:-$ROOT/build}
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+. "$ROOT/tests/live-lib.sh"
 targets=(--local)
 [ -z "${VSPK_REMOTE:-}" ] || targets+=(--remote)
 keep=
@@ -36,12 +35,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-cmake --build "$BUILD_DIR" --target stage vspk-tone vspk-testapp vspk-broker-next > /dev/null || exit 1
-tools=$(mktemp -d) || exit 1
-trap 'rm -rf "$tools"' EXIT
-cp "$BUILD_DIR"/tests/{vspk-tone,vspk-testapp,vspk-broker-next} \
-    "$ROOT"/tests/{analyze_wav.py,router_stats.py,checks-lib.sh,router-lib.sh} \
-    "$ROOT/tests/$name-checks.sh" "$tools"
+copy=$(mktemp -d) || exit 1
+trap 'rm -rf "$copy"' EXIT
+take_build "$copy" || exit 1
+tools=$copy/tools
 arguments=$([ $# = 0 ] || printf ' %q' "$@")
 
 run_on() {

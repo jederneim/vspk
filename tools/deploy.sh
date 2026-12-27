@@ -7,12 +7,14 @@
 #   tools/deploy.sh [--local | --remote] [--no-build] [install | uninstall]
 #   tools/deploy.sh push-setup         copy the setup scripts to ~/.vspk-setup on the test Mac
 #
-# BUILD_DIR selects the build directory (default: build). --no-build installs what was staged
-# last, so that two deployments can run at the same time.
+# BUILD_DIR selects the build directory (default: build), STAGE_DIR what is installed (default: stage
+# in the build directory). --no-build installs what is there, so that two deployments can run at the
+# same time.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD_DIR=${BUILD_DIR:-$ROOT/build}
+STAGE_DIR=${STAGE_DIR:-$BUILD_DIR/stage}
 DEVCTL=/Library/PrivilegedHelperTools/io.github.jederneim.vspk.devctl
 WANTED=$(sed -n 's/^VERSION=//p' "$ROOT/tools/devctl.in")
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
@@ -62,9 +64,9 @@ deploy() {
         # rsync would empty the target of a link.
         on "$target" '[ ! -L ~/.vspk-staging ]' || die "$target: ~/.vspk-staging is a symlink"
         if [ "$target" = local ]; then
-            rsync -a --delete "$BUILD_DIR/stage/" "$HOME/.vspk-staging/"
+            rsync -a --delete "$STAGE_DIR/" "$HOME/.vspk-staging/"
         else
-            rsync -a --delete -e "${SSH[*]}" "$BUILD_DIR/stage/" "$VSPK_REMOTE:.vspk-staging/"
+            rsync -a --delete -e "${SSH[*]}" "$STAGE_DIR/" "$VSPK_REMOTE:.vspk-staging/"
         fi
     fi
     on "$target" "sudo -n $DEVCTL $action"

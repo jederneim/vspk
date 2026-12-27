@@ -12,8 +12,7 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BUILD_DIR=${BUILD_DIR:-$ROOT/build}
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+. "$ROOT/tests/live-lib.sh"
 LABEL=io.github.jederneim.vspk.test.sleep
 : "${VSPK_REMOTE:?set VSPK_REMOTE=user@host}"
 keep= install=1
@@ -29,15 +28,15 @@ while [ $# -gt 0 ]; do
 done
 remote() { "${SSH[@]}" "$VSPK_REMOTE" "$@"; }
 
-cmake --build "$BUILD_DIR" --target stage vspk-tone vspk-testapp > /dev/null || exit 1
+copy=$(mktemp -d) || exit 1
+trap 'rm -rf "$copy"' EXIT
+take_build "$copy" || exit 1
 mkdir -p "$ROOT/logs"
 log=$ROOT/logs/sleep-live-$(date +%Y%m%d-%H%M%S)
 failed=0
 [ -z "$install" ] || "$ROOT/tools/deploy.sh" --remote --no-build install || exit 1
 
-rsync -a --delete -e "${SSH[*]}" "$BUILD_DIR"/tests/{vspk-tone,vspk-testapp} \
-    "$ROOT"/tests/{router_stats.py,checks-lib.sh,router-lib.sh,sleep-checks.sh} \
-    "$VSPK_REMOTE:.vspk-tests/" || exit 1
+rsync -a --delete -e "${SSH[*]}" "$copy/tools/" "$VSPK_REMOTE:.vspk-tests/" || exit 1
 # As a job of its own: the connection may not survive the sleep.
 arguments=$([ $# = 0 ] || printf ' %q' "$@")
 remote "cat > .vspk-tests/run.sh; launchctl submit -l $LABEL -- /bin/bash \$HOME/.vspk-tests/run.sh" << EOF

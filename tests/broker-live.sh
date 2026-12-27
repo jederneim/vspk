@@ -5,36 +5,43 @@
 # VSPK_REMOTE=user@host is set, on the test Mac, both at the same time. Interrupts audio. Keeps the
 # output in logs/.
 #
-#   tests/broker-live.sh [--local | --remote]
+#   tests/broker-live.sh [--local | --remote] [--no-install]
+#
+# --no-install checks what is installed and leaves it there.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+. "$ROOT/tests/live-lib.sh"
+install=1
 targets=(--local)
 [ -z "${VSPK_REMOTE:-}" ] || targets+=(--remote)
-case ${1:-} in
-"") ;;
---local) targets=(--local) ;;
---remote) : "${VSPK_REMOTE:?set VSPK_REMOTE=user@host}"; targets=(--remote) ;;
-*) sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
-esac
+for argument in "$@"; do
+    case $argument in
+    --local) targets=(--local) ;;
+    --remote) : "${VSPK_REMOTE:?set VSPK_REMOTE=user@host}"; targets=(--remote) ;;
+    --no-install) install= ;;
+    *) sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+    esac
+done
+copy=$(mktemp -d) || exit 1
+trap 'rm -rf "$copy"' EXIT
+take_build "$copy" || exit 1
 
 run_on() {
     local target=$1 result=0
-    "$ROOT/tools/deploy.sh" "$target" --no-build install || result=1
+    [ -z "$install" ] || "$ROOT/tools/deploy.sh" "$target" --no-build install || result=1
     if [ $result = 0 ]; then
         echo "== ${target#--}: broker checks"
         if [ "$target" = --local ]; then
-            bash "$ROOT/tests/broker-checks.sh" live || result=1
+            bash "$copy/tools/broker-checks.sh" live || result=1
         else
-            "${SSH[@]}" "$VSPK_REMOTE" "bash -s live" < "$ROOT/tests/broker-checks.sh" || result=1
+            "${SSH[@]}" "$VSPK_REMOTE" "bash -s live" < "$copy/tools/broker-checks.sh" || result=1
         fi
     fi
-    "$ROOT/tools/deploy.sh" "$target" uninstall || result=1
+    [ -z "$install" ] || "$ROOT/tools/deploy.sh" "$target" uninstall || result=1
     return $result
 }
 
-cmake --build "${BUILD_DIR:-$ROOT/build}" --target stage > /dev/null || exit 1
 mkdir -p "$ROOT/logs"
 log=$ROOT/logs/broker-live-$(date +%Y%m%d-%H%M%S)
 jobs=()

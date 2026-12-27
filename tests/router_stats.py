@@ -9,6 +9,10 @@
                                                     that many sounds started with the right latency;
                                                     print how much of their beginning was skipped.
                                                     With --complete that must be nothing
+    router_stats.py FILE endurance SECONDS          the last sound: as "latency", and since the first
+                                                    record no frame was late, lost, missed or skipped
+                                                    and no output restarted. Prints the least margin
+    router_stats.py FILE summary                    print states, events, callbacks and counters
     router_stats.py FILE count EVENT                print how many such events there are
     router_stats.py FILE counters                   print the counters at the end
 
@@ -149,6 +153,44 @@ def judge_latency(records, seconds):
     return int(abs(worst) / rate > MAX_ERROR or span < seconds)
 
 
+def least_ahead(records):
+    """The least number of frames that were written beyond what a callback read, in the last sound.
+
+    Without the last status, because the driver writes nothing more when a sound ends."""
+    values = [m["ahead"] for m in sounds(records)[-1][1][:-1] if m["ahead"] is not None]
+    return min(values) if values else None
+
+
+def judge_endurance(records, seconds):
+    failed = judge_latency(records, seconds)
+    if not sounds(records):
+        return 1
+    before, last = records[0], records[-1]
+    for name in FRAME_COUNTERS + ("restarts",):
+        if last[name] != before[name]:
+            print("%s: %d" % (name, last[name] - before[name]))
+            failed = 1
+    ahead = least_ahead(records)
+    print("spare %d at the start; at the least %s frames ahead, buffer %d" % (
+        sounds(records)[-1][0]["spare"], ahead, last["buffer"]))
+    return failed
+
+
+def show_summary(records):
+    statuses = [r for r in records if r["event"] == "status"]
+    if statuses:
+        first, last = statuses[0], statuses[-1]
+        span = last["time"] - first["time"]
+        print("%.0f s: states %s, %.0f callbacks/s; late %d, lost %d, missed %d, skipped %d, "
+              "restarts %d" % ((span, "/".join(sorted({r["state"] for r in statuses})),
+                                (last["callbacks"] - first["callbacks"]) / span if span else 0) +
+                               tuple(last[n] - first[n] for n in FRAME_COUNTERS + ("restarts",))))
+    for record in records:
+        if record["event"] not in ("status", "start"):
+            print("%.1f s: %s" % (record["time"], record["message"]))
+    return 0
+
+
 def follow(path, after, seconds):
     """Yields the records after that many lines as they come, for that long, then None."""
     end = time.time() + seconds
@@ -236,8 +278,8 @@ def judge_quiet(records, after, seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("file")
-    parser.add_argument("what", choices=["starts", "cut-off", "latency", "count", "counters", "recovered",
-                                         "steady", "spare", "quiet"])
+    parser.add_argument("what", choices=["starts", "cut-off", "latency", "endurance", "summary", "count",
+                                         "counters", "recovered", "steady", "spare", "quiet"])
     parser.add_argument("value", nargs="?")
     parser.add_argument("seconds", nargs="?", type=float)
     parser.add_argument("--since", type=float)
@@ -262,6 +304,10 @@ def main():
         return judge_cut_off(records, int(options.value), options.complete, options.wander)
     if options.what == "latency":
         return judge_latency(records, float(options.value))
+    if options.what == "endurance":
+        return judge_endurance(records, float(options.value))
+    if options.what == "summary":
+        return show_summary(records)
     if options.what == "spare":
         return show_spare(records, int(options.value))
     if options.what == "quiet":

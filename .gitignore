@@ -3,6 +3,9 @@ CLAUDE.local.md
 .claude/settings.local.json
 .claude/worktrees/
 
+# Settings of the test machines
+tests/acceptance.conf
+
 # Build products and test output
 build*/
 logs/

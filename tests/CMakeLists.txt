@@ -11,6 +11,9 @@ target_link_libraries(vspk-tone PRIVATE "-framework AudioToolbox" "-framework Co
   "-framework CoreFoundation")
 vspk_sign(vspk-tone "${VSPK_BASE_ID}.test.tone")
 
+# Load for endurance-live.sh.
+add_executable(vspk-load load.c)
+
 # An app for modes-live.sh.
 add_executable(vspk-testapp app.m)
 target_link_libraries(vspk-testapp PRIVATE "-framework AppKit")
@@ -28,6 +31,9 @@ vspk_sign(vspk-broker-next "${VSPK_BASE_ID}.broker")
 
 add_test(NAME analyze_wav COMMAND /usr/bin/python3
   "${CMAKE_CURRENT_SOURCE_DIR}/analyze_wav_test.py")
+
+add_test(NAME check_tone COMMAND /usr/bin/python3
+  "${CMAKE_CURRENT_SOURCE_DIR}/check_tone_test.py")
 
 add_test(NAME devctl COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/devctl-test.sh"
   "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
