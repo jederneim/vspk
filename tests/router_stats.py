@@ -29,7 +29,8 @@ While the router runs; N is the number of lines the file had before the event:
 
 A start is on target if its first one-second mean is within 2 frames. The time stamps of some
 outputs wander by more than that (F-73). With --wander, each start may be off by N frames, and their
-mean by N / 4.
+mean by N / 4 for 20 starts or more, for fewer by as much more as chance makes it vary: with 6, 1 of 20
+means exceeded N / 4, though the 120 starts together were 0.6 frames off.
 
 Prints what it found and exits 1 if that is not good enough. Needs only the standard library.
 """
@@ -93,7 +94,8 @@ def judge_starts(records, wanted, wander):
         failed = 1
     if errors:
         mean = sum(errors) / len(errors)
-        failed = failed or abs(mean) > max(limit / 4, MAX_START_ERROR)
+        chance = math.sqrt(max(1, 20 / len(errors)))
+        failed = failed or abs(mean) > max(limit / 4 * chance, MAX_START_ERROR)
         print("%d starts, target %d: %+.2f to %+.2f frames off, mean %+.2f; spare %d to %d frames: "
               "%s" % (len(errors), last["target"], min(errors), max(errors), mean, min(spares),
                       max(spares), " ".join(map(str, spares))))
