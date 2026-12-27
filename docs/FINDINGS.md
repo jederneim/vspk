@@ -603,6 +603,30 @@ Nothing like it occurred on the Mac.
 | Idle sleep not prevented in any mode | met in all three (F-90) | cannot be tested |
 | Recovery within 5 s, without user action | met: at most 1.7 s; 0.5 s after a real sleep | met since F-97; before that a stalled output did not recover |
 
+**F-100 Listening check** (Mac, USB DAC, the user, 28 December 2026). In the mode `on-demand` the user reported no problem
+with: starts, stops and changes of track in ordinary apps; sounds in quick succession (alert sounds); volume and
+mute; files with 6 and 8 channels in QuickTime Player, where a voice names each channel; the speaker setup in Audio MIDI
+Setup; rate changes during a sound. Left and right were correct. Front and back cannot be told apart, as expected from a
+plain downmix. In the 12 minutes of this part the router counted no late and no lost frame, and followed 5 rate changes.
+
+**F-101 A very short sound that has to start the output is lost as a whole** (same check). In `apps`, with no listed
+app running, which is the same as `on-demand`, the first alert sound after a pause could not be heard at all. The
+router had skipped 69 to 71 ms at such starts, as in F-88. Then the system's sound "Tink", which has 90 % of its
+energy in the first 19 ms and nothing audible after 70 ms, was played six times, each 16 s after the last:
+
+| Mode | Silence before the sound | Heard |
+|---|---|---|
+| `always` | none | yes |
+| `on-demand` | none | **no** |
+| `on-demand` | 50, 100, 200, 400 ms | yes, all four |
+
+So the DAC itself adds no noticeable loss to what the router counts. Other system sounds last longer and lose
+only their beginning: 11 of the 14 have more than 30 % of their energy after 70 ms.
+
+**F-102 Unplugging the output** (Mac, USB DAC, by hand). The router waited and the virtual device stayed. After the DAC was
+plugged in again the router played at once, at the same rate, and the next sound was within 0.22 ms of the target, with no late or
+lost frame.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
@@ -631,8 +655,7 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 
 - Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
 - Developer ID and notarized signing.
-- Clicks when the output starts or stops, and listening tests of rate changes.
-- Real multichannel apps, and the speaker setup in Audio MIDI Setup.
+- Listening on outputs other than the USB DAC, and multichannel films or games: only test files with 6 and 8 channels.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.
 - The broker's checks for code of the other architecture (Rosetta is not installed on the VM).

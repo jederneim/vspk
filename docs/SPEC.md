@@ -625,5 +625,6 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   output's rate is known (F-93). Later sounds do not.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
   has to start the output: 4-14 ms on some outputs, 65-125 ms on others (F-88), and
-  possibly more on outputs that were not measured. This is accepted, for system sounds too: there will
+  possibly more on outputs that were not measured. A sound shorter than that is lost as a whole, as some alert
+  sounds are on a USB DAC (F-101). This is accepted, for system sounds too: there will
   be no separate device for them. Where it matters, `always` or `apps` avoids it.
