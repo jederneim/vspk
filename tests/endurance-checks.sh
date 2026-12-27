@@ -175,9 +175,12 @@ start_often() {  # start_often DESCRIPTION
 }
 check_starts() {
     local threads=${loads[${#loads[@]} - 1]}
+    # Without a sound: the first long sound on an output that was never measured drifts by about 1 ms
+    # before its rate is known (F-93). That is a limit of its own, not one of starts.
+    begin measure --mode always || return
+    measure_rate || return
+    stop_router
     begin starts --hold 1 --check || return
-    tone --seconds 45 --gain 0  # to measure the output's rate
-    check "the output's clock has been measured" measured
     start_often "on-demand: $starts sounds that start the output have the right latency"
     begin_load "$threads" $((starts * 12))
     start_often "  and $starts with $threads busy threads"

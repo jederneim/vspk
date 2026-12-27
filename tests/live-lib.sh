@@ -3,7 +3,8 @@
 # What the scripts share that install the build and check it on a machine. Sourced, with ROOT set.
 
 BUILD_DIR=${BUILD_DIR:-$ROOT/build}
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+# Gives up after a minute if the other side has fallen asleep.
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 
 # take_build DIR: copies everything that is installed or runs on a machine to DIR: the staging
 # directory to DIR/stage, the tools and scripts to DIR/tools. Two live tests that rebuild at the same

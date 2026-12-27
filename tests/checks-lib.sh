@@ -49,8 +49,18 @@ default_output() { "$TONE" --default | sed 's/^default=//'; }
 
 # A Mac that is only reached over ssh would fall asleep, or not play at all. Sets $awake, the process
 # that prevents it.
+audio_available() {  # not in a dark wake (F-30)
+    local capabilities
+    capabilities=$(ioreg -n IOPMrootDomain -r -d 1 -w 0 | sed -n 's/.*"System Capabilities" = //p')
+    [ -z "$capabilities" ] || [ $((capabilities & 4)) != 0 ]
+}
 stay_awake() {
-    caffeinate -u -t 2
+    # More than once: a Mac that is just falling asleep ignores the first.
+    local i
+    for i in {1..10}; do
+        caffeinate -u -t 2
+        ! audio_available || break
+    done
     # The display too: an HDMI output does not start without it (F-89).
     caffeinate -d -i -w $$ < /dev/null > /dev/null 2>&1 &
     awake=$!

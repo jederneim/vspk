@@ -17,7 +17,8 @@ BUILD_DIR=${BUILD_DIR:-$ROOT/build}
 STAGE_DIR=${STAGE_DIR:-$BUILD_DIR/stage}
 DEVCTL=/Library/PrivilegedHelperTools/io.github.jederneim.vspk.devctl
 WANTED=$(sed -n 's/^VERSION=//p' "$ROOT/tools/devctl.in")
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+# Gives up after a minute if the other side has fallen asleep.
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 
 die() { echo "error: $*" >&2; exit 1; }
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }

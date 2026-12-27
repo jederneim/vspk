@@ -50,7 +50,7 @@ fi
 log=$ROOT/logs/acceptance-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$log"
 copy=$(mktemp -d) || exit 1
-workers=()
+workers=() keeper=
 finish() {
     trap - EXIT INT TERM
     local worker
@@ -93,6 +93,16 @@ stop_checks() {
     wait "$child"
 }
 
+# Between the tests nothing else keeps the test Mac from falling asleep. Ends with the connection.
+keep_awake() {
+    [ "$1" = remote ] && [ -z "$keeper" ] || return 0
+    mkfifo "$log/keep" && exec 9<> "$log/keep" && rm "$log/keep" || return
+    "${SSH[@]}" "$VSPK_REMOTE" "caffeinate -u -t 2; caffeinate -d -i cat" <&9 > /dev/null 2>&1 &
+    keeper=$!
+    sleep 3
+}
+let_sleep() { [ -z "$keeper" ] || kill "$keeper" 2> /dev/null; keeper=; }
+
 run_machine() {
     local machine=$1 upper output rate other wander load part
     upper=$(echo "$machine" | tr a-z A-Z)
@@ -107,12 +117,15 @@ run_machine() {
     clean() {
         trap - EXIT TERM
         [ -z "${interrupted:-}" ] || stop_checks "$machine"
+        keep_awake "$machine"
         run "$machine" uninstall "$ROOT/tools/deploy.sh" --"$machine" uninstall
+        let_sleep
     }
     trap clean EXIT
     trap 'interrupted=1; exit 1' TERM
 
     install() { "$ROOT/tools/deploy.sh" --"$machine" --no-build install; }
+    keep_awake "$machine"
     run "$machine" install install || return
     # Installed again after a failure, in case it has left something wrong. The same driver again
     # restarts nothing.
@@ -134,6 +147,7 @@ run_machine() {
     part buffers endurance --only buffers
     [ -n "$quick" ] || part long endurance --only long
     if [ "$machine" = remote ]; then
+        let_sleep
         part sleep "$ROOT/tests/sleep-live.sh" --no-install -- "${sleeping[@]}"
         [ -n "$quick" ] || part idle "$ROOT/tests/sleep-live.sh" --no-install -- --only idle \
             "${sleeping[@]}"
@@ -161,7 +175,7 @@ fi
 if take_build "$copy" > "$log/copy.txt" 2>&1; then
     export VSPK_SNAPSHOT=$copy
     for machine in $machines; do
-        run_machine "$machine" &
+        ( run_machine "$machine" ) &  # bash 3.2 runs its EXIT trap only in a subshell of its own
         workers+=($!)
     done
     wait
