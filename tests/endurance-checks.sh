@@ -23,7 +23,7 @@
 #            which should be the display's own
 #
 # If the whole machine pauses, as virtual machines do (F-86), frames are missed that no router could
-# play. The script says at the end of a part when that happened, but the part still fails.
+# play. At the end of a part the script shows who skipped IO cycles when, but the part still fails.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
@@ -236,10 +236,9 @@ check_display() {
 clean_up() {
     end_load
     stop_router
-    end "$watch"
     "$VSPK" unconfigure 2> /dev/null
     mkdir -p "$TOOLS/results"
-    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TEMP/pauses" "$TOOLS/results" 2> /dev/null
+    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TOOLS/results" 2> /dev/null
     clean_up_checks
 }
 
@@ -254,14 +253,12 @@ main() {
     trap clean_up EXIT
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
-    start pauses /usr/bin/python3 "$TOOLS/pause_watch.py"
-    watch=$last
     for part in ${only//,/ }; do
         begun=$(date '+%Y-%m-%d %H:%M:%S')
         "check_$part"
         end_load
         stop_router
-        show_pauses "$begun"
+        show_skips "$begun"
     done
     check "unconfigure" exits 0 vspk unconfigure
     check "the output still runs at $rate Hz" [ "$(output_rate "$output")" = "$rate" ]

@@ -35,6 +35,9 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+for part in ${only//,/ }; do
+    [[ " broker driver router recovery modes starts load buffers long sleep idle " == *" $part "* ]] || usage
+done
 if [ -f "$ROOT/tests/acceptance.conf" ]; then
     while IFS='=' read -r name value; do
         [[ $name =~ ^VSPK_[A-Z_]+$ ]] || continue
@@ -161,33 +164,38 @@ summary() {
     cat "$log"/*.results | while read -r machine part result seconds; do
         printf '%-8s %-10s %-6s %5.1f\n' "$machine" "$part" "$result" "$(bc <<< "scale=1; $seconds / 60")"
         [ "$result" = pass ] ||
-            grep -hE '^(FAIL|error:)|\*\*\*Failed|the whole machine|due to overload' \
+            grep -hE '^(FAIL|error:)|\*\*\*Failed|skipped an IO cycle' \
                 "$log/$machine-$part.txt" | head -12 | cut -c 1-200 | sed 's/^/             /'
     done
 }
 
-echo "output: $log"
-if [ -n "$unit" ]; then
-    ctest=$(sed -n 's/^CMAKE_CTEST_COMMAND:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")
-    build_and_test() { cmake --build "$BUILD_DIR" -j 4 && "$ctest" --test-dir "$BUILD_DIR" -j3; }
-    run build unit build_and_test
-fi
-if take_build "$copy" > "$log/copy.txt" 2>&1; then
-    export VSPK_SNAPSHOT=$copy
-    for machine in $machines; do
-        ( run_machine "$machine" ) &  # bash 3.2 runs its EXIT trap only in a subshell of its own
-        workers+=($!)
-    done
-    wait
-    workers=()
-else
-    echo "build copy FAIL 0" >> "$log/build.results"
-fi
-summary | tee "$log/summary.txt"
-if grep -q " FAIL " "$log"/*.results ||
-    [ "$(cat "$log"/*.results | grep -c " uninstall pass ")" != "$(wc -w <<< "$machines" | tr -d ' ')" ]
-then
-    echo "SOMETHING FAILED"
-    exit 1
-fi
-echo "everything passed"
+# Read as a whole before it runs, so that this file can be edited meanwhile.
+main() {
+    echo "output: $log"
+    if [ -n "$unit" ]; then
+        ctest=$(sed -n 's/^CMAKE_CTEST_COMMAND:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")
+        build_and_test() { cmake --build "$BUILD_DIR" -j 4 && "$ctest" --test-dir "$BUILD_DIR" -j3; }
+        run build unit build_and_test
+    fi
+    if take_build "$copy" > "$log/copy.txt" 2>&1; then
+        export VSPK_SNAPSHOT=$copy
+        for machine in $machines; do
+            ( run_machine "$machine" ) &  # bash 3.2 runs its EXIT trap only in a subshell of its own
+            workers+=($!)
+        done
+        wait
+        workers=()
+    else
+        echo "build copy FAIL 0" >> "$log/build.results"
+    fi
+    summary | tee "$log/summary.txt"
+    if grep -q " FAIL " "$log"/*.results ||
+        [ "$(cat "$log"/*.results | grep -c " uninstall pass ")" != "$(wc -w <<< "$machines" | tr -d ' ')" ]
+    then
+        echo "SOMETHING FAILED"
+        exit 1
+    fi
+    echo "everything passed"
+    exit 0
+}
+main

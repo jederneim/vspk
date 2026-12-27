@@ -87,12 +87,15 @@ playing_again() {
          seen && /"event":"status".*"playing":true/ { good = 1 }
          END { exit !good }' "$TEMP/$1.jsonl"
 }
-# show_pauses TIME: whether the machine has stood still since then, or a process has skipped an IO cycle
-# (F-86). Needs $TEMP/pauses, the output of pause_watch.py.
-show_pauses() {
-    awk -v from="$1" '$1 " " $2 >= from' "$TEMP/pauses" | head -20 |
-        sed 's/^/     the whole machine: /'
+# show_skips TIME: the IO cycles that processes have skipped since then, by the system log. Several
+# processes in the same millisecond mean that the machine had paused (F-86, F-98).
+show_skips() {
     /usr/bin/log show --start "$1" --style compact --info \
         --predicate 'process != "log" && eventMessage CONTAINS "due to overload"' 2> /dev/null |
-        grep "due to overload" | cut -c 1-170 | head -20 | sed 's/^/     system log: /'
+        awk '/due to overload/ {
+                sub(/\[.*/, "", $4)
+                if ($2 == at) { line = line " " $4 } else { if (line) print line; line = $2 " " $4 }
+                at = $2
+            }
+            END { if (line) print line }' | head -40 | sed 's/^/     skipped an IO cycle: /'
 }

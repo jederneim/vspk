@@ -472,7 +472,9 @@ running; `apps` with a listed app running). The power log says "Entering Sleep s
 time. The Mac slept 75, 8 and 76 s in `always`, `on-demand` and `apps`; the short one was ended by the USB
 controller, not by the scheduled wake. The router stopped its output before the sleep, and afterwards was
 running, idle and running again. The next sound was complete in `always` and `apps` (-14.8 and +4.7
-frames off target) and lost 75 ms in `on-demand` (+0.8 frames).
+frames off target) and lost 75 ms in `on-demand` (+0.8 frames). A second run in M6 gave the same, again with 75, 8
+and 75 s. The USB controller (XHC1) also ended a sleep after 8 s in `always`, and one after the build had been
+uninstalled, so the router is not needed for it. Why it hit `on-demand` both times is not known.
 
 **Decision (2026-12-27): no separate device for system sounds, and `on-demand` is the default mode.**
 
@@ -526,25 +528,25 @@ device and rate; `always` measures the rate in 30 s without a sound. No frame wa
 over half a minute cannot be heard. All later sounds start with the saved rate.
 
 **F-94 Load and other buffer sizes leave the margin of 256 frames sufficient** (`tests/endurance-live.sh`, both).
-The first number is the fewest frames to spare when a sound began on a running output (16 sounds), the
-second the fewest frames written ahead of what a callback needed, in two sounds of 12 s without and two with load (2
+The first number is the fewest frames to spare when a sound began on a running output (24 sounds), the
+second the fewest frames written ahead of what a callback needed, in three sounds of 12 s without and three with load (2
 busy threads on the VM, 4 on the Mac; both have 4 processors). Nothing was late, lost, missed or skipped, and
 no second was more than 0.38 ms off the target.
 
 | Buffer | VM, the router's | Mac, the router's | VM, the app's | Mac, the app's |
 |---|---|---|---|---|
-| 64 | 260, 652 | 261, 736 | 295, 289 | 275, 287 |
-| 128 | 259, 656 | 263, 721 | 262, 325 | 314, 366 |
-| 256 | 265, 648 | 254, 836 | 296, 459 | 278, 579 |
-| 1024 | 286, 719 | 427, 790 | 289, 1364 | 329, 1264 |
-| 2048 | 413, 808 | 379, 915 | 266, 2301 | 263, 2265 |
+| 64 | 256, 652 | 261, 736 | 295, 289 | 262, 287 |
+| 128 | 259, 656 | 263, 721 | 262, 325 | 306, 359 |
+| 256 | 261, 648 | 254, 836 | 271, 459 | 278, 506 |
+| 1024 | 258, 719 | 363, 774 | 289, 1207 | 329, 1264 |
+| 2048 | 277, 808 | 379, 902 | 266, 2301 | 263, 2265 |
 
 The other side had 512 frames each time. The first number is the margin and what the rounding of the start to
 buffers adds; 254 is the wander of the time stamps. The second is what a delay may use up: at the least 287 frames, 6.5 ms, with an app that has a small
-buffer. With 512 frames on both sides, two sounds of 120 s each under 2 and 4 busy threads on the VM and 4 and 8 on
-the Mac had at the least 981 and 717 frames, and the recorded tone had no break. The default margin stays.
+buffer. With 512 frames on both sides, three sounds of 120 s each under 2 and 4 busy threads on the VM and 4 and 8 on
+the Mac had at the least 952 and 717 frames, and the recorded tone had no break. The default margin stays.
 
-120 starts on the USB DAC, 12 for each size, were -15.9 to +13.5 frames off, 0.6 in the mean.
+Of the first 120 of these starts on the USB DAC, the furthest were -15.9 and +13.5 frames off, and the mean 0.6.
 
 **F-95 Many starts in `on-demand`** (both, USB DAC on the Mac; the output off before each sound, its rate
 measured). 20 sounds each:
@@ -570,6 +572,36 @@ next change. In 70 changes it occurred 4 times, each time to 96 kHz. Left alone,
 of 2); opened anew, it was at 100 % at once (2 of 2). The watchdog did not see it because callbacks still came. Now
 the router also restarts an output that plays less than half of its rate (SPEC 5.1): in 80 changes it did so
 3 times, and no stall remained when it was looked at 5.5 s after the change.
+
+**F-98 In 30 min the VM's output misses frames, with and without the router** (VM, December 2026). One sound of 30 min, twice:
+
+| | Late | Lost | Missed | Off the target |
+|---|---|---|---|---|
+| Run 1, in the acceptance run | 788 | 0 | 17680, at 23 moments | at the most 0.3 frames |
+| Run 2 | 0 | 0 | 788, at one moment | 0.4 |
+
+At each of the 24 moments the system log has "skipping cycle due to overload" for the router's process. In 16 of the 23, and in run
+2, the client of the virtual device skipped in the same millisecond, though it is another process on another
+device. In run 2 a third program, a bare client of the same output that has nothing to do with this project, skipped
+in that millisecond, too, so there the whole machine had paused. For the other 7 moments of run 1 only the router's own entries
+exist, so that the machine was the cause is likely but not shown. Without the router, the bare client missed 960
+frames once in 30 min, together with a player on another device. The frames of run 1 were late when the client's skip
+used up more than the margin. The short checks
+of the router failed on the VM once in four runs for the same reason: router and client skipped in the same millisecond.
+Nothing like it occurred on the Mac.
+
+**F-99 The targets of SPEC 9 at the end of Phase 1.** Mac: USB DAC at 44.1 kHz with a drift of about 38 ppm.
+
+| Target | Mac | VM |
+|---|---|---|
+| No late, lost or skipped frame at starts, output running | met: 0 in 20 starts | met: 0 in 20 starts |
+| The same during 30 min | met: 0, also no missed frame and no restart, in two runs; every second within 0.35 ms | **not met** in run 1 of F-98 (788 late), met in run 2; frames missed in both |
+| Latency at a start ±2 frames, or ± the wander of 20 | met: -12.6 to +12.1 | met: -0.5 to +0.5 |
+| ±5 frames in the mean of many starts, USB | met: +1.5, +1.0 (20 each) | |
+| Latency during a sound within ±1 ms | met: 0.38 ms at worst, also under load and with other buffers; **not met** in the first long sound on an output that was never measured: 1.17 ms (F-93) | met: 0.01 ms |
+| Same latency in all modes | met | met |
+| Idle sleep not prevented in any mode | met in all three (F-90) | cannot be tested |
+| Recovery within 5 s, without user action | met: at most 1.7 s; 0.5 s after a real sleep | met since F-97; before that a stalled output did not recover |
 
 ## Microphone permission
 
@@ -601,4 +633,6 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 - Developer ID and notarized signing.
 - Clicks when the output starts or stops, and listening tests of rate changes.
 - Real multichannel apps, and the speaker setup in Audio MIDI Setup.
+- A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
+- An output that refuses a rate, and a jump in a client's sample time: only in simulation.
 - The broker's checks for code of the other architecture (Rosetta is not installed on the VM).

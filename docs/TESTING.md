@@ -108,6 +108,10 @@ VSPK_REMOTE_LOAD=4,8
 | Router | `devctl`, audio | Starts, latency, recovery, modes |
 | Endurance | `devctl`, audio | 30 min, on the test Mac with drift; CPU load, IO buffer sizes, many starts, sleep |
 
+A ThreadSanitizer test can end with a crash in `__tsan::MetaMap`, right after the shared memory was mapped (twice in
+about 20 runs of `modes_test-tsan`). That is the sanitizer's own bookkeeping for the new memory, not the
+router's: run the test again. A crash anywhere else, or a report, counts.
+
 Tests are scripts that need no interaction, print one line per check and exit nonzero on
 failure. They judge from `vspk status --json`, the statistics file and recorded WAV files, not
 from listening. Raw output goes to `logs/` (ignored by git); conclusions go to FINDINGS.md.
@@ -214,9 +218,9 @@ tests/endurance-live.sh --remote -- --rate 44100 --wander 20 --minutes 30 --only
 tests/endurance-live.sh --remote -- --only display --display-output UID
 ```
 
-During this test `pause_watch.py` notes when a process that only wants to wake up every few
-milliseconds could not. If frames were missed and the whole machine paused at that time, the script says
-so, and shows what the system log has about it. The part fails all the same.
+After each part the script shows from the system log which processes skipped IO cycles, and when. If frames
+were missed and several processes skipped in the same millisecond, the machine had paused (F-86, F-98). The
+part fails all the same.
 
 The live tests build and copy what they need under a lock and then use the copy, so that they can run
 side by side and the build directory can change meanwhile.
