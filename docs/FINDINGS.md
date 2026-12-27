@@ -440,6 +440,56 @@ the start and the end of all three. The notifications `NSWorkspaceDidLaunchAppli
 reading the property again showed any change. The first read, on a background thread, took
 3.5-5.2 ms.
 
+**F-88 What a sound loses when it has to start the output** (`tests/modes-live.sh`, silent sounds, 512-frame
+buffers). Milliseconds skipped, by how long the output had been off:
+
+| Output | 3-21 s | 31-61 s | 5 min | First start of the router |
+|---|---|---|---|---|
+| Built-in (Mac, 44.1 kHz) | 4-5 | 110-116 | 117 | 125 |
+| HDMI (Mac, 48 kHz) | 5-6 | 4-5 | 12 | 12 |
+| USB DAC (Mac, 44.1 kHz) | 65-70 | 65-68 | 65 | 73 |
+| Virtual sound device (VM, 48 kHz) | 6 | 6 | 14 | 14 |
+
+One or two starts per output for each time; `--pauses` were 2 to 300 s, and the output had been off for about
+1 s longer. Ten more starts in a row lost 64-76 ms on the USB DAC (mean 66) and 6-12 ms on the VM. The built-in
+output seems to switch something off after 20-30 s, as in F-24. A USB DAC that had stopped only 0.25 s
+before lost 2-3 ms. Every one of these sounds was within 1 frame of the target. `always` and
+`on-demand` publish the same latency (compared on the USB DAC, 1417 frames, and the VM, 1380). Within the hold time, and in
+`apps` while a listed app ran, nothing was lost. In runs too short to measure the output's rate, a sound on the
+running USB DAC was up to 26.8 frames off, the wander of F-73 counted twice.
+
+**F-89 An HDMI output does not start while its display sleeps** (Mac, `on-demand`). The device stays in the
+list with its rates, but the start did not get through: once the call came back after 12 s without
+the output having run, and once it went on 6 s later, when the display was on again. Sounds of 1.6 s were
+lost altogether. The router reported after 5 s that the audio system does not answer, was idle again
+after the call, and the next sounds with the display on played as usual. Tests on such an output have to
+keep the display on (`caffeinate -d`). What an output does that already runs when its display goes to
+sleep was not measured.
+
+**F-90 The Mac falls asleep by itself in every mode** (test Mac, idle sleep after 1 min, USB DAC, router
+running; `apps` with a listed app running). The power log says "Entering Sleep state due to 'Idle Sleep'" each
+time. The Mac slept 75, 8 and 76 s in `always`, `on-demand` and `apps`; the short one was ended by the USB
+controller, not by the scheduled wake. The router stopped its output before the sleep, and afterwards was
+running, idle and running again. The next sound was complete in `always` and `apps` (-14.8 and +4.7
+frames off target) and lost 75 ms in `on-demand` (+0.8 frames).
+
+**Recommendation: no separate device for system sounds in Phase 2.** (From F-88; not a listening test.)
+
+- What is lost is the attack, and the loss is the same for a short alert as for music. 4-14 ms (HDMI, VM, built-in
+  within 20 s) is unlikely to be noticed. 65-125 ms (USB DAC, built-in after a pause) is a noticeable part of
+  an alert, and a click or key sound may vanish altogether.
+- Nobody has to accept that loss: `always`, the default, loses nothing and lets the Mac sleep (F-78), and
+  `apps` protects the apps that matter. Only `on-demand`, and unlisted apps in `apps`, are affected, and
+  there only the first sound after the hold time.
+- Alerts are stereo and gain nothing from virtual speakers. macOS can already play them on another device
+  than everything else (Sound settings, "Play sound effects through"). Chosen there, the physical output plays
+  them without the router, which then skips nothing. It does not cover apps that play their
+  notification sounds as ordinary audio, and it was not measured here.
+- A second device would need its own ring, configuration and rendering without a fixed latency, for that remainder.
+
+If alerts should go through the virtual speakers after all, a longer hold time is the first thing to
+try; the second device stays possible later, since nothing in Phase 1 stands in its way.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

@@ -12,7 +12,7 @@ deploy and test is in [TESTING.md](TESTING.md).
 | M2 | Driver | done 2026-12-26 |
 | M3 | Router library and CLI, `always` mode | done 2026-12-26 |
 | M4 | Rate following and recovery | done 2026-12-27 |
-| M5 | `on-demand` and `apps` modes | planned |
+| M5 | `on-demand` and `apps` modes | done 2026-12-27 |
 | M6 | One-command test run, endurance, acceptance | planned |
 
 ```
@@ -116,8 +116,8 @@ Not specified yet; each needs its own spec first.
   routers, upgrades between protocol versions.
 - **System sound device** (undecided): a second virtual device that never cuts off the beginning
   but gives no latency guarantee, by letting the start delay become latency. Useful only if
-  `on-demand` is a common choice and its losses are audible in alert sounds. Decide from the M5
-  numbers.
+  `on-demand` is a common choice and its losses are audible in alert sounds. M5 measured 4-125 ms, depending on
+  the output, and recommends against the device (FINDINGS F-88 and after); the user decides.
 
 ## Working in sessions
 

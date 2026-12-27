@@ -577,7 +577,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Quantity | Target |
 |---|---|
 | Late, lost and skipped frames, output running | 0 at starts and during 30 min |
-| Latency at a start | equal to the target, ±2 frames; on outputs whose time stamps wander, ± that wander (up to 20 frames seen), and ±5 frames in the mean over many starts |
+| Latency at a start | equal to the target, ±2 frames; on outputs whose time stamps wander, ± that wander (up to 20 frames seen; up to 30 until the output's rate is measured for the first time), and ±5 frames in the mean over many starts |
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
@@ -587,7 +587,9 @@ The second value for the latency at a start is needed for USB outputs. Their tim
 true line by up to 0.4 ms with a period of seconds (F-73), and the latency of a single start is measured
 with these time stamps. Most of the deviation is therefore an error of the measurement, not of the
 placement: the router places a sound by time stamps smoothed over 10 s, in simulation within 2
-frames of the true line. Only the mean over many starts shows this on a device.
+frames of the true line. Only the mean over many starts shows this on a device. Before the rate of the
+output has been measured, for which it must have run for 30 s without a stop (5.3), the router smooths
+over 1 s only, and the error of the placement (up to 15 frames) adds to that of the measurement.
 
 ## 10. Risks and open points
 
@@ -602,5 +604,6 @@ frames of the true line. Only the mean over many starts shows this on a device.
 - The margin has been tried only with 512-frame buffers and without CPU load, and after a rate
   change as little as 13 frames were left once (F-42), though at least 266 in later measurements (F-82).
   M6 tests load.
-- Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of short sounds.
-  M5 measures how much; that decides whether a separate device for system sounds is needed.
+- Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
+  has to start the output: 4-14 ms on some outputs, 65-125 ms on others (F-88). The recommendation there
+  is not to build a separate device for system sounds; the decision is open.
