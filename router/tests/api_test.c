@@ -56,7 +56,8 @@ static void test_config(void) {
     CHECK(config.size == sizeof config && config.mode == VSPK_MODE_ALWAYS);
     CHECK(config.margin_frames == 256 && config.gain == 0.5f);
     CHECK(!config.output_uid && !config.offsets_path && !config.on_event && !config.on_audio);
-    CHECK(!config.context);
+    CHECK(!config.context && config.hold_seconds == 10);
+    CHECK(!config.bundle_ids && config.bundle_id_count == 0);
     CHECK(create(&config) == VSPK_ERROR_ARGUMENT);  // no output
 
     const vspk_router_config defaults = config;
@@ -76,10 +77,34 @@ static void test_config(void) {
     CHECK(create(&config) == VSPK_OK);
     config.gain = 0.5f;
 
+    const double bad_holds[] = {-0.001, VSPK_MAX_HOLD_SECONDS + 1, NAN, INFINITY, -INFINITY};
+    for (size_t i = 0; i < sizeof bad_holds / sizeof *bad_holds; i++) {
+        config.hold_seconds = bad_holds[i];
+        CHECK(create(&config) == VSPK_ERROR_ARGUMENT);
+    }
+    config.hold_seconds = 0;
+    CHECK(create(&config) == VSPK_OK);
+    config.hold_seconds = VSPK_MAX_HOLD_SECONDS;
+    CHECK(create(&config) == VSPK_OK);
+
+    const char *const apps[] = {"com.example.one", "com.example.two"};
+    const char *const no_apps[] = {"com.example.one", NULL};
+    const char *const empty_app[] = {"com.example.one", ""};
     config.mode = VSPK_MODE_ON_DEMAND;
-    CHECK(create(&config) == VSPK_ERROR_UNSUPPORTED);
+    CHECK(create(&config) == VSPK_OK);
+    config.bundle_id_count = 2;  // ignored
+    CHECK(create(&config) == VSPK_OK);
     config.mode = VSPK_MODE_APPS;
-    CHECK(create(&config) == VSPK_ERROR_UNSUPPORTED);
+    CHECK(create(&config) == VSPK_ERROR_ARGUMENT);  // no list
+    config.bundle_ids = no_apps;
+    CHECK(create(&config) == VSPK_ERROR_ARGUMENT);
+    config.bundle_ids = empty_app;
+    CHECK(create(&config) == VSPK_ERROR_ARGUMENT);
+    config.bundle_ids = apps;
+    CHECK(create(&config) == VSPK_OK);
+    config.bundle_ids = NULL;
+    config.bundle_id_count = 0;
+    CHECK(create(&config) == VSPK_OK);
     config.mode = (vspk_mode)77;
     CHECK(create(&config) == VSPK_ERROR_ARGUMENT);
     config.mode = VSPK_MODE_ALWAYS;
@@ -101,6 +126,11 @@ static void test_config(void) {
     config.margin_frames = defaults.margin_frames;
     config.gain = defaults.gain;
     config.size = offsetof(vspk_router_config, offsets_path);
+    CHECK(create(&config) == VSPK_OK);
+    config.offsets_path = NULL;
+    config.on_event = NULL;
+    config.on_audio = NULL;
+    config.size = offsetof(vspk_router_config, hold_seconds);
     CHECK(create(&config) == VSPK_OK);
 }
 
@@ -167,9 +197,20 @@ static void test_router(void) {
     CHECK(vspk_router_start(router) == VSPK_ERROR_DEVICE_REFUSED);
 
     CHECK(vspk_router_set_mode(router, VSPK_MODE_ALWAYS, NULL, 0) == VSPK_OK);
-    CHECK(vspk_router_set_mode(router, VSPK_MODE_ON_DEMAND, NULL, 0) == VSPK_ERROR_UNSUPPORTED);
-    const char *const apps[] = {"com.example.app"};
-    CHECK(vspk_router_set_mode(router, VSPK_MODE_APPS, apps, 1) == VSPK_ERROR_UNSUPPORTED);
+    const char *const apps[] = {"com.example.app", NULL};
+    CHECK(vspk_router_set_mode(router, VSPK_MODE_APPS, apps, 2) == VSPK_ERROR_ARGUMENT);
+    CHECK(vspk_router_set_mode(router, VSPK_MODE_APPS, NULL, 1) == VSPK_ERROR_ARGUMENT);
+    vspk_status status = {.size = sizeof status};
+    CHECK(vspk_router_get_status(router, &status) == VSPK_OK && status.mode == VSPK_MODE_ALWAYS);
+    CHECK(vspk_router_set_mode(router, VSPK_MODE_APPS, NULL, 0) == VSPK_OK);
+    CHECK(vspk_router_set_mode(router, VSPK_MODE_APPS, apps, 1) == VSPK_OK);
+    CHECK(vspk_router_get_status(router, &status) == VSPK_OK && status.mode == VSPK_MODE_APPS);
+    CHECK(vspk_router_set_mode(router, VSPK_MODE_ON_DEMAND, NULL, 0) == VSPK_OK);
+    CHECK(vspk_router_start(router) == VSPK_ERROR_DEVICE_REFUSED);
+    CHECK(vspk_router_set_hold(router, 0) == VSPK_OK && vspk_router_set_hold(router, 3) == VSPK_OK);
+    CHECK(vspk_router_set_hold(router, -1) == VSPK_ERROR_ARGUMENT);
+    CHECK(vspk_router_set_hold(router, NAN) == VSPK_ERROR_ARGUMENT);
+    CHECK(vspk_router_set_hold(NULL, 1) == VSPK_ERROR_ARGUMENT);
     CHECK(vspk_router_set_mode(router, (vspk_mode)77, NULL, 0) == VSPK_ERROR_ARGUMENT);
     CHECK(vspk_router_set_mode(NULL, VSPK_MODE_ALWAYS, NULL, 0) == VSPK_ERROR_ARGUMENT);
 

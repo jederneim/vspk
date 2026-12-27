@@ -429,6 +429,17 @@ the same millisecond, so the whole machine had paused; for the first only the ro
 found. A bare client of the same output saw no skip in 5 min alone and in 7 min beside the router.
 None occurred on the test Mac.
 
+## Operating modes
+
+Measured on 2026-12-27.
+
+**F-87 Watching apps works in a LaunchAgent, but only with a main run loop** (both; a normal app, one with
+`LSUIElement` and one with `LSBackgroundOnly`). KVO on `NSWorkspace.runningApplications` reported
+the start and the end of all three. The notifications `NSWorkspaceDidLaunchApplication` and
+`DidTerminateApplication` came for the normal app only. Without a running main run loop neither KVO nor
+reading the property again showed any change. The first read, on a background thread, took
+3.5-5.2 ms.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

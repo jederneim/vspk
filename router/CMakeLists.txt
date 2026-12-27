@@ -24,6 +24,7 @@ endif()
 # and the module map for Swift.
 add_library(vspk-router STATIC
   src/api.cpp
+  src/apps.mm
   src/broker_link.cpp
   src/core_audio.cpp
   src/monitor.cpp
@@ -31,10 +32,11 @@ add_library(vspk-router STATIC
   src/power.cpp
   src/router.cpp
   $<TARGET_OBJECTS:vspk-router-core>)
+set_source_files_properties(src/apps.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 set_target_properties(vspk-router PROPERTIES OUTPUT_NAME vspkrouter)
 target_include_directories(vspk-router PUBLIC include PRIVATE src)
 target_link_libraries(vspk-router PRIVATE vspk-protocol PUBLIC
-  "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation" "-framework IOKit")
+  "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation" "-framework IOKit")
 if(VSPK_HAS_FUNCTION_EFFECTS)
   target_compile_options(vspk-router PRIVATE -Wfunction-effects)
 endif()

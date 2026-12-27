@@ -58,7 +58,7 @@ bool Monitor::status(vspk_system_status *out) {
     if (r.router_pid != 0) {
         const vspk_router_block &router = s->router;
         r.mode = static_cast<vspk_mode>(std::min(vspk_load_u32(&router.mode), 2u));
-        r.state = static_cast<vspk_state>(std::min(vspk_load_u32(&router.output_state), 3u));
+        r.state = static_cast<vspk_state>(std::min(vspk_load_u32(&router.output_state), 4u));
         r.target_latency_frames = vspk_load_u32(&router.target_latency_frames);
         r.latency_frames = vspk_bits_f32(vspk_load_u32(&router.measured_latency_frames));
         r.late_frames = vspk_load_u64(&router.late_frames);

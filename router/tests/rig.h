@@ -4,13 +4,16 @@
 // tests that are made of scenarios.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -68,9 +71,18 @@ struct Log {
     void leave() { CHECK(inside.exchange(false) && !closed); }
 };
 
+// When the output runs.
+struct Mode {
+    vspk_mode mode = VSPK_MODE_ALWAYS;
+    double hold = vspk::kDefaultHoldSeconds;
+    std::vector<std::string> apps = {};
+};
+
 struct Rig {
+    explicit Rig(Mode m) : Rig(true, true, nullptr, std::move(m)) {}
     explicit Rig(bool with_broker = true, bool record = true,
-                 std::unique_ptr<vspk::OffsetStore> offsets = nullptr) {
+                 std::unique_ptr<vspk::OffsetStore> offsets = nullptr, Mode m = {})
+        : mode(std::move(m)) {
         world->add("a", 48000, kTiming);
         if (with_broker) {
             broker.start();
@@ -90,6 +102,9 @@ struct Rig {
         options.output_uid = "a";
         options.margin_frames = kMargin;
         options.gain = gain;
+        options.mode = mode.mode;
+        options.hold_seconds = mode.hold;
+        options.apps = mode.apps;
         options.service = broker.service;
         options.on_event = [this](vspk_event_type type, const std::string &message,
                                   const vspk_status &status) {
@@ -117,6 +132,7 @@ struct Rig {
         router = std::make_unique<vspk::Router>(std::move(options),
                                                 std::make_unique<FakeAudio>(world),
                                                 std::make_unique<FakePower>(world),
+                                                std::make_unique<FakeApps>(world),
                                                 std::move(offsets));
     }
     void destroy() {
@@ -159,6 +175,7 @@ struct Rig {
         }
     }
 
+    const Mode mode;  // that make() begins with
     Broker broker;
     std::shared_ptr<World> world = std::make_shared<World>();
     std::unique_ptr<Driver> driver;
@@ -175,6 +192,94 @@ inline bool plays_constant(Rig &rig, float gain) {
            near(r, gain * (constant(1) + side * (constant(2) + constant(5) + constant(7))));
 }
 
+// ---- Tools
+
+template <typename Change>
+inline void locked(Rig &rig, Change change) {
+    const std::lock_guard guard(rig.world->lock);
+    change(*rig.world);
+}
+
+// That the router's loop goes on: status() answers at once, the clock request stays fresh and
+// status events come every second.
+class Liveness {
+public:
+    explicit Liveness(Rig &rig) : rig_(rig) { rig_.driver->clear_clock(); }
+
+    void watch(double seconds) {
+        const std::uint64_t begun = now();
+        while (seconds_since(begun) < seconds) look();
+    }
+    void look() {
+        const std::uint64_t asked = now();
+        (void)rig_.router->status();
+        slowest_ = std::max(slowest_, seconds_since(asked));
+        usleep(5000);
+    }
+    void check_status() const { CHECK(slowest_ < 0.5); }
+    void check(bool with_clock = true) {
+        check_status();
+        std::vector<std::uint64_t> times = {begun_};
+        {
+            const std::lock_guard guard(rig_.log.lock);
+            for (const Event &e : rig_.log.events)
+                if (e.type == VSPK_ROUTER_EVENT_STATUS && e.at > begun_) times.push_back(e.at);
+        }
+        times.push_back(now());
+        for (std::size_t i = 1; i < times.size(); i++)
+            CHECK(static_cast<double>(times[i] - times[i - 1]) / ticks_per_second() < 2.5);
+        const double seconds = seconds_since(begun_);
+        CHECK(static_cast<double>(times.size() - 2) > seconds - 2.5);
+        CHECK(static_cast<double>(times.size() - 2) < seconds + 2.5);
+        if (!with_clock) return;
+        const Driver::Clock clock = rig_.driver->clock();
+        CHECK(clock.valid && clock.max_age < 2.5);
+        CHECK(clock.refreshes > seconds - 2.5);
+    }
+
+private:
+    Rig &rig_;
+    const std::uint64_t begun_ = now();
+    double slowest_ = 0;
+};
+
+// A call from a thread of its own.
+class Call {
+public:
+    explicit Call(std::function<vspk_result()> call)
+        : thread_([this, call = std::move(call)] {
+              result_ = call();
+              returned_ = true;
+          }) {}
+    ~Call() { if (thread_.joinable()) thread_.join(); }
+    bool returned() const { return returned_; }
+    vspk_result result() {
+        EVENTUALLY(returned_);
+        return result_;
+    }
+
+private:
+    std::atomic<bool> returned_{false};
+    std::atomic<vspk_result> result_{VSPK_OK};
+    std::thread thread_;
+};
+
+// Saved clock offsets, by UID and rate.
+class FakeOffsets final : public vspk::OffsetStore {
+public:
+    using Offsets = std::map<std::pair<std::string, std::uint32_t>, double>;
+    explicit FakeOffsets(Offsets offsets) : offsets_(std::move(offsets)) {}
+    std::optional<double> load(const std::string &uid, std::uint32_t rate) noexcept override {
+        const auto found = offsets_.find({uid, rate});
+        if (found == offsets_.end()) return std::nullopt;
+        return found->second;
+    }
+    void save(const std::string &, std::uint32_t, double) noexcept override {}
+
+private:
+    const Offsets offsets_;
+};
+
 // ---- Scenarios
 
 struct Scenario {
@@ -188,6 +293,9 @@ struct List {
     bool alone = false;  // runs only by name
 };
 
+// Of this thread.
+inline thread_local const char *running_scenario = nullptr;
+
 //   TEST TEST_BROKER [SCENARIO or GROUP]
 inline int run_scenarios(int argc, char **argv, const std::vector<List> &lists) {
     CHECK(argc == 2 || argc == 3);
@@ -196,6 +304,10 @@ inline int run_scenarios(int argc, char **argv, const std::vector<List> &lists) 
     const std::string only = argc == 3 ? argv[2] : "";
     std::atomic<int> count{0};
     std::vector<std::thread> threads;
+    // A failed CHECK exits in its own thread.
+    atexit([] {
+        if (running_scenario) std::fprintf(stderr, "failed: %s\n", running_scenario);
+    });
     for (const List &list : lists) {
         threads.emplace_back([&list, &only, &count] {
             for (const Scenario &scenario : list.scenarios) {
@@ -203,7 +315,9 @@ inline int run_scenarios(int argc, char **argv, const std::vector<List> &lists) 
                     continue;
                 count++;
                 const std::uint64_t begun = now();
+                running_scenario = scenario.name;
                 scenario.run();
+                running_scenario = nullptr;
                 std::printf("ok   %-18s %.1f s\n", scenario.name, seconds_since(begun));
             }
         });

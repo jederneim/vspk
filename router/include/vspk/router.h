@@ -5,6 +5,8 @@
 //
 // - Any thread may call any function, one at a time per handle for start, stop and destroy. Calls
 //   may block for some seconds while the audio system or the broker answers.
+// - In VSPK_MODE_APPS the program must run its main run loop: without it the library does not learn
+//   that an app has started or ended.
 // - Callbacks come on a queue of the library's own, one after the other, unless it says otherwise.
 //   They may call every function of the router but vspk_router_destroy.
 // - Structs that may grow begin with their size. Set it, or use the _init function.
@@ -27,7 +29,7 @@ typedef enum {
     VSPK_OK = 0,
     VSPK_ERROR_ARGUMENT,          // a null pointer, a wrong size or a value out of range
     VSPK_ERROR_STATE,             // not possible while the router runs
-    VSPK_ERROR_UNSUPPORTED,       // not implemented
+    VSPK_ERROR_UNSUPPORTED,       // not implemented; not returned at present
     VSPK_ERROR_DEVICE_NOT_FOUND,  // there is no such output now
     VSPK_ERROR_DEVICE_REFUSED,    // Virtual Speakers or an aggregate containing it, or an output
                                   // without a rate or whose latency does not fit the ring
@@ -39,7 +41,13 @@ typedef enum {
 
 const char *vspk_result_string(vspk_result result);
 
-typedef enum { VSPK_MODE_ALWAYS = 0, VSPK_MODE_ON_DEMAND = 1, VSPK_MODE_APPS = 2 } vspk_mode;
+// When the output runs (SPEC 5.6).
+typedef enum {
+    VSPK_MODE_ALWAYS = 0,     // while the router runs
+    VSPK_MODE_ON_DEMAND = 1,  // while an app plays to Virtual Speakers, and for the hold time after it.
+                              // The beginning of a sound that starts the output is cut off.
+    VSPK_MODE_APPS = 2        // as always while one of the listed apps runs, else as on demand
+} vspk_mode;
 
 // ---- Outputs
 
@@ -67,7 +75,8 @@ typedef enum {
     VSPK_STATE_STOPPED = 0,   // the output is stopped
     VSPK_STATE_STARTING = 1,  // started, but it does not play yet or not any more
     VSPK_STATE_RUNNING = 2,
-    VSPK_STATE_MISSING = 3    // there is no such output; plays again when it returns
+    VSPK_STATE_MISSING = 3,   // there is no such output; plays again when it returns
+    VSPK_STATE_IDLE = 4       // off, because the mode does not need it now
 } vspk_state;
 
 typedef enum {
@@ -129,14 +138,21 @@ typedef void (*vspk_audio_callback)(void *context, const float *stereo, size_t f
 typedef struct {
     size_t size;
     const char *output_uid;
-    vspk_mode mode;              // only VSPK_MODE_ALWAYS is implemented
+    vspk_mode mode;
     uint32_t margin_frames;      // part of the latency (SPEC 5.2)
     float gain;                  // of the built-in downmix, 0 to 16
     const char *offsets_path;    // file for the clock offsets; null = the default (SPEC 2.1)
     vspk_event_callback on_event;  // may be null
     vspk_audio_callback on_audio;  // may be null
     void *context;               // for both callbacks
+    double hold_seconds;         // the output goes on for so long after the last sound; 0 to
+                                 // VSPK_MAX_HOLD_SECONDS, default 10. Never less than a sound needs
+                                 // to end. Not used in VSPK_MODE_ALWAYS.
+    const char *const *bundle_ids;  // for VSPK_MODE_APPS, else ignored
+    size_t bundle_id_count;
 } vspk_router_config;
+
+#define VSPK_MAX_HOLD_SECONDS 86400
 
 // Sets the size and the defaults. The output's UID remains to be set.
 void vspk_router_config_init(vspk_router_config *config);
@@ -144,9 +160,9 @@ void vspk_router_config_init(vspk_router_config *config);
 // Copies the configuration.
 vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **out);
 
-// Attaches to the broker, starts the output and makes Virtual Speakers appear with its rates. If
-// this fails the router is stopped. After that it goes on by itself, whatever happens to the
-// broker or to the output.
+// Attaches to the broker, starts the output, if the mode needs it now, and makes Virtual Speakers
+// appear with the output's rates. If this fails the router is stopped. After that it goes on by
+// itself, whatever happens to the broker or to the output.
 vspk_result vspk_router_start(vspk_router *router);
 
 // Virtual Speakers stays configured and drops its audio. When this returns, everything played has
@@ -161,8 +177,14 @@ void vspk_router_destroy(vspk_router *router);
 // or tries to.
 vspk_result vspk_router_set_output(vspk_router *router, const char *output_uid);
 
+// At any time. Does not interrupt a running sound: an output that is no longer needed goes on for the
+// hold time. The bundle identifiers, such as "com.apple.Music", are copied and replace the earlier
+// ones; they are ignored in the other modes. An empty list is allowed.
 vspk_result vspk_router_set_mode(vspk_router *router, vspk_mode mode,
                                  const char *const *bundle_ids, size_t bundle_id_count);
+
+// At any time, also for a hold time that is running.
+vspk_result vspk_router_set_hold(vspk_router *router, double seconds);
 
 // Renders the 8 channels of the ring (L R C LFE Ls Rs Rls Rrs) to 2. Copied; the context must
 // remain until the router is destroyed or has another processor.

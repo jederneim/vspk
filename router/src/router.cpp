@@ -19,6 +19,7 @@ constexpr double kNoAnswerSeconds = 5;       // from the audio system, until tha
 constexpr double kSleepSeconds = 5;          // for closing the output before the Mac sleeps anyway
 constexpr double kRecordingSeconds = 4;
 constexpr double kRateChangeSeconds = 3;     // after which a rate that was asked for has come or never will
+constexpr double kTailSeconds = 0.1;         // more than the latency that a sound needs to end
 constexpr double kSteadySeconds = 3;         // with the timing it was built for: an output has settled
 
 constexpr const char *kRateChanged = "the output's rate has changed";
@@ -28,6 +29,7 @@ static_assert(static_cast<int>(VSPK_STATE_STOPPED) == VSPK_OUTPUT_STOPPED);
 static_assert(static_cast<int>(VSPK_STATE_STARTING) == VSPK_OUTPUT_STARTING);
 static_assert(static_cast<int>(VSPK_STATE_RUNNING) == VSPK_OUTPUT_RUNNING);
 static_assert(static_cast<int>(VSPK_STATE_MISSING) == VSPK_OUTPUT_MISSING);
+static_assert(static_cast<int>(VSPK_STATE_IDLE) == VSPK_OUTPUT_IDLE);
 
 dispatch_queue_t new_queue(const char *name) {
     return dispatch_queue_create(
@@ -58,6 +60,7 @@ const char *state_name(vspk_state state) {
     case VSPK_STATE_STARTING: return "starting";
     case VSPK_STATE_RUNNING: return "running";
     case VSPK_STATE_MISSING: return "missing";
+    case VSPK_STATE_IDLE: return "idle";
     }
     return "?";
 }
@@ -85,13 +88,16 @@ private:
 };
 
 Router::Router(Options options, std::unique_ptr<AudioSystem> audio,
-               std::unique_ptr<PowerSystem> power, std::unique_ptr<OffsetStore> offsets)
+               std::unique_ptr<PowerSystem> power, std::unique_ptr<AppSystem> apps,
+               std::unique_ptr<OffsetStore> offsets)
     : options_(std::move(options)), audio_(std::move(audio)), power_(std::move(power)),
-      offsets_(std::move(offsets)), control_(new_queue("io.github.jederneim.vspk.control")),
+      apps_(std::move(apps)), offsets_(std::move(offsets)),
+      control_(new_queue("io.github.jederneim.vspk.control")),
       audio_queue_(new_queue("io.github.jederneim.vspk.audio")),
       events_(new_queue("io.github.jederneim.vspk.events")),
       link_(options_.service, control_, [this](bool gone) { on_broker_event(gone); }),
-      output_uid_(options_.output_uid), downmix_(options_.gain),
+      output_uid_(options_.output_uid), mode_(options_.mode), hold_seconds_(options_.hold_seconds),
+      listed_apps_(options_.apps), downmix_(options_.gain),
       clock_(host_ticks_per_second(), offsets_.get()) {
     dispatch_queue_set_specific(events_, this, this, nullptr);
     if (options_.on_audio)
@@ -119,6 +125,7 @@ Router::~Router() {
     stop();
     // Nothing sends a block to the control queue any more after these two.
     power_->watch(nullptr, nullptr);
+    apps_->watch(nullptr);
     dispatch_sync(audio_queue_, ^{
       audio_->watch(nullptr);
     });
@@ -239,14 +246,16 @@ void Router::begin_start(const Waiter &waiter) {
     asked_rate_ = 0;
     last_error_.clear();
     was_unavailable_ = false;
+    idle_ = known_ = false;
     started_at_ = host_now();
 
     // A device that does not exist is no reason to bother the broker. The phase keeps everybody else
     // from opening it meanwhile.
     phase_ = Phase::kOpening;
     const auto found = std::make_shared<DeviceResult>();
+    const auto used = std::make_shared<bool>();
     ask_audio(
-        [this, found, uid = output_uid_] {
+        [this, found, used, uid = output_uid_] {
             audio_->watch([this] {
                 dispatch_async(control_, ^{
                   on_audio_changed();
@@ -254,9 +263,11 @@ void Router::begin_start(const Waiter &waiter) {
             });
             OutputDevice device;
             *found = audio_->find(uid, &device);
+            *used = audio_->in_use();
         },
-        [this, found] {
+        [this, found, used] {
             phase_ = Phase::kClosed;
+            in_use_ = *used;
             if (!running_) step();
             else if (*found == DeviceResult::kOk) attach_and_open();
             else
@@ -275,6 +286,8 @@ void Router::attach_and_open() {
     timer_ = new_timer(control_, NSEC_PER_SEC, ^{
       tick();
     });
+    watch_apps();
+    begin_demand();
     step();
 }
 
@@ -287,6 +300,7 @@ void Router::stop_now() {
     if (starting_ && start_result_ == VSPK_OK) start_result_ = VSPK_ERROR_STATE;
     running_ = false;
     if (timer_) end_timer(timer_);
+    watch_apps();
     step();
 }
 
@@ -321,6 +335,12 @@ void Router::begin_set_output(const std::string &uid, const Waiter &waiter) {
                 return;
             }
             old_uid_ = std::exchange(output_uid_, uid);
+            known_ = false;
+            if (idle_ && link_.shared()) {
+                switching_ = waiter;
+                look();
+                return;
+            }
             if (!may_play()) {
                 // Built when the router can play again.
                 waiter->finish(VSPK_OK);
@@ -368,6 +388,7 @@ void Router::attach_again() {
         return;
     }
     last_error_.clear();
+    idle_ = false;  // publishes the configuration again
     if (phase_ == Phase::kClosed) {
         restart_reason_ = "attached to the broker again";
         blocked_ = false;
@@ -385,9 +406,11 @@ void Router::check_rate_request() {
     const std::uint64_t request = vspk_load_u64(&shared->driver.rate_request);
     if (request == seen_request_) return;
     // Without an output the request is dropped: applied later, it would come as a surprise.
-    const bool usable = phase_ != Phase::kClosed && !asleep_ && state_ != VSPK_STATE_MISSING;
-    // While the output is being replaced, device_ is out of date: started() and tick() come back.
-    if (usable && (phase_ != Phase::kOpen || !renew_.empty())) return;
+    const bool usable =
+        (phase_ != Phase::kClosed || idle_) && !asleep_ && state_ != VSPK_STATE_MISSING;
+    // While the output is being replaced, device_ is out of date: started(), looked_idle() and tick()
+    // come back.
+    if (usable && !(idle_ && known_) && (phase_ != Phase::kOpen || !renew_.empty())) return;
     seen_request_ = request;
     if (!usable) return;
     const std::uint32_t rate = vspk_rate_request_rate(request);
@@ -431,7 +454,7 @@ void Router::publish_status() {
     vspk_shared *const shared = link_.shared();
     if (!shared) return;
     vspk_router_block *const block = &shared->router;
-    vspk_store_u32(&block->mode, VSPK_MODE_ALWAYS);
+    vspk_store_u32(&block->mode, static_cast<std::uint32_t>(mode_));
     vspk_store_u32(&block->output_state, static_cast<std::uint32_t>(state_));
     vspk_store_u32(&block->target_latency_frames, target_);
     vspk_store_u32(&block->measured_latency_frames,
@@ -445,7 +468,7 @@ void Router::publish_status() {
 
 // ---- Output
 
-bool Router::may_play() const { return running_ && !asleep_ && link_.shared(); }
+bool Router::may_play() const { return running_ && wanted_ && !asleep_ && link_.shared(); }
 
 // Leads the output towards what is wanted. Called after every change; while the audio queue is at
 // work, its answer calls this again.
@@ -459,10 +482,15 @@ void Router::step() {
         return;
     case Phase::kClosed: break;
     }
+    if (!running_ || asleep_ || !link_.shared()) idle_ = false;
     if (!running_) finish_stop();
     else if (asleep_) set_state(VSPK_STATE_STOPPED);
     allow_sleep();
-    if (may_play() && !blocked_ && power_->audio_available()) open();
+    if (!may_play()) {
+        if (running_ && !wanted_ && !asleep_ && link_.shared() && !apps_pending_) enter_idle();
+    } else if (!blocked_ && power_->audio_available()) {
+        open();
+    }
 }
 
 void Router::renew(const std::string &reason) {
@@ -474,6 +502,7 @@ void Router::renew(const std::string &reason) {
 
 void Router::open() {
     phase_ = Phase::kOpening;
+    idle_ = false;
     if (!renew_.empty()) restart_reason_ = std::exchange(renew_, {});
     look_again_ = false;
     const auto result = std::make_shared<Opened>();
@@ -506,30 +535,18 @@ void Router::opened(const Opened &result) {
         close();
         return;
     }
-    const auto target = latency_target(result.timing.buffer_frames, result.timing.safety_offset,
-                                       options_.margin_frames);
-    if (!target) {
+    // Outputs change their latency along with the rate, and may tell about that first (F-81).
+    if (built_ && result.device.rate != device_.rate && restart_reason_ == kTimingChanged)
+        restart_reason_ = kRateChanged;
+    if (!adopt(result.device, result.timing)) {
         close_error_ = VSPK_ERROR_DEVICE_REFUSED;
         close();
         return;
     }
     if (!result.sleep_allowed) report_error("the audio system does not let the Mac sleep");
-
-    // Outputs change their latency along with the rate, and may tell about that first (F-81).
-    if (built_ && result.device.rate != device_.rate && restart_reason_ == kTimingChanged)
-        restart_reason_ = kRateChanged;
-    device_ = result.device;
-    timing_ = result.timing;
     opened_at_ = host_now();
     timing_differs_ = false;
-    if (asked_rate_ == device_.rate) asked_rate_ = 0;
     if (bad_timing_ && bad_timing_->timing == timing_) bad_timing_.reset();  // not in vain
-    target_ = *target;
-    memory_ = link_.memory();
-    renderer_.configure({memory_->get(), host_ticks_per_second(), device_.rate, target_, 4096,
-                         &processor()});
-    renderer_.load_report(&report_);  // without what was measured against the old target
-    reported_ = target_ + processor().latency_frames() + timing_.latency;
     if (options_.on_audio) {
         const auto queue = std::make_shared<AudioQueue>(
             device_.rate, static_cast<std::size_t>(device_.rate * kRecordingSeconds));
@@ -539,9 +556,6 @@ void Router::opened(const Opened &result) {
           handing_over_ = queue;
         });
     }
-    clock_.configure(device_.uid, device_.rate, target_);
-    update_clock();  // the virtual device can start with the right clock
-
     if (built_) restarts_++;
     announce_ = built_;
     built_ = true;
@@ -556,6 +570,27 @@ void Router::opened(const Opened &result) {
     phase_ = Phase::kStarting;
     const auto ok = std::make_shared<bool>();
     ask_audio([this, ok] { *ok = output_->start(); }, [this, ok] { started(*ok); });
+}
+
+// Takes over what the output is now and prepares everything for it. No output runs. False if it
+// cannot be used.
+bool Router::adopt(const OutputDevice &device, const OutputTiming &timing) {
+    const auto target =
+        latency_target(timing.buffer_frames, timing.safety_offset, options_.margin_frames);
+    if (!target) return false;
+    device_ = device;
+    timing_ = timing;
+    known_ = true;
+    if (asked_rate_ == device_.rate) asked_rate_ = 0;
+    target_ = *target;
+    memory_ = link_.memory();
+    renderer_.configure({memory_->get(), host_ticks_per_second(), device_.rate, target_, 4096,
+                         &processor()});
+    renderer_.load_report(&report_);  // without what was measured against the old target
+    reported_ = target_ + processor().latency_frames() + timing_.latency;
+    clock_.configure(device_.uid, device_.rate, target_);
+    update_clock();  // the virtual device can start with the right clock
+    return true;
 }
 
 void Router::started(bool ok) {
@@ -590,6 +625,12 @@ void Router::await_callback(std::uint64_t number) {
 
 void Router::close() {
     phase_ = Phase::kClosing;
+    if (!wanted_) {
+        // The next one is not built because of a fault, even if it is wanted before this one is gone.
+        built_ = false;
+        renew_.clear();
+        restart_reason_.clear();
+    }
     ask_audio([this] { output_.reset(); }, [this] { closed(); });
 }
 
@@ -608,6 +649,9 @@ void Router::closed() {
         renderer_.configure({});  // forgets the memory: the next one may get the same address
         memory_.reset();
     }
+    // It was not wanted, but may be again by now: a normal start follows.
+    if (!built_ && running_ && !asleep_ && state_ == VSPK_STATE_RUNNING)
+        set_state(VSPK_STATE_IDLE);
     if (close_error_) {
         const vspk_result result = *std::exchange(close_error_, std::nullopt);
         if (running_) {
@@ -630,6 +674,7 @@ void Router::open_failed(vspk_result result) {
         step();
         return;
     }
+    known_ = false;
     if (starting_) {
         fail_start(result);
         return;
@@ -649,6 +694,7 @@ void Router::open_failed(vspk_result result) {
         set_state(VSPK_STATE_STARTING);
         report_error((restart_reason_.empty() ? "" : restart_reason_ + ", but: ") +
                      vspk_result_string(result));
+        if (restart_reason_.empty()) restart_reason_ = "the output did not start at first";
     }
     // Something may have changed during the attempt.
     blocked_ = !std::exchange(look_again_, false);
@@ -657,20 +703,24 @@ void Router::open_failed(vspk_result result) {
 
 // Compares the output with the audio system, at every notification and once a second.
 void Router::look() {
-    if (look_running_ || phase_ != Phase::kOpen) {
+    const bool idle = phase_ == Phase::kClosed && idle_;
+    if (look_running_ || (phase_ != Phase::kOpen && !idle)) {
         look_again_ = true;
         return;
     }
     look_running_ = true;
     look_again_ = false;
+    if (idle) {
+        look_idle();
+        return;
+    }
     const auto found = std::make_shared<bool>();
     const auto now = std::make_shared<OutputLook>();
     ask_audio([this, found, now, uid = output_uid_] { *found = audio_->look(uid, now.get()); },
               [this, found, now, number = opens_] {
                   look_running_ = false;
-                  if (phase_ != Phase::kOpen || number != opens_) return;
-                  looked(*found, *now);
-                  if (look_again_ && phase_ == Phase::kOpen) look();
+                  if (phase_ == Phase::kOpen && number == opens_) looked(*found, *now);
+                  if (look_again_ && (phase_ == Phase::kOpen || idle_)) look();
               });
 }
 
@@ -702,6 +752,8 @@ void Router::looked(bool found, const OutputLook &now) {
 
 void Router::on_audio_changed() {
     if (!running_) return;
+    check_use();
+    if (idle_) return;  // it looks after that, so that a sound need not wait for it
     if (phase_ == Phase::kClosed) {
         blocked_ = false;
         step();
@@ -710,11 +762,216 @@ void Router::on_audio_changed() {
     }
 }
 
+// ---- Whether the output is wanted (SPEC 5.6)
+
+bool Router::demanded() const {
+    if (mode_ == VSPK_MODE_ALWAYS || in_use_) return true;
+    if (mode_ != VSPK_MODE_APPS) return false;
+    if (apps_pending_) return demand_;  // as before, until it is known
+    return std::any_of(listed_apps_.begin(), listed_apps_.end(), [this](const std::string &app) {
+        return std::find(running_apps_.begin(), running_apps_.end(), app) != running_apps_.end();
+    });
+}
+
+// Without a hold time, as nothing has ended.
+void Router::begin_demand() {
+    demand_ = false;
+    demand_ = wanted_ = demanded();
+    holds_++;
+}
+
+// Called after every change of what demanded() goes by.
+void Router::update_demand() {
+    if (!running_) return;
+    const bool demand = demanded();
+    if (demand == demand_) return;
+    demand_ = demand;
+    if (!demand) {
+        demand_ended_at_ = host_now();
+        if (asleep_) wanted_ = false;
+        else if (wanted_) end_hold_after(hold_seconds_);
+        return;
+    }
+    holds_++;
+    if (std::exchange(wanted_, true)) return;
+    blocked_ = false;
+    step();
+}
+
+// Counted from the end of the demand.
+void Router::end_hold_after(double seconds) {
+    // What has been written is still to be played.
+    if (device_.rate > 0)
+        seconds = std::max(seconds, static_cast<double>(reported_) / device_.rate + kTailSeconds);
+    later(std::max(seconds - host_seconds(demand_ended_at_, host_now()), 0.0),
+          [this, number = ++holds_] {
+              if (number != holds_ || !running_) return;
+              wanted_ = false;
+              step();
+          });
+}
+
+void Router::set_mode(vspk_mode mode, std::vector<std::string> apps) {
+    auto *const listed = &apps;
+    dispatch_sync(control_, ^{
+      mode_ = mode;
+      listed_apps_ = std::move(*listed);
+      watch_apps();
+      update_demand();
+      if (running_) publish_status();
+    });
+}
+
+void Router::set_hold(double seconds) {
+    dispatch_sync(control_, ^{
+      hold_seconds_ = seconds;
+      if (running_ && wanted_ && !demand_) end_hold_after(seconds);
+    });
+}
+
+void Router::watch_apps() {
+    const bool wanted = running_ && mode_ == VSPK_MODE_APPS;
+    if (wanted == watching_apps_) return;
+    watching_apps_ = wanted;
+    running_apps_.clear();
+    apps_pending_ = wanted;
+    apps_asked_at_ = host_now();
+    if (!wanted) {
+        apps_->watch(nullptr);
+        return;
+    }
+    apps_->watch([this, number = ++app_watches_](std::vector<std::string> running) {
+        const auto list = std::make_shared<std::vector<std::string>>(std::move(running));
+        dispatch_async(control_, ^{
+          if (!watching_apps_ || number != app_watches_) return;
+          running_apps_ = std::move(*list);
+          apps_known();
+        });
+    });
+}
+
+void Router::apps_known() {
+    const bool first = std::exchange(apps_pending_, false);
+    update_demand();
+    if (first) step();
+}
+
+// Whether anybody uses the virtual device, at every notification and once a second.
+void Router::check_use() {
+    if (check_running_) {
+        check_again_ = true;
+        return;
+    }
+    check_running_ = true;
+    check_again_ = false;
+    const auto used = std::make_shared<bool>();
+    ask_audio([this, used] { *used = audio_->in_use(); },
+              [this, used] {
+                  check_running_ = false;
+                  if (!running_) return;
+                  in_use_ = *used;
+                  update_demand();
+                  if (check_again_) check_use();
+                  if (idle_) look();
+              });
+}
+
+// ---- Idle: the output is off, but its rate and latency are published as if it ran
+
+void Router::enter_idle() {
+    if (idle_) return;
+    idle_ = true;
+    idle_timing_.reset();
+    built_ = false;
+    renew_.clear();
+    restart_reason_.clear();
+    if (known_ && state_ != VSPK_STATE_MISSING) {
+        publish_config();
+        set_state(VSPK_STATE_IDLE);
+    }
+    look();
+}
+
+void Router::look_idle() {
+    const auto result = std::make_shared<IdleLook>();
+    result->uid = output_uid_;
+    ask_audio(
+        [this, result, known = known_, id = device_.id, rate = device_.rate,
+         epoch = device_.epoch] {
+            result->found = audio_->look(result->uid, &result->now);
+            const OutputLook &now = result->now;
+            result->changed =
+                result->found && (!known || now.id != id || now.rate != rate || now.epoch != epoch);
+            if (result->changed) result->result = audio_->find(result->uid, &result->device);
+        },
+        [this, result] {
+            look_running_ = false;
+            if (idle_ && link_.shared()) {
+                if (result->uid == output_uid_) looked_idle(*result);
+                else look_again_ = true;
+            }
+            if (look_again_ && (phase_ == Phase::kOpen || idle_)) look();
+        });
+}
+
+void Router::looked_idle(const IdleLook &look) {
+    const OutputTiming &timing = look.now.timing;
+    if (!look.found || (look.changed && look.result == DeviceResult::kNotFound)) {
+        finish_idle_change(VSPK_ERROR_DEVICE_NOT_FOUND);
+        return;
+    }
+    if (look.changed) {
+        if (look.result != DeviceResult::kOk || look.device.rate == 0 ||
+            !adopt(look.device, timing)) {
+            finish_idle_change(VSPK_ERROR_DEVICE_REFUSED);
+            return;
+        }
+    } else if (idle_timing_ && *idle_timing_ != timing) {
+        // An output may show another timing while it is open. So only a change since the last look
+        // counts, not a difference from what it was open with.
+        if (!adopt(device_, timing)) {
+            finish_idle_change(VSPK_ERROR_DEVICE_REFUSED);
+            return;
+        }
+    }
+    idle_timing_ = timing;
+    publish_config();
+    set_state(VSPK_STATE_IDLE);
+    finish_idle_change(VSPK_OK);
+    check_rate_request();
+}
+
+// Somebody may wait for the first look at an output.
+void Router::finish_idle_change(vspk_result result) {
+    if (result == VSPK_OK) {
+        last_error_.clear();
+        if (starting_) std::exchange(starting_, nullptr)->finish(VSPK_OK);
+        if (switching_) std::exchange(switching_, nullptr)->finish(VSPK_OK);
+    } else if (starting_) {
+        fail_start(result);
+    } else if (switching_) {
+        output_uid_ = old_uid_;
+        known_ = device_.uid == output_uid_;
+        std::exchange(switching_, nullptr)->finish(result);
+        look();
+    } else if (result == VSPK_ERROR_DEVICE_NOT_FOUND) {
+        known_ = false;
+        set_state(VSPK_STATE_MISSING);
+    } else {
+        report_error(vspk_result_string(result));
+    }
+}
+
 // ---- Sleep (SPEC 5.6)
 
 void Router::on_sleep(long token) {
     asleep_ = true;
     sleep_token_ = token;
+    if (!demand_) {
+        // Nothing to hold on to after the wake.
+        wanted_ = false;
+        holds_++;
+    }
     step();
     // An audio system that does not answer must not hold the Mac.
     if (sleep_token_)
@@ -727,7 +984,8 @@ void Router::on_wake() {
     asleep_ = false;
     allow_sleep();
     if (!running_) return;
-    if (state_ == VSPK_STATE_STOPPED) set_state(VSPK_STATE_STARTING);
+    if (state_ == VSPK_STATE_STOPPED && wanted_) set_state(VSPK_STATE_STARTING);
+    check_use();
     if (phase_ == Phase::kClosed) renew_.clear();  // what it was before no longer matters
     restart_reason_ = "the Mac has woken up";
     blocked_ = false;
@@ -748,6 +1006,9 @@ void Router::tick() {
     if (host_seconds(ticked_at_, now) < 0.5) return;
     ticked_at_ = now;
     if (!link_.shared()) attach_again();
+    // Launch Services do not answer. The list may still come.
+    if (apps_pending_ && host_seconds(apps_asked_at_, now) >= kFirstCallbackSeconds) apps_known();
+    check_use();
     if (phase_ == Phase::kOpen) {
         update_report();
         check_stall();
@@ -756,7 +1017,7 @@ void Router::tick() {
         // Nothing can play now, for example in a dark wake: start() has done what it could.
         if (starting_ && host_seconds(started_at_, now) >= kFirstCallbackSeconds)
             std::exchange(starting_, nullptr)->finish(VSPK_OK);
-        if (switching_ && (!may_play() || !power_->audio_available()))
+        if (switching_ && !idle_ && (!may_play() || !power_->audio_available()))
             std::exchange(switching_, nullptr)->finish(VSPK_OK);
         blocked_ = false;
         step();
@@ -843,7 +1104,7 @@ vspk_status Router::current_status() const {
     vspk_status s{};
     s.size = sizeof s;
     s.state = state_;
-    s.mode = VSPK_MODE_ALWAYS;
+    s.mode = mode_;
     s.attached = link_.shared() != nullptr;
     s.playing = phase_ == Phase::kOpen && report_.playing != 0;
     s.seconds = running_ ? host_seconds(started_at_, host_now()) : 0;

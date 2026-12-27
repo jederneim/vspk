@@ -54,6 +54,7 @@ endfunction()
 # The whole router in a process of its own, against a real broker run as this user, with outputs
 # that need no hardware. Also under ThreadSanitizer, with the library's sources compiled in.
 set(router_src "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+set_source_files_properties("${router_src}/apps.mm" PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 # vspk_router_process_test(name source [sanitizer]) only builds it; the tests are added below.
 function(vspk_router_process_test name source)
   add_executable(${name} ${source})
@@ -63,7 +64,7 @@ function(vspk_router_process_test name source)
   target_link_libraries(${name} PRIVATE vspk-protocol)
   if(ARGN)
     target_sources(${name} PRIVATE ${router_sources}
-      "${router_src}/api.cpp" "${router_src}/broker_link.cpp" "${router_src}/core_audio.cpp"
+      "${router_src}/api.cpp" "${router_src}/apps.mm" "${router_src}/broker_link.cpp" "${router_src}/core_audio.cpp"
       "${router_src}/monitor.cpp" "${router_src}/offset_file.cpp" "${router_src}/power.cpp"
       "${router_src}/router.cpp")
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
@@ -71,7 +72,7 @@ function(vspk_router_process_test name source)
     target_compile_definitions(${name} PRIVATE mach_vm_map=vspk_tsan_vm_map)
     target_compile_options(${name} PRIVATE ${ARGN})
     target_link_options(${name} PRIVATE ${ARGN})
-    target_link_libraries(${name} PRIVATE "-framework AudioToolbox" "-framework CoreAudio"
+    target_link_libraries(${name} PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
       "-framework CoreFoundation" "-framework IOKit")
   else()
     target_link_libraries(${name} PRIVATE vspk-router)
@@ -88,6 +89,8 @@ vspk_router_process_test(router_test router_test.cpp)
 vspk_router_process_test(router_test-tsan router_test.cpp -fsanitize=thread)
 vspk_router_process_test(recovery_test recovery_test.cpp)
 vspk_router_process_test(recovery_test-tsan recovery_test.cpp -fsanitize=thread)
+vspk_router_process_test(modes_test modes_test.cpp)
+vspk_router_process_test(modes_test-tsan modes_test.cpp -fsanitize=thread)
 foreach(suffix IN ITEMS "" "-tsan")
   add_test(NAME router.router_test${suffix}
     COMMAND router_test${suffix} "$<TARGET_FILE:test_broker>")
@@ -98,6 +101,10 @@ foreach(suffix IN ITEMS "" "-tsan")
       COMMAND recovery_test${suffix} "$<TARGET_FILE:test_broker>" ${group})
     list(APPEND tests router.recovery_test${suffix}-${group})
   endforeach()
+  # The operating modes, from the specification: all groups at once, in less than 30 s.
+  add_test(NAME router.modes_test${suffix}
+    COMMAND modes_test${suffix} "$<TARGET_FILE:test_broker>")
+  list(APPEND tests router.modes_test${suffix})
   set_tests_properties(${tests} PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
     ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
 endforeach()

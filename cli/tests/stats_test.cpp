@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <vector>
 
 #include "check.h"
 
@@ -122,9 +123,27 @@ void test_names() {
     CHECK(std::string(state_name(VSPK_STATE_STARTING)) == "starting");
     CHECK(std::string(state_name(VSPK_STATE_RUNNING)) == "running");
     CHECK(std::string(state_name(VSPK_STATE_MISSING)) == "missing");
+    CHECK(std::string(state_name(VSPK_STATE_IDLE)) == "idle");
     CHECK(std::string(mode_name(VSPK_MODE_ALWAYS)) == "always");
     CHECK(std::string(mode_name(VSPK_MODE_ON_DEMAND)) == "on-demand");
     CHECK(std::string(mode_name(VSPK_MODE_APPS)) == "apps");
+}
+
+void test_modes() {
+    vspk_status s = running();
+    s.mode = VSPK_MODE_ALWAYS;
+    CHECK(Object(line(VSPK_ROUTER_EVENT_STATUS, "", s))["mode"] == "\"always\"");
+    s.mode = VSPK_MODE_APPS;
+    CHECK(Object(line(VSPK_ROUTER_EVENT_STATUS, "", s))["mode"] == "\"apps\"");
+    s.mode = VSPK_MODE_ON_DEMAND;
+    s.state = VSPK_STATE_IDLE;
+    s.playing = false;
+    s.latency_frames = kNan;
+    for (const vspk_event_type type : {VSPK_ROUTER_EVENT_STATUS, VSPK_ROUTER_EVENT_STATE}) {
+        const Object o(line(type, "idle", s));
+        CHECK(o["mode"] == "\"on-demand\"" && o["state"] == "\"idle\"");
+        CHECK(o["attached"] == "true" && o["playing"] == "false" && o["latency"] == "null");
+    }
 }
 
 void test_line() {
@@ -252,12 +271,77 @@ void test_check() {
     CHECK(!check.failures(running()).empty());
 }
 
+// The judgement of a run that goes through these states. `seconds` = also a status event in it.
+struct Step {
+    vspk_state state;
+    bool seconds = true;
+};
+bool passes(const std::vector<Step> &steps) {
+    Check check;
+    vspk_status s = running();
+    s.mode = VSPK_MODE_ON_DEMAND;
+    s.callbacks = 0;
+    for (const Step &step : steps) {
+        s.state = step.state;
+        s.playing = s.state == VSPK_STATE_RUNNING;
+        s.latency_frames = s.playing ? 1353 : kNan;
+        s.seconds += 1;
+        if (s.playing) s.callbacks += 94;
+        const vspk_event change = {VSPK_ROUTER_EVENT_STATE, "x", &s};
+        check.add(change);
+        const vspk_event second = {VSPK_ROUTER_EVENT_STATUS, "", &s};
+        if (step.seconds) check.add(second);
+    }
+    return check.failures(s).empty();
+}
+
+// "An output that never played or did not play all the time (except while idle)" fails.
+void test_check_with_idle() {
+    constexpr Step kIdle = {VSPK_STATE_IDLE};
+    constexpr Step kRunning = {VSPK_STATE_RUNNING};
+    constexpr Step kStarting = {VSPK_STATE_STARTING};
+    constexpr Step kMissing = {VSPK_STATE_MISSING};
+    constexpr Step kBriefly = {VSPK_STATE_STARTING, false};
+    constexpr Step kEnd = {VSPK_STATE_STOPPED, false};  // the last event of every run
+
+    CHECK(passes({kRunning, kEnd}));
+    CHECK(passes({kIdle, kEnd}));
+    CHECK(passes({kIdle, kBriefly, kRunning, kEnd}));
+    CHECK(passes({kIdle, kStarting, kRunning, kEnd}));  // a second may end while it starts
+    CHECK(passes({kRunning, kIdle, kEnd}));
+    CHECK(passes({kIdle, kBriefly, kRunning, kIdle, kBriefly, kRunning, kIdle, kEnd}));
+
+    // Idle excuses nothing else, neither before nor after it.
+    CHECK(!passes({kIdle, kStarting, kStarting, kStarting, kEnd}));
+    CHECK(!passes({kIdle, kStarting, kStarting, kStarting, kIdle, kEnd}));
+    CHECK(!passes({kRunning, kIdle, kStarting, kStarting, kStarting, kEnd}));
+    CHECK(!passes({kIdle, kBriefly, kRunning, kStarting, kStarting, kRunning, kIdle, kEnd}));
+    CHECK(!passes({kIdle, kMissing, kEnd}));
+    CHECK(!passes({kRunning, kMissing, kRunning, kIdle, kEnd}));
+
+    // Nor do the counters.
+    vspk_status s = running();
+    s.state = VSPK_STATE_IDLE;
+    s.playing = false;
+    s.latency_frames = kNan;
+    CHECK(passes(s));
+    s.skipped_frames = 5000;
+    CHECK(passes(s));
+    s.output_restarts = 1;
+    CHECK(!passes(s));
+    s.output_restarts = 0;
+    s.late_frames = 1;
+    CHECK(!passes(s));
+}
+
 }  // namespace
 
 int main() {
     test_json();
     test_names();
+    test_modes();
     test_line();
     test_check();
+    test_check_with_idle();
     return 0;
 }

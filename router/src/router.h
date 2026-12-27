@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "apps.h"
 #include "audio_queue.h"
 #include "audio_system.h"
 #include "broker_link.h"
@@ -34,12 +35,17 @@ namespace vspk {
 //   output runs: in the phases kClosed and kOpening.
 // - Events and recorded audio go out on the events queue, which never waits for the control queue
 //   itself; a callback may.
+inline constexpr double kDefaultHoldSeconds = 10;
+
 class Router final : private OutputClient {
 public:
     struct Options {
         std::string output_uid;
         std::uint32_t margin_frames = 0;
         float gain = kDefaultDownmixGain;
+        vspk_mode mode = VSPK_MODE_ALWAYS;
+        double hold_seconds = kDefaultHoldSeconds;
+        std::vector<std::string> apps;  // bundle identifiers, for VSPK_MODE_APPS
         std::string service;  // of the broker
         std::function<void(vspk_event_type, const std::string &, const vspk_status &)> on_event;
         std::function<void(const float *, std::size_t, std::uint32_t)> on_audio;
@@ -47,7 +53,7 @@ public:
 
     // The offsets may be null.
     Router(Options options, std::unique_ptr<AudioSystem> audio, std::unique_ptr<PowerSystem> power,
-           std::unique_ptr<OffsetStore> offsets);
+           std::unique_ptr<AppSystem> apps, std::unique_ptr<OffsetStore> offsets);
     ~Router() override;  // not on one of the queues
     Router(const Router &) = delete;
     Router &operator=(const Router &) = delete;
@@ -55,6 +61,8 @@ public:
     vspk_result start();
     void stop();
     vspk_result set_output(const std::string &uid);
+    void set_mode(vspk_mode mode, std::vector<std::string> apps);
+    void set_hold(double seconds);
     // Null = the downmix. The old one is destroyed when nothing uses it any more.
     vspk_result set_processor(std::unique_ptr<Processor> processor);
     vspk_status status();
@@ -83,6 +91,16 @@ private:
         OutputTiming timing;
     };
 
+    // The output as it is while it is off.
+    struct IdleLook {
+        std::string uid;
+        bool found = false;
+        OutputLook now;
+        bool changed = false;  // from what is known; then `device` has been looked up
+        DeviceResult result = DeviceResult::kNotFound;
+        OutputDevice device;
+    };
+
     // Control queue: start and stop
     void begin_start(const Waiter &waiter);
     void attach_and_open();
@@ -93,6 +111,13 @@ private:
 
     // Control queue: the output
     bool may_play() const;
+    bool demanded() const;
+    void begin_demand();
+    void update_demand();
+    void end_hold_after(double seconds);
+    void check_use();
+    void watch_apps();
+    void apps_known();
     void step();
     void renew(const std::string &reason);
     void open();
@@ -104,6 +129,11 @@ private:
     void open_failed(vspk_result result);
     void look();
     void looked(bool found, const OutputLook &now);
+    bool adopt(const OutputDevice &device, const OutputTiming &timing);
+    void enter_idle();
+    void look_idle();
+    void looked_idle(const IdleLook &result);
+    void finish_idle_change(vspk_result result);
     void on_audio_changed();
     void on_sleep(long token);
     void on_wake();
@@ -138,6 +168,7 @@ private:
     const Options options_;
     const std::unique_ptr<AudioSystem> audio_;  // audio queue
     const std::unique_ptr<PowerSystem> power_;
+    const std::unique_ptr<AppSystem> apps_;
     const std::unique_ptr<OffsetStore> offsets_;
     const dispatch_queue_t control_;
     const dispatch_queue_t audio_queue_;
@@ -157,6 +188,28 @@ private:
     std::mutex set_output_lock_;  // one caller at a time, not used on the control queue
     Waiter switching_;            // to another output
     std::string old_uid_;         // where a failed switch goes back to
+
+    // Whether the output is to run (SPEC 5.6)
+    vspk_mode mode_;
+    double hold_seconds_;
+    std::vector<std::string> listed_apps_;
+    std::vector<std::string> running_apps_;
+    bool in_use_ = false;        // the virtual device, at the last look
+    bool check_running_ = false;  // of in_use_
+    bool check_again_ = false;
+    bool demand_ = false;        // demanded() at the last look
+    bool wanted_ = false;        // the same, or the hold time after it is not over
+    std::uint64_t demand_ended_at_ = 0;  // host time
+    std::uint64_t holds_ = 0;    // tells the hold times apart
+    bool watching_apps_ = false;
+    std::uint64_t app_watches_ = 0;
+    bool apps_pending_ = false;  // the first list has not come yet
+    std::uint64_t apps_asked_at_ = 0;
+
+    // The phase kClosed because the output is not wanted. What is known of it is kept up to date.
+    bool idle_ = false;
+    bool known_ = false;         // device_ and timing_ are those of output_uid_
+    std::optional<OutputTiming> idle_timing_;  // at the last look, if there has been one
 
     Phase phase_ = Phase::kClosed;
     std::uint64_t opens_ = 0;    // tells the outputs apart
@@ -196,7 +249,7 @@ private:
     std::uint32_t reported_ = 0;
     vspk_state state_ = VSPK_STATE_STOPPED;
     std::uint64_t restarts_ = 0;
-    bool built_ = false;  // since start()
+    bool built_ = false;  // since start() or since it was idle
     std::string last_error_;
     RenderReport report_;
     std::uint64_t seen_callbacks_ = 0;

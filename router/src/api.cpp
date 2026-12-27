@@ -8,8 +8,11 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <string>
 #include <utility>
+#include <vector>
 
+#include "apps.h"
 #include "broker_link.h"
 #include "core_audio.h"
 #include "power.h"
@@ -57,6 +60,20 @@ bool copy_in(const T *from, T *to) {
     if (!from || from->size < sizeof from->size || from->size > sizeof *to) return false;
     std::memcpy(to, from, from->size);
     to->size = sizeof *to;
+    return true;
+}
+
+bool valid_hold(double seconds) { return seconds >= 0 && seconds <= VSPK_MAX_HOLD_SECONDS; }
+
+// The bundle identifiers count only in VSPK_MODE_APPS. False if mode or list is wrong.
+bool copy_mode(vspk_mode mode, const char *const *ids, std::size_t count,
+               std::vector<std::string> *apps) {
+    if (mode == VSPK_MODE_ALWAYS || mode == VSPK_MODE_ON_DEMAND) return true;
+    if (mode != VSPK_MODE_APPS || (count > 0 && !ids)) return false;
+    for (std::size_t i = 0; i < count; i++) {
+        if (!ids[i] || !*ids[i]) return false;
+        apps->emplace_back(ids[i]);
+    }
     return true;
 }
 
@@ -120,6 +137,7 @@ void vspk_router_config_init(vspk_router_config *config) {
     config->mode = VSPK_MODE_ALWAYS;
     config->margin_frames = vspk::kDefaultMarginFrames;
     config->gain = vspk::kDefaultDownmixGain;
+    config->hold_seconds = vspk::kDefaultHoldSeconds;
 }
 
 vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **out) {
@@ -128,13 +146,14 @@ vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **o
     vspk_router_config c;
     vspk_router_config_init(&c);
     if (!copy_in(config, &c) || !c.output_uid || !*c.output_uid || !(c.gain >= 0) ||
-        !(c.gain <= kMaxGain))
+        !(c.gain <= kMaxGain) || !valid_hold(c.hold_seconds))
         return VSPK_ERROR_ARGUMENT;
-    if (c.mode != VSPK_MODE_ALWAYS)
-        return c.mode == VSPK_MODE_ON_DEMAND || c.mode == VSPK_MODE_APPS ? VSPK_ERROR_UNSUPPORTED
-                                                                         : VSPK_ERROR_ARGUMENT;
     return guarded([&] {
         vspk::Router::Options options;
+        if (!copy_mode(c.mode, c.bundle_ids, c.bundle_id_count, &options.apps))
+            return VSPK_ERROR_ARGUMENT;
+        options.mode = c.mode;
+        options.hold_seconds = c.hold_seconds;
         options.output_uid = c.output_uid;
         options.margin_frames = c.margin_frames;
         options.gain = c.gain;
@@ -154,7 +173,8 @@ vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **o
         auto offsets = std::make_unique<vspk::OffsetFile>(
             c.offsets_path ? c.offsets_path : vspk::OffsetFile::default_path());
         *out = new vspk_router{{std::move(options), std::make_unique<vspk::CoreAudioSystem>(),
-                                vspk::make_power_system(), std::move(offsets)}};
+                                vspk::make_power_system(), vspk::make_app_system(),
+                                std::move(offsets)}};
         return VSPK_OK;
     });
 }
@@ -175,14 +195,23 @@ vspk_result vspk_router_set_output(vspk_router *router, const char *output_uid) 
     return guarded([&] { return router->router.set_output(output_uid); });
 }
 
-vspk_result vspk_router_set_mode(vspk_router *router, vspk_mode mode, const char *const *, size_t) {
+vspk_result vspk_router_set_mode(vspk_router *router, vspk_mode mode, const char *const *bundle_ids,
+                                 size_t bundle_id_count) {
     if (!router) return VSPK_ERROR_ARGUMENT;
-    switch (mode) {
-    case VSPK_MODE_ALWAYS: return VSPK_OK;
-    case VSPK_MODE_ON_DEMAND:
-    case VSPK_MODE_APPS: return VSPK_ERROR_UNSUPPORTED;
-    }
-    return VSPK_ERROR_ARGUMENT;
+    return guarded([&] {
+        std::vector<std::string> apps;
+        if (!copy_mode(mode, bundle_ids, bundle_id_count, &apps)) return VSPK_ERROR_ARGUMENT;
+        router->router.set_mode(mode, std::move(apps));
+        return VSPK_OK;
+    });
+}
+
+vspk_result vspk_router_set_hold(vspk_router *router, double seconds) {
+    if (!router || !valid_hold(seconds)) return VSPK_ERROR_ARGUMENT;
+    return guarded([&] {
+        router->router.set_hold(seconds);
+        return VSPK_OK;
+    });
 }
 
 vspk_result vspk_router_set_processor(vspk_router *router, const vspk_processor *processor) {

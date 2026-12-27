@@ -7,7 +7,7 @@
 
 namespace vspk {
 
-// Plays through AUHAL. One thread at a time, as its listeners follow the device.
+// Plays through AUHAL. One thread at a time, as its listeners follow the devices.
 class CoreAudioSystem final : public AudioSystem {
 public:
     CoreAudioSystem();
@@ -16,6 +16,7 @@ public:
     DeviceResult find(const std::string &uid, OutputDevice *out) override;
     bool look(const std::string &uid, OutputLook *out) override;
     bool set_rate(std::uint32_t id, std::uint32_t rate) override;
+    bool in_use() override;
     void watch(std::function<void()> changed) override;
     std::unique_ptr<Output> open(const OutputDevice &device, OutputClient *client) override;
     bool allow_sleep() override;

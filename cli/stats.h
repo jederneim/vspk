@@ -22,6 +22,8 @@ class Check {
 public:
     // The largest deviation of a one-second mean from the target.
     static constexpr double kMaxLatencyError = 0.001;  // seconds
+    // How long an output may start after it was idle.
+    static constexpr int kMaxStarting = 2;  // seconds
 
     void add(const vspk_event &event);
 
@@ -33,7 +35,9 @@ public:
     double worst_seconds() const { return worst_seconds_; }
 
 private:
-    bool played_ = false;
+    bool played_ = false;  // since it was idle
+    bool idled_ = false;
+    int starting_ = 0;     // for how many seconds in a row
     std::string trouble_;  // the first
     double worst_frames_ = 0;
     double worst_seconds_ = 0;

@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "apps.h"
 #include "audio_system.h"
 #include "check.h"
 #include "power.h"
@@ -95,7 +96,12 @@ struct World {
     double rate_delay = 0;                   // from set_rate() until the device follows, seconds
     // What look() gives while an output is open, if it is not what that was opened with.
     std::map<std::string, vspk::OutputTiming> shown_timings;
+    // What an output has once it is open, if that is not what look() gives while it is closed.
+    std::map<std::string, vspk::OutputTiming> open_timings;
     std::function<void()> changed;           // the router's listener
+    bool in_use = false;                     // the virtual device, see use()
+    std::vector<std::string> apps;           // that run
+    std::function<void(std::vector<std::string>)> apps_changed;
     std::function<void(long)> on_sleep;
     std::function<void()> on_wake;
     struct AllowedSleep {
@@ -168,6 +174,27 @@ struct World {
         if (!same_ids)
             for (auto &[uid, device] : devices) device.id = ++last_id;
         announce();
+    }
+    // An app begins or ends to use the virtual device.
+    void use(bool used) {
+        const std::lock_guard guard(lock);
+        in_use = used;
+        announce();
+    }
+    // These are all the apps that run now.
+    void run_apps(std::vector<std::string> running) {
+        const std::lock_guard guard(lock);
+        apps = std::move(running);
+        if (apps_changed) apps_changed(apps);
+    }
+    bool watches_apps() {
+        const std::lock_guard guard(lock);
+        return apps_changed != nullptr;
+    }
+    // With the lock held.
+    vspk::OutputTiming timing(const std::string &uid, bool is_open) {
+        const auto found = open_timings.find(uid);
+        return is_open && found != open_timings.end() ? found->second : timings.at(uid);
     }
     // With the lock held.
     void announce() {
@@ -352,11 +379,11 @@ public:
         const std::lock_guard guard(world_->lock);
         const auto found = world_->devices.find(uid);
         if (found == world_->devices.end() || world_->refused.count(uid)) return false;
+        const bool is_open = world_->outputs > 0;
         const auto shown = world_->shown_timings.find(uid);
         *out = {found->second.id, found->second.rate, world_->epoch,
-                world_->outputs > 0 && shown != world_->shown_timings.end()
-                    ? shown->second
-                    : world_->timings.at(uid)};
+                is_open && shown != world_->shown_timings.end() ? shown->second
+                                                                : world_->timing(uid, is_open)};
         return true;
     }
     bool set_rate(std::uint32_t id, std::uint32_t rate) override {
@@ -371,6 +398,11 @@ public:
             (void)world->change_rate(id, rate);
         }).detach();
         return true;
+    }
+    bool in_use() override {
+        world_->wait_for_answer();
+        const std::lock_guard guard(world_->lock);
+        return world_->in_use;
     }
     void watch(std::function<void()> changed) override {
         const std::lock_guard guard(world_->lock);
@@ -388,13 +420,26 @@ public:
         world_->open_times.push_back(now());
         world_->opened = device.uid;
         world_->output_callbacks = 0;
-        return std::make_unique<FakeOutput>(world_, device, world_->timings.at(device.uid), client,
-                                            world_->opens);
+        return std::make_unique<FakeOutput>(world_, device, world_->timing(device.uid, true),
+                                            client, world_->opens);
     }
     bool allow_sleep() override {
         world_->wait_for_answer();
         world_->sleep_allowed++;
         return true;
+    }
+
+private:
+    const std::shared_ptr<World> world_;
+};
+
+class FakeApps final : public vspk::AppSystem {
+public:
+    explicit FakeApps(std::shared_ptr<World> world) : world_(std::move(world)) {}
+    void watch(std::function<void(std::vector<std::string>)> changed) override {
+        const std::lock_guard guard(world_->lock);
+        world_->apps_changed = std::move(changed);
+        if (world_->apps_changed) world_->apps_changed(world_->apps);
     }
 
 private:
@@ -624,6 +669,16 @@ public:
         const std::lock_guard guard(lock_);
         return notified_config_;
     }
+    // Every rate and latency that the router has published, without repetitions. A change that is
+    // taken back within some milliseconds may be missing.
+    struct Published {
+        std::uint32_t rate, latency;
+        friend bool operator==(const Published &, const Published &) = default;
+    };
+    std::vector<Published> published() {
+        const std::lock_guard guard(lock_);
+        return published_;
+    }
     // Callbacks of the current output when the last configuration was first seen.
     std::uint64_t callbacks_at_config() {
         const std::lock_guard guard(lock_);
@@ -736,6 +791,8 @@ private:
         const std::uint64_t seq = vspk_load_acquire_u64(&s->router.config_seq);
         if (seq != 0 && seq != config_seq_ && vspk_config_load(s, &config_)) {
             config_seq_ = seq;
+            const Published p = {config_.output_rate, config_.latency_frames};
+            if (published_.empty() || !(published_.back() == p)) published_.push_back(p);
             if (world_) callbacks_at_config_ = world_->output_callbacks;
             // As the driver does, the virtual device follows the output's rate.
             follow_from_ = now();
@@ -827,6 +884,7 @@ private:
     vspk_config config_{};
     vspk_config notified_config_{};
     std::uint64_t config_seq_ = 0;
+    std::vector<Published> published_;
     std::uint64_t callbacks_at_config_ = 0;
     Clock clock_;
     std::uint64_t clock_time_ = 0;
@@ -848,6 +906,7 @@ inline bool World::sounds(int after_opens, std::uint32_t rate) {
 struct Heard {
     std::uint64_t frames = 0;  // that carried a number
     std::int64_t first = -1;
+    std::int64_t last = -1;
     int jumps = 0;  // where the numbers do not go on
     double min_latency = INFINITY;  // frames
     double max_latency = -INFINITY;
@@ -870,7 +929,7 @@ inline Heard listen(World &world, Driver &driver, std::size_t from_block) {
             }
             if (heard.frames++ == 0) heard.first = number;
             else if (last >= 0 && number != last + 1) heard.jumps++;
-            last = number;
+            last = heard.last = number;
             if (heard.frames % 32 != 1) continue;
             double per_frame = 0;
             const double presented = driver.presented(number, &per_frame);

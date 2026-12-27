@@ -313,14 +313,14 @@ std::vector<std::int32_t> stereo_channel_map(std::uint32_t channels,
     return map;
 }
 
-// Property listeners on the system and on one device. The audio system may still call one after its
-// removal, so the blocks hold what they need themselves.
+// Property listeners on the system, on the output and on Virtual Speakers. The audio system may still
+// call one after its removal, so the blocks hold what they need themselves.
 class CoreAudioSystem::Listeners {
 public:
     explicit Listeners(std::function<void()> changed)
         : queue_(dispatch_queue_create("io.github.jederneim.vspk.listeners", nullptr)) {
         state_->changed = std::move(changed);
-        add_all(kAudioObjectUnknown);
+        listen_to_system();
     }
     ~Listeners() {
         {
@@ -328,7 +328,7 @@ public:
             const std::lock_guard guard(state_->lock);
             state_->changed = nullptr;
         }
-        remove_all();
+        for (Group *const group : {&system_, &output_, &virtual_}) remove(*group);
         dispatch_release(queue_);
     }
     Listeners(const Listeners &) = delete;
@@ -336,13 +336,17 @@ public:
 
     std::uint64_t epoch() const { return state_->epoch; }
 
-    void follow(AudioObjectID device) {
-        const std::uint64_t now = epoch();
-        if (device == device_ && now == added_in_) return;
-        // After a restart of the audio system nothing says that the old ones still work.
-        remove_all();
-        add_all(device);
-        added_in_ = now;
+    void follow_output(AudioObjectID device) {
+        const auto output = kAudioObjectPropertyScopeOutput;
+        follow(output_, device,
+               {address(kAudioDevicePropertyNominalSampleRate),
+                address(kAudioDevicePropertyDeviceIsAlive),
+                address(kAudioDevicePropertyBufferFrameSize),
+                address(kAudioDevicePropertySafetyOffset, output),
+                address(kAudioDevicePropertyLatency, output)});
+    }
+    void follow_virtual(AudioObjectID device) {
+        follow(virtual_, device, {address(kAudioDevicePropertyDeviceIsRunningSomewhere)});
     }
 
 private:
@@ -352,12 +356,37 @@ private:
         std::atomic<std::uint64_t> epoch{1};
     };
     struct Listener {
-        AudioObjectID object;
         AudioObjectPropertyAddress address;
         AudioObjectPropertyListenerBlock block;
     };
+    struct Group {
+        AudioObjectID object = kAudioObjectUnknown;
+        std::uint64_t added_in = 1;  // the epoch
+        std::vector<Listener> listeners;
+    };
 
-    void add(AudioObjectID object, const AudioObjectPropertyAddress &a) {
+    void listen_to_system() {
+        system_.object = kAudioObjectSystemObject;
+        system_.added_in = epoch();
+        add(system_, address(kAudioHardwarePropertyServiceRestarted));
+        add(system_, address(kAudioHardwarePropertyDevices));
+    }
+    void follow(Group &group, AudioObjectID device,
+                const std::vector<AudioObjectPropertyAddress> &addresses) {
+        const std::uint64_t now = epoch();
+        // After a restart of the audio system nothing says that the old ones still work.
+        if (system_.added_in != now) {
+            remove(system_);
+            listen_to_system();
+        }
+        if (device == group.object && now == group.added_in) return;
+        remove(group);
+        group.object = device;
+        group.added_in = now;
+        if (device == kAudioObjectUnknown) return;
+        for (const AudioObjectPropertyAddress &a : addresses) add(group, a);
+    }
+    void add(Group &group, const AudioObjectPropertyAddress &a) {
         const std::shared_ptr<State> state = state_;
         const bool restarted = a.mSelector == kAudioHardwarePropertyServiceRestarted;
         const AudioObjectPropertyListenerBlock block =
@@ -366,35 +395,24 @@ private:
               const std::lock_guard guard(state->lock);
               if (state->changed) state->changed();
             });
-        if (AudioObjectAddPropertyListenerBlock(object, &a, queue_, block) == noErr)
-            all_.push_back({object, a, block});
+        if (AudioObjectAddPropertyListenerBlock(group.object, &a, queue_, block) == noErr)
+            group.listeners.push_back({a, block});
         else
             Block_release(block);
     }
-    void add_all(AudioObjectID device) {
-        add(kAudioObjectSystemObject, address(kAudioHardwarePropertyServiceRestarted));
-        add(kAudioObjectSystemObject, address(kAudioHardwarePropertyDevices));
-        device_ = device;
-        if (device == kAudioObjectUnknown) return;
-        add(device, address(kAudioDevicePropertyNominalSampleRate));
-        add(device, address(kAudioDevicePropertyDeviceIsAlive));
-        add(device, address(kAudioDevicePropertyBufferFrameSize));
-        add(device, address(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput));
-        add(device, address(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput));
-    }
-    void remove_all() {
-        for (const Listener &l : all_) {
-            AudioObjectRemovePropertyListenerBlock(l.object, &l.address, queue_, l.block);
+    void remove(Group &group) {
+        for (const Listener &l : group.listeners) {
+            AudioObjectRemovePropertyListenerBlock(group.object, &l.address, queue_, l.block);
             Block_release(l.block);
         }
-        all_.clear();
+        group.listeners.clear();
     }
 
     const dispatch_queue_t queue_;
     const std::shared_ptr<State> state_ = std::make_shared<State>();
-    std::vector<Listener> all_;
-    AudioObjectID device_ = kAudioObjectUnknown;
-    std::uint64_t added_in_ = 1;
+    Group system_;
+    Group output_;
+    Group virtual_;
 };
 
 CoreAudioSystem::~CoreAudioSystem() = default;
@@ -405,7 +423,7 @@ void CoreAudioSystem::watch(std::function<void()> changed) {
 }
 std::uint64_t CoreAudioSystem::epoch() const { return listeners_ ? listeners_->epoch() : 0; }
 void CoreAudioSystem::follow(std::uint32_t id) {
-    if (listeners_) listeners_->follow(id);
+    if (listeners_) listeners_->follow_output(id);
 }
 
 CoreAudioSystem::CoreAudioSystem() {
@@ -455,6 +473,14 @@ bool CoreAudioSystem::set_rate(std::uint32_t id, std::uint32_t rate) {
     const AudioObjectPropertyAddress a = address(kAudioDevicePropertyNominalSampleRate);
     const Float64 value = rate;
     return AudioObjectSetPropertyData(id, &a, 0, nullptr, sizeof value, &value) == noErr;
+}
+
+bool CoreAudioSystem::in_use() {
+    const AudioObjectID id = device_with_uid(kVirtualSpeakers);
+    // First, so that a change after the look is noticed.
+    if (listeners_) listeners_->follow_virtual(id);
+    return id != kAudioObjectUnknown &&
+           get<UInt32>(id, address(kAudioDevicePropertyDeviceIsRunningSomewhere)).value_or(0) != 0;
 }
 
 std::unique_ptr<Output> CoreAudioSystem::open(const OutputDevice &device, OutputClient *client) {

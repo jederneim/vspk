@@ -81,9 +81,13 @@ public:
     // the rate changes later, if at all. False: it refuses.
     virtual bool set_rate(std::uint32_t id, std::uint32_t rate) = 0;
 
+    // Whether any process runs IO on Virtual Speakers. False if the device does not exist.
+    virtual bool in_use() = 0;
+
     // From now on `changed` is called on any thread, and possibly without a reason, when look() or
-    // find() may give something new for the device they were last called for, or when any device
-    // comes or goes. An empty function ends this: when the call returns, it does not run any more.
+    // find() may give something new for the device they were last called for, when in_use() may, or
+    // when any device comes or goes. An empty function ends this: when the call returns, it does not
+    // run any more.
     virtual void watch(std::function<void()> changed) = 0;
 
     // Null if that fails. The client must outlive the output.

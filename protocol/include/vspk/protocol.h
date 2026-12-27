@@ -279,7 +279,8 @@ typedef enum {
     VSPK_OUTPUT_STOPPED = 0,
     VSPK_OUTPUT_STARTING = 1,
     VSPK_OUTPUT_RUNNING = 2,
-    VSPK_OUTPUT_MISSING = 3
+    VSPK_OUTPUT_MISSING = 3,
+    VSPK_OUTPUT_IDLE = 4  // off until it is needed
 } vspk_output_state;
 
 typedef struct {

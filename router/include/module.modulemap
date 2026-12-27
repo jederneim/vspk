@@ -3,6 +3,7 @@ module VspkRouter {
   header "vspk/router.h"
   link "vspkrouter"
   link "c++"
+  link framework "AppKit"
   link framework "AudioToolbox"
   link framework "CoreAudio"
   link framework "CoreFoundation"

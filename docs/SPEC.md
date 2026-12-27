@@ -297,8 +297,8 @@ router plays it.
 - A call into the audio system can stay without an answer for long (F-79). None of them runs on the
   control loop: the clock request, the status and the events go on meanwhile. After 5 s
   without an answer the router reports an error, and it goes on when the answer comes.
-- Starting the router fails if the output does not exist at that moment. Only a running router
-  waits for it.
+- Starting the router fails if the output does not exist at that moment, or cannot be used, in every
+  mode. Only a running router waits for it.
 - Offers the rates that the output names, the usual ones within its ranges, and always the current
   one.
 
@@ -364,12 +364,12 @@ because the broker lists another client while the start number is still the same
 ### 5.4 Rate changes
 
 When the output's rate changes, the router rebuilds its output at the new rate, waits until it
-runs, and then publishes the rate (F-36). If the output is meant to be off (idle `on-demand`), it
+runs, and then publishes the rate (F-36). If the output is meant to be off (state `idle`, 5.6), it
 publishes at once instead of waiting; during sleep it does nothing, because the wake builds the output
 anyway. In both cases it computes the target again and
 loads the offset for the new rate, and leaves nothing pending that could drop the start of the
 next sound (F-39). Until the virtual device has followed, it plays silence. A client's request
-is applied to the output if it offers that rate; if the output refuses, both stay as they are and the
+is applied to the output, also to an idle one, if it offers that rate; if the output refuses, both stay as they are and the
 router reports an error. If requests follow each other faster than the output changes (F-35), the last one
 counts. A request made while no router runs, while the Mac sleeps, or while the output is missing, is
 not applied later.
@@ -394,25 +394,43 @@ counts clipped samples (F-11). A sample that is not a number becomes 0 and count
 | Mode | The physical output runs | Beginning of a sound |
 |---|---|---|
 | `always` | while the router runs | complete |
-| `on-demand` | from the start of IO on the virtual device until a hold time (default 10 s) after it ends | may be cut off by the output's start time (F-26) |
+| `on-demand` | from the start of IO on the virtual device until a hold time (default 10 s) after it ends | cut off by the output's start time, if the output was off (F-26) |
 | `apps` | as `always` while one of the listed apps runs, else as `on-demand` | complete for listed apps, once the output runs |
+
+- The output is **wanted** while the mode is `always`, while an app does IO on the virtual device, and,
+  in the mode `apps`, while a listed app runs. When the last of these reasons ends, the output goes on
+  for the hold time; a reason that comes meanwhile ends the hold time. This holds for every way a
+  reason can end, also for a change of the mode or of the app list. The hold time is at least the
+  reported latency and 0.1 s, so that the end of a sound is played.
+- **Idle** is a state of its own: the router runs, and the output is off because it is not wanted. The
+  router still looks at the output at every notification and once a second, and publishes its rates and
+  latency at once when they change. If the output goes away the state is `missing`, and `idle` again
+  when it returns. The clock request is refreshed as always.
+- Going from idle to playing is a normal start: it is not counted as a restart and causes no `restart`
+  event, only changes of the state.
+- An output may show another latency while it is off than while it is open. While it is idle, the
+  router keeps to what the output had when it was open, until what it shows changes or it has another
+  rate or ID. Otherwise each start would change the published latency, which interrupts the sound
+  (F-52).
 
 - **Sleep**: in every mode the router allows sleep while its output runs
   (`kAudioHardwarePropertySleepingIsAllowed`, F-28), stops the output when the system is about
   to sleep, and starts it again on wake if the mode asks for it (F-29). The system may sleep once the
   output is closed, or after 5 s if the audio system does not answer. Until the wake the state is
   `stopped`, and while system audio is unavailable (dark wake) no output is started. The router's own
-  loop goes on in a dark wake. An app that is playing
+  loop goes on in a dark wake. A hold time ends when the Mac falls asleep. An app that is playing
   still keeps the Mac awake, as with any device.
-- **on-demand** starts on `IsRunningSomewhere` of the virtual device (F-25), not by polling.
+- **on-demand** starts on `IsRunningSomewhere` of the virtual device (F-25), not by polling. The look
+  once a second is only for a notification that is missing.
   Frames already due are skipped, so the latency is the same as in the other modes.
-- **apps** matches bundle identifiers against `NSWorkspace.runningApplications`, observed by
-  KVO. This covers apps without a Dock icon, which the launch notifications leave out **(verify
-  on both systems, including under a LaunchAgent)**. KVO is delivered on the main thread, so in
-  this mode the host process must run its main run loop. Helper processes do not count; the app
-  itself must run.
-- Changing the mode or the app list takes effect without interrupting a running sound. Going
-  from `always` to `on-demand` while the device is idle stops the output after the hold time.
+- **apps** matches bundle identifiers, exactly, against `NSWorkspace.runningApplications`, observed by
+  KVO. This covers apps without a Dock icon, which the launch notifications leave out, and works in a
+  LaunchAgent (F-87). The list only changes while the main run loop runs, so in
+  this mode the host process must run it. Helper processes do not count; the app
+  itself must run. Only in this mode does the router look at apps at all.
+- Mode, app list and hold time can be changed at any time, without interrupting a running sound. Going
+  from `always` to `on-demand` while the device is idle stops the output after the hold time. A new
+  hold time also applies to one that is running, counted from its beginning.
 
 ### 5.7 C API
 
@@ -422,13 +440,17 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
 - Opaque handles, plain C types, no exceptions across the boundary. Structs that may grow start
   with their size: the library fills in as much as the caller's version has, and refuses a
   configuration larger than its own.
-- `vspk_router_create` takes a copy of the configuration (output, mode, margin, gain, callbacks),
+- `vspk_router_create` takes a copy of the configuration (output, mode, app list, hold time, margin,
+  gain, callbacks),
   `_start` attaches, starts the output, waits up to 2 s until it plays and only then publishes the
   rates and the latency. If the output does not play by then, `_start` still succeeds, and the
-  configuration is published as soon as it plays. If `_start` fails the router is stopped. `_stop`
+  configuration is published as soon as it plays. If the output is not wanted (5.6), `_start` does
+  not start it: it publishes what the output has, and returns in the state `idle`. If `_start` fails the router is stopped. `_stop`
   leaves the virtual device configured, `_destroy` ends all callbacks.
-- `vspk_router_set_output` works at any time, `_set_processor` only while stopped. The modes other
-  than `always` are refused as unsupported until M5.
+- `vspk_router_set_output`, `_set_mode` (with the app list) and `_set_hold` work at any time,
+  `_set_processor` only while stopped. In idle, `_set_output` publishes the new output's rates and
+  latency without starting it. An app list may be empty: `apps` is then the same as `on-demand`. An
+  empty bundle identifier is an error. In the other modes the list is ignored.
 - `vspk_router_get_status` gives a snapshot. Events (status once a second, state changes, starts of
   sounds, rebuilt outputs, errors) and the final two channels, if asked for, arrive through
   callbacks on a serial queue of the library's own. They may call the router's functions, except
@@ -441,7 +463,8 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
 
 One serial queue owns the router's state: the public functions, the broker's events and the
 one-second loop run on it. A second one makes every call into the audio system and sends the results
-back; the first never waits for it. `_start`, `_stop` and `_set_output` wait on the caller's thread
+back; the first never waits for it. Launch Services are asked for the running apps on a third.
+`_start`, `_stop` and `_set_output` wait on the caller's thread
 until both have done their part. The render callback shares with it only the renderer and the recording
 queue, which change only while no callback can run. The library ensures this itself, with a count
 of running callbacks, because the audio system does not promise it.

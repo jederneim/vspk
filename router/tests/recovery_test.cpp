@@ -53,49 +53,6 @@ private:
     std::uint64_t ended_ = now();
 };
 
-// That the router's loop goes on: status() answers at once, the clock request stays fresh and
-// status events come every second.
-class Liveness {
-public:
-    explicit Liveness(Rig &rig) : rig_(rig) { rig_.driver->clear_clock(); }
-
-    void watch(double seconds) {
-        const std::uint64_t begun = now();
-        while (seconds_since(begun) < seconds) look();
-    }
-    void look() {
-        const std::uint64_t asked = now();
-        (void)rig_.router->status();
-        slowest_ = std::max(slowest_, seconds_since(asked));
-        usleep(5000);
-    }
-    void check_status() const { CHECK(slowest_ < 0.5); }
-    void check(bool with_clock = true) {
-        check_status();
-        std::vector<std::uint64_t> times = {begun_};
-        {
-            const std::lock_guard guard(rig_.log.lock);
-            for (const Event &e : rig_.log.events)
-                if (e.type == VSPK_ROUTER_EVENT_STATUS && e.at > begun_) times.push_back(e.at);
-        }
-        times.push_back(now());
-        for (std::size_t i = 1; i < times.size(); i++)
-            CHECK(static_cast<double>(times[i] - times[i - 1]) / ticks_per_second() < 2.5);
-        const double seconds = seconds_since(begun_);
-        CHECK(static_cast<double>(times.size() - 2) > seconds - 2.5);
-        CHECK(static_cast<double>(times.size() - 2) < seconds + 2.5);
-        if (!with_clock) return;
-        const Driver::Clock clock = rig_.driver->clock();
-        CHECK(clock.valid && clock.max_age < 2.5);
-        CHECK(clock.refreshes > seconds - 2.5);
-    }
-
-private:
-    Rig &rig_;
-    const std::uint64_t begun_ = now();
-    double slowest_ = 0;
-};
-
 void start_with_sound(Rig &rig) {
     CHECK(rig.router->start() == VSPK_OK);
     CHECK(rig.runs());
@@ -113,12 +70,6 @@ double error_after(Rig &rig, std::uint64_t since) {
 }
 
 int errors(Rig &rig) { return rig.log.count(VSPK_ROUTER_EVENT_ERROR); }
-
-template <typename Change>
-void locked(Rig &rig, Change change) {
-    const std::lock_guard guard(rig.world->lock);
-    change(*rig.world);
-}
 
 // ---- The router goes
 
@@ -612,21 +563,6 @@ void client_asks_during_a_rebuild() {
     CHECK(rig.router->status().sample_rate == 44100 && world.rates_asked().size() == 1);
 }
 
-class FakeOffsets final : public vspk::OffsetStore {
-public:
-    using Offsets = std::map<std::pair<std::string, std::uint32_t>, double>;
-    explicit FakeOffsets(Offsets offsets) : offsets_(std::move(offsets)) {}
-    std::optional<double> load(const std::string &uid, std::uint32_t rate) noexcept override {
-        const auto found = offsets_.find({uid, rate});
-        if (found == offsets_.end()) return std::nullopt;
-        return found->second;
-    }
-    void save(const std::string &, std::uint32_t, double) noexcept override {}
-
-private:
-    const Offsets offsets_;
-};
-
 void loads_offsets() {
     Rig rig(true, true,
             std::make_unique<FakeOffsets>(FakeOffsets::Offsets{{{"a", 48000}, 120},
@@ -952,27 +888,6 @@ void audio_hangs_at_the_stop() {
 }
 
 // ---- Another output is chosen meanwhile
-
-// A call from a thread of its own.
-class Call {
-public:
-    explicit Call(std::function<vspk_result()> call)
-        : thread_([this, call = std::move(call)] {
-              result_ = call();
-              returned_ = true;
-          }) {}
-    ~Call() { if (thread_.joinable()) thread_.join(); }
-    bool returned() const { return returned_; }
-    vspk_result result() {
-        EVENTUALLY(returned_);
-        return result_;
-    }
-
-private:
-    std::atomic<bool> returned_{false};
-    std::atomic<vspk_result> result_{VSPK_OK};
-    std::thread thread_;
-};
 
 // The answer about the old output, which is missing, is not taken for one about the new one.
 void switches_from_a_missing_output() {
@@ -1396,7 +1311,8 @@ int run_router(const char *service) {
     options.margin_frames = kMargin;
     options.service = service;
     vspk::Router router(std::move(options), std::make_unique<FakeAudio>(world),
-                        std::make_unique<FakePower>(world), nullptr);
+                        std::make_unique<FakePower>(world),
+                        std::make_unique<FakeApps>(world), nullptr);
     CHECK(router.start() == VSPK_OK);
     char byte;
     while (read(STDIN_FILENO, &byte, 1) > 0) continue;

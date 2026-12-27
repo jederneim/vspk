@@ -60,6 +60,7 @@ const char *state_name(vspk_state state) {
     case VSPK_STATE_STARTING: return "starting";
     case VSPK_STATE_RUNNING: return "running";
     case VSPK_STATE_MISSING: return "missing";
+    case VSPK_STATE_IDLE: return "idle";
     }
     return "?";
 }
@@ -88,6 +89,7 @@ std::string stats_line(const vspk_event &event) {
     add("event", json_string(event_name(event.type)));
     add("time", json_number(s.seconds, 3));
     if (*event.message) add("message", json_string(event.message));
+    add("mode", json_string(mode_name(s.mode)));
     add("state", json_string(state_name(s.state)));
     add("attached", flag(s.attached));
     add("playing", flag(s.playing));
@@ -116,10 +118,21 @@ std::string stats_line(const vspk_event &event) {
 void Check::add(const vspk_event &event) {
     const vspk_status &s = *event.status;
     if (s.state == VSPK_STATE_RUNNING) played_ = true;
+    // Off on purpose. After that the output may take a moment to start.
+    if (s.state == VSPK_STATE_IDLE) {
+        played_ = false;
+        idled_ = true;
+        starting_ = 0;
+    } else if (s.state == VSPK_STATE_STARTING) {
+        if (event.type == VSPK_ROUTER_EVENT_STATUS) starting_++;
+    } else {
+        starting_ = 0;
+    }
     if (trouble_.empty()) {
         if (event.type == VSPK_ROUTER_EVENT_ERROR) trouble_ = event.message;
         // The state is "stopped" only at the end.
-        else if (played_ && s.state != VSPK_STATE_RUNNING && s.state != VSPK_STATE_STOPPED)
+        else if ((played_ && s.state != VSPK_STATE_RUNNING && s.state != VSPK_STATE_STOPPED) ||
+                 (idled_ && (s.state == VSPK_STATE_MISSING || starting_ > kMaxStarting)))
             trouble_ = std::string("the output was ") + state_name(s.state);
     }
     if (event.type != VSPK_ROUTER_EVENT_STATUS || !std::isfinite(s.latency_frames) ||
@@ -134,7 +147,7 @@ void Check::add(const vspk_event &event) {
 std::string Check::failures(const vspk_status &last) const {
     std::string text;
     const auto fail = [&text](const std::string &what) { text += what + "\n"; };
-    if (last.callbacks == 0) fail("the output never played");
+    if (last.callbacks == 0 && !idled_) fail("the output never played");
     if (!trouble_.empty()) fail(trouble_);
     if (last.late_frames) fail(std::to_string(last.late_frames) + " late frames");
     if (last.lost_frames) fail(std::to_string(last.lost_frames) + " lost frames");
