@@ -114,10 +114,9 @@ Not specified yet; each needs its own spec first.
   login.
 - **Installer and uninstaller**: Developer ID signing, notarization, the release requirement for
   routers, upgrades between protocol versions.
-- **System sound device** (undecided): a second virtual device that never cuts off the beginning
-  but gives no latency guarantee, by letting the start delay become latency. Useful only if
-  `on-demand` is a common choice and its losses are audible in alert sounds. M5 measured 4-125 ms, depending on
-  the output, and recommends against the device (FINDINGS F-88 and after); the user decides.
+
+Withdrawn: a second virtual device for system sounds, which would never cut off the beginning but
+give no latency guarantee (FINDINGS R-9).
 
 ## Working in sessions
 

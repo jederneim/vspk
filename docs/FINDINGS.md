@@ -473,22 +473,20 @@ controller, not by the scheduled wake. The router stopped its output before the 
 running, idle and running again. The next sound was complete in `always` and `apps` (-14.8 and +4.7
 frames off target) and lost 75 ms in `on-demand` (+0.8 frames).
 
-**Recommendation: no separate device for system sounds in Phase 2.** (From F-88; not a listening test.)
+**Decision (2026-12-27): no separate device for system sounds, and `on-demand` is the default mode.**
 
-- What is lost is the attack, and the loss is the same for a short alert as for music. 4-14 ms (HDMI, VM, built-in
-  within 20 s) is unlikely to be noticed. 65-125 ms (USB DAC, built-in after a pause) is a noticeable part of
-  an alert, and a click or key sound may vanish altogether.
-- Nobody has to accept that loss: `always`, the default, loses nothing and lets the Mac sleep (F-78), and
-  `apps` protects the apps that matter. Only `on-demand`, and unlisted apps in `apps`, are affected, and
-  there only the first sound after the hold time.
-- Alerts are stereo and gain nothing from virtual speakers. macOS can already play them on another device
-  than everything else (Sound settings, "Play sound effects through"). Chosen there, the physical output plays
-  them without the router, which then skips nothing. It does not cover apps that play their
-  notification sounds as ordinary audio, and it was not measured here.
-- A second device would need its own ring, configuration and rendering without a fixed latency, for that remainder.
-
-If alerts should go through the virtual speakers after all, a longer hold time is the first thing to
-try; the second device stays possible later, since nothing in Phase 1 stands in its way.
+- The losses of F-88 depend on the output, so four outputs without a problem prove nothing about
+  others. The device is dropped because system sounds are not important enough for it (R-9), not because
+  the loss is known to be small everywhere.
+- What is lost is the attack, and as much of a short alert as of music. 4-14 ms is unlikely to be
+  noticed. 65-125 ms is a noticeable part of an alert, and a click or key sound may vanish altogether. This is
+  an estimate, not a listening test.
+- Only the first sound after the hold time is affected. Because some outputs may lose too much, `always`
+  and `apps` remain: `always` loses nothing and lets the Mac sleep (F-78, F-90), and `apps` protects the
+  apps that matter. A longer hold time also helps.
+- macOS can play alerts on another device than everything else (Sound settings, "Play sound
+  effects through"). With the physical output chosen there, the router is not involved. It does not cover
+  apps that play their notification sounds as ordinary audio, and it was not measured here.
 
 ## Microphone permission
 
@@ -512,6 +510,7 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 | R-6 | Hiding the device while the output is unplugged | Clients do not survive a removal (F-33), and state tracking is complex. |
 | R-7 | Resampling in the router | Not needed with slaving and rate following (F-13, F-35). |
 | R-8 | A root daemon as the router | Works and survives logout, but a root process doing audio is a poor fit for a per-user app, and it cannot follow apps in the user's session. |
+| R-9 | A second virtual device for system sounds, where the start delay becomes latency | Needs its own ring, configuration and rendering without a fixed latency, for sounds that are not important enough and gain nothing from virtual speakers. |
 
 ## Not tested
 

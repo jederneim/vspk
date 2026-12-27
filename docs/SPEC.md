@@ -19,8 +19,8 @@ Phase 1 delivers:
 - the router CLI, mainly for automated tests.
 
 Phase 1 renders with a plain downmix. Out of scope until Phase 2: binaural DSP, the menu bar
-app, an installer and uninstaller, and possibly a second virtual device for system sounds
-([ROADMAP.md](ROADMAP.md)). Also out of scope: capture of other apps' audio, more than one
+app, an installer and uninstaller ([ROADMAP.md](ROADMAP.md)). Also out of scope: a separate
+virtual device for system sounds, capture of other apps' audio, more than one
 router at a time, following the system's default output.
 
 Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
@@ -609,5 +609,6 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   change as little as 13 frames were left once (F-42), though at least 266 in later measurements (F-82).
   M6 tests load.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
-  has to start the output: 4-14 ms on some outputs, 65-125 ms on others (F-88). The recommendation there
-  is not to build a separate device for system sounds; the decision is open.
+  has to start the output: 4-14 ms on some outputs, 65-125 ms on others (F-88), and
+  possibly more on outputs that were not measured. This is accepted, for system sounds too: there will
+  be no separate device for them. Where it matters, `always` or `apps` avoids it.
