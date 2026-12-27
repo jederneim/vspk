@@ -310,6 +310,8 @@ void test_check_with_idle() {
     CHECK(passes({kIdle, kBriefly, kRunning, kEnd}));
     CHECK(passes({kIdle, kStarting, kRunning, kEnd}));  // a second may end while it starts
     CHECK(passes({kRunning, kIdle, kEnd}));
+    CHECK(passes({kStarting, kRunning, kEnd}));
+    CHECK(!passes({kStarting, kStarting, kStarting, kRunning, kEnd}));
     CHECK(passes({kIdle, kBriefly, kRunning, kIdle, kBriefly, kRunning, kIdle, kEnd}));
 
     // Idle excuses nothing else, neither before nor after it.

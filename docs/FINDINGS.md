@@ -497,6 +497,26 @@ at once, while another went on seeing 512. So neither apps nor Audio MIDI Setup 
 and trying other sizes needs an option of the router. The range was 14-4096 frames on the USB DAC and the built-in
 output (Mac) and 15-4096 on the virtual sound device (VM).
 
+**F-92 What a review of the whole router and driver found**, by reading and simulation. Fixed:
+
+- The smoothed line of the output's time stamps was kept in whole ticks. What was rounded off at every
+  callback added up until the smoothing took back as much: with 24 MHz ticks (Apple silicon), a rate that is
+  not a whole number of ticks per callback, and a calculation of the same steps, 0.9 frames at 48 kHz and 512
+  frames, 7.5 at 64 frames, 15 at 192 kHz and 512. Starts were off by that much. The earlier measurements could not
+  show it: the VM's output has no offset, and the Mac's ticks are 1 ns.
+- The end of a sound was cut off, without being counted, when the next one began before it had been played,
+  that is within the latency of about 28 ms. This includes every restart of IO by the HAL (F-52).
+- An output that takes more than 3 s to start and shows another latency once it is open was rebuilt for ever.
+- After a rebuild of the output, a time line left by a driver that had crashed could count for a moment.
+- Small ones: a report that could not be read reset the clock correction; the last event of a run had the
+  time 0; `--check` passed when a rate change had ended the recording or the output began late.
+
+Not fixed, because rare, harmless or unproven: a broker that answers late can hold up the router's loop for some
+seconds; a listener that could not be added is not tried again (the look once a second stands in for it); a
+client's rate request made in the moment in which a router attaches is lost; if a future macOS passes process ID 0
+when it restores a rate (F-51), the driver would take that for an app's request; a mono output probably plays the left
+channel only.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

@@ -32,6 +32,10 @@ void RingReader::configure(const Config &config) {
         // To count what is missed if the same sound goes on.
         placed_start_ = old.placed_start_;
         position_ = old.position_;
+        // And to tell a replaced driver's time line.
+        owner_ = old.owner_;
+        known_start_ = old.known_start_;
+        stale_start_ = old.stale_start_;
     }
     config_ = config;
     nominal_ticks_per_frame_ =
@@ -71,6 +75,8 @@ void RingReader::update_time_line() VSPK_REALTIME {
         return;
     }
     if (client != owner_) {
+        has_tail_ = false;  // the new driver's positions begin elsewhere
+        placed_ = false;
         // Until the new driver has reset its fields, they are those of the old one.
         stale_start_ = known_start_;
         owner_ = client;
@@ -120,16 +126,41 @@ void RingReader::place(std::uint64_t host) VSPK_REALTIME {
     placed_start_ = time_line_.start;
     placement_++;
     implausible_ = 0;
+    least_ahead_ = kNothingRead;
 
     if (again) {
         counters_.missed += written_between(old_position, position);
         return;
     }
     spare_frames_ = spare;
-    least_ahead_ = kNothingRead;
     const std::uint64_t begin = vspk_load_u64(&s->positions.write_begin);
     const std::uint64_t oldest = begin > VSPK_RING_FRAMES ? begin - VSPK_RING_FRAMES : 0;
     counters_.skipped += written_between(std::max(oldest, start_position_), position);
+}
+
+// The sound that is placed gives way to a new one. What it still has to play goes on as before, until the
+// new one begins.
+void RingReader::keep_tail(std::int64_t skipped) VSPK_REALTIME {
+    // Not begun itself: what was kept for it still holds, and its own frames go.
+    if (distance(position_, start_position_) < 0) {
+        tail_position_ += static_cast<std::uint64_t>(skipped);
+        return;
+    }
+    tail_position_ = position_ + static_cast<std::uint64_t>(skipped);
+    tail_end_ = time_line_.start_position;
+    has_tail_ = true;
+}
+
+std::uint32_t RingReader::read_tail(float *dst, std::uint32_t frames) VSPK_REALTIME {
+    const std::int64_t left = has_tail_ ? distance(tail_end_, tail_position_) : 0;
+    if (left <= 0 || left > static_cast<std::int64_t>(VSPK_RING_FRAMES)) {
+        has_tail_ = false;
+        return 0;
+    }
+    const auto count = static_cast<std::uint32_t>(std::min<std::int64_t>(left, frames));
+    counters_.lost += vspk_ring_read(config_.shared, tail_position_, dst, count).lost;
+    tail_position_ += count;
+    return count;
 }
 
 void RingReader::measure(std::uint64_t host) VSPK_REALTIME {
@@ -145,6 +176,7 @@ void RingReader::begin(const OutputTime &time, double output_ticks_per_frame) VS
     if (!config_.shared) return;
     update_time_line();
     const bool can_play = has_time_line_ && usable(time_line_);
+    const bool was_placed = placed_;
     if (!can_play || placed_start_ != time_line_.start) placed_ = false;
 
     const bool exact = plausible(output_ticks_per_frame);
@@ -152,6 +184,13 @@ void RingReader::begin(const OutputTime &time, double output_ticks_per_frame) VS
                                    : can_play ? time_line_.host_ticks_per_frame
                                               : nominal_ticks_per_frame_;
     const OutputLine::Result output = line_.update(time, ticks_per_frame, exact);
+    if (!can_play || output.step == OutputLine::Step::kBroken) {
+        has_tail_ = false;
+    } else if (was_placed && !placed_) {
+        keep_tail(output.skipped);
+    } else if (has_tail_) {
+        tail_position_ += static_cast<std::uint64_t>(output.skipped);
+    }
     if (!can_play || !line_.known()) return;
 
     if (!placed_ || output.step == OutputLine::Step::kBroken) {
@@ -181,7 +220,9 @@ void RingReader::read(float *dst, std::uint32_t frames) VSPK_REALTIME {
         silent = static_cast<std::uint32_t>(std::clamp<std::int64_t>(ahead, 0, frames));
         position_ += silent;
     }
-    std::memset(dst, 0, std::size_t{silent} * VSPK_CHANNELS * sizeof *dst);
+    const std::uint32_t tail = placed_ && silent > 0 ? read_tail(dst, silent) : 0;
+    std::memset(dst + std::size_t{tail} * VSPK_CHANNELS, 0,
+                std::size_t{silent - tail} * VSPK_CHANNELS * sizeof *dst);
     if (silent == frames) return;
 
     const vspk_shared *s = config_.shared;

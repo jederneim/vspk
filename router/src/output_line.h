@@ -57,6 +57,9 @@ private:
     std::int64_t next_sample_ = 0;
     std::int64_t sample_ = 0;  // a point on the smoothed line
     std::uint64_t host_ = 0;
+    // The rest of a tick, 0 to 1. Without it the line creeps away from the truth, since what is rounded
+    // off at every callback can be more than the smoothing takes back.
+    double fraction_ = 0;
     std::uint32_t count_ = 0;  // time stamps in the line, up to a limit
     int deviations_ = 0;       // time stamps in a row that contradict it
 };

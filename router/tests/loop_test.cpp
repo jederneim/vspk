@@ -19,7 +19,7 @@ void check_clean(const vspk::RenderReport &r) {
 }
 
 // Output running: every start is on target and complete.
-void test_starts() {
+void test_starts(double ppm) {
     for (const std::uint32_t rate : {44100u, 48000u, 192000u}) {
         for (const std::uint32_t buffer : {32u, 128u, 512u, 2048u, 4096u}) {
             Options options;
@@ -28,7 +28,12 @@ void test_starts() {
             // The client's cycles must fit into the margin.
             options.client_buffer = 128;
             options.wake_jitter = 0.0005;
-            Simulation s(options);
+            // Known, and not a whole number of ticks per callback: nothing may add up.
+            options.output_ppm = ppm;
+            sim::MemoryStore store;
+            store.offsets[{"device", rate}] = ppm;
+            Simulation s(options, &store);
+            s.run(ppm == 0 ? 0 : 20);
             for (int i = 0; i < 20; i++) {
                 s.run(0.05 + 0.0137 * i);
                 s.clear();
@@ -303,7 +308,9 @@ void test_open_loop() {
 }  // namespace
 
 int main() {
-    test_starts();
+    test_starts(0);
+    test_starts(38);
+    test_starts(-20);
     test_starts_with_jitter();
     test_starts_with_wander(true);
     test_starts_with_wander(false);

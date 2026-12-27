@@ -131,9 +131,9 @@ void Check::add(const vspk_event &event) {
     }
     if (trouble_.empty()) {
         if (event.type == VSPK_ROUTER_EVENT_ERROR) trouble_ = event.message;
-        // The state is "stopped" only at the end.
+        // The state is "stopped" at the end and in a sleep; the output's restart after that counts.
         else if ((played_ && s.state != VSPK_STATE_RUNNING && s.state != VSPK_STATE_STOPPED) ||
-                 (idled_ && (s.state == VSPK_STATE_MISSING || starting_ > kMaxStarting)))
+                 (idled_ && s.state == VSPK_STATE_MISSING) || starting_ > kMaxStarting)
             trouble_ = std::string("the output was ") + state_name(s.state);
     }
     if (event.type != VSPK_ROUTER_EVENT_STATUS || !std::isfinite(s.latency_frames) ||

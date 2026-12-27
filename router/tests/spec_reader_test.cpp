@@ -615,11 +615,18 @@ void test_new_start_while_playing(Via via, bool io_stops) {
     rig.callbacks(100);
     if (io_stops) rig.driver.stop();
     const std::size_t from = rig.heard.size();
+    const auto written = static_cast<std::uint32_t>(rig.driver.written());
     rig.start(0, 0.3);
     rig.callbacks(100);
-    // Silence before its first frame: the rest of the old sound is not heard.
-    const std::size_t sound = rig.first_sound(from);
-    CHECK(rig.heard[sound].id == 1 && rig.heard[sound].tag == 2);
+    // Before its first frame the old sound goes on, as far as it was written, and then silence.
+    std::size_t sound = from;
+    while (rig.heard[sound].tag != 2) {
+        const Heard &h = rig.heard[sound];
+        const std::uint32_t next = rig.heard[from - 1].id + static_cast<std::uint32_t>(sound - from) + 1;
+        CHECK(h.id == (next <= written ? next : 0));
+        sound++;
+    }
+    CHECK(rig.heard[from].id != 0 && rig.heard[sound].id == 1);
     rig.check_contiguous(sound);
     rig.check_on_target(sound);
     CHECK(rig.spare() == static_cast<std::int64_t>(sound - from));
@@ -627,6 +634,31 @@ void test_new_start_while_playing(Via via, bool io_stops) {
     CHECK(rig.placed_start() == rig.driver.t.start);
     const ReaderCounters c = rig.counters();
     CHECK(c.late == 0 && c.lost == 0 && c.missed == 0);
+}
+
+// The second of two new sounds comes while the end of the first is still played: that is not repeated and
+// nothing of the sound in between, which had not begun yet, is heard.
+void test_two_new_starts(Via via) {
+    Rig rig(via, kMhz24, 48000, 512);
+    rig.start();
+    rig.callbacks(100);
+    rig.driver.stop();
+    const std::size_t from = rig.heard.size();
+    const auto written = static_cast<std::uint32_t>(rig.driver.written());
+    rig.start(0, 0.3);
+    rig.callback();
+    rig.driver.stop();
+    rig.start(0, 0.3);
+    rig.callbacks(100);
+    std::size_t sound = from;
+    while (rig.heard[sound].tag != 3) {
+        const std::uint32_t next = rig.heard[from - 1].id + static_cast<std::uint32_t>(sound - from) + 1;
+        CHECK(rig.heard[sound].tag != 2 && rig.heard[sound].id == (next <= written ? next : 0));
+        sound++;
+    }
+    rig.check_contiguous(sound);
+    rig.check_on_target(sound);
+    rig.check_no_counts();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -884,7 +916,8 @@ void test_jitter_at_the_start() {
         const std::size_t from = rig.heard.size();
         rig.start(0, random.unit());
         jittered(15);
-        const std::size_t sound = rig.first_sound(from);
+        std::size_t sound = from;  // after the end of the last one
+        while (sound < rig.heard.size() && rig.heard[sound].tag != rig.driver.tag()) sound++;
         CHECK(sound < rig.heard.size() && rig.heard[sound].id == 1);
         rig.check_contiguous(sound);
         const double error = rig.heard[sound].latency - rig.target;
@@ -959,7 +992,7 @@ void test_no_driver(Via via) {
 }
 
 // "Left behind by a driver that has been replaced": silent although the record is still there.
-void test_replaced_driver(Via via, bool gap_between, bool clears) {
+void test_replaced_driver(Via via, bool gap_between, bool clears, bool rebuilt = false) {
     Rig rig(via, kMhz24, 48000, 512);
     rig.start();
     rig.callbacks(100);
@@ -974,6 +1007,7 @@ void test_replaced_driver(Via via, bool gap_between, bool clears) {
         rig.driver.list(0);
         rig.callbacks(10);
     }
+    if (rebuilt) rig.configure();  // no callback before the new driver is there
     const std::uint64_t client = vspk_client_pack(777, 2);
     rig.driver.list(client);
     rig.callbacks(20);
@@ -1293,6 +1327,7 @@ int main() {
         test_end_is_left(via);
         test_new_start_while_playing(via, true);
         test_new_start_while_playing(via, false);
+        test_two_new_starts(via);
         test_late_and_tail(via, 1u << 30);
         test_lost(via);
         test_output_skips(via, 0);
@@ -1307,6 +1342,8 @@ int main() {
         test_no_driver(via);
         for (const bool gap : {false, true})
             for (const bool clears : {false, true}) test_replaced_driver(via, gap, clears);
+        test_replaced_driver(via, true, true, true);
+        test_replaced_driver(via, false, false, true);
     }
     test_late_and_tail(Via::kReader, 100);
     test_late_start_with_padding();

@@ -22,7 +22,7 @@ class Check {
 public:
     // The largest deviation of a one-second mean from the target.
     static constexpr double kMaxLatencyError = 0.001;  // seconds
-    // How long an output may start after it was idle.
+    // How long an output may start, at the beginning or after it was idle.
     static constexpr int kMaxStarting = 2;  // seconds
 
     void add(const vspk_event &event);

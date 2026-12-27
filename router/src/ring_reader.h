@@ -31,6 +31,9 @@ struct ReaderCounters {
 // - again, when the latency stays implausible.
 // A sound of which nothing is left to play is not placed.
 //
+// If a sound starts so soon after the last one that the end of that has not been played yet, the end is
+// still played, in the time before the new sound's first frame.
+//
 // Everything but configure() is called from the render callback.
 class RingReader {
 public:
@@ -65,13 +68,13 @@ public:
     // callback that could place it. Negative if frames were already due.
     std::int64_t spare_frames() const VSPK_REALTIME { return spare_frames_; }
 
-    // Whether a sound is placed and the virtual device runs IO.
-    bool playing() const VSPK_REALTIME { return placed_ && io_running_; }
-
     // In the sound placed last: how many frames beyond the callback's last one were already written, in
     // the callback that had the fewest; negative if frames were late. Empty before its first cycle.
     static constexpr std::int64_t kNothingRead = INT64_MAX;
     std::int64_t least_ahead_frames() const VSPK_REALTIME { return least_ahead_; }
+
+    // Whether a sound is placed and the virtual device runs IO.
+    bool playing() const VSPK_REALTIME { return placed_ && io_running_; }
 
     // Whether there is a driver whose fields count.
     bool has_driver() const VSPK_REALTIME { return has_driver_; }
@@ -85,6 +88,8 @@ private:
     bool usable(const vspk_timeline &t) const VSPK_REALTIME;
     bool plausible(double ticks_per_frame) const VSPK_REALTIME;
     void place(std::uint64_t host) VSPK_REALTIME;
+    void keep_tail(std::int64_t skipped) VSPK_REALTIME;
+    std::uint32_t read_tail(float *dst, std::uint32_t frames) VSPK_REALTIME;
     void measure(std::uint64_t host) VSPK_REALTIME;
     std::uint64_t written_between(std::uint64_t from, std::uint64_t to) const VSPK_REALTIME;
 
@@ -105,8 +110,12 @@ private:
     std::uint64_t position_ = 0;  // ring position of the next frame; before the start: silence
     std::uint64_t start_position_ = 0;
     std::uint64_t placed_start_ = 0;
+    bool has_tail_ = false;  // the end of an earlier sound, which goes on until this one begins
+    std::uint64_t tail_position_ = 0;
+    std::uint64_t tail_end_ = 0;
     std::uint64_t placement_ = 0;
     std::int64_t spare_frames_ = 0;
+    std::int64_t least_ahead_ = kNothingRead;
 
     // Output
     OutputLine line_;
@@ -115,7 +124,6 @@ private:
     double latency_ = 0;
 
     ReaderCounters counters_;
-    std::int64_t least_ahead_ = kNothingRead;
 };
 
 }  // namespace vspk

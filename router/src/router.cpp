@@ -223,7 +223,7 @@ vspk_result Router::set_processor(std::unique_ptr<Processor> processor) {
 vspk_status Router::status() {
     __block vspk_status status;
     dispatch_sync(control_, ^{
-      renderer_.load_report(&report_);
+      read_report();
       status = current_status();
     });
     return status;
@@ -299,6 +299,7 @@ void Router::fail_start(vspk_result result) {
 void Router::stop_now() {
     if (starting_ && start_result_ == VSPK_OK) start_result_ = VSPK_ERROR_STATE;
     running_ = false;
+    ran_seconds_ = host_seconds(started_at_, host_now());
     if (timer_) end_timer(timer_);
     watch_apps();
     step();
@@ -335,6 +336,7 @@ void Router::begin_set_output(const std::string &uid, const Waiter &waiter) {
                 return;
             }
             old_uid_ = std::exchange(output_uid_, uid);
+            asked_rate_ = 0;  // of the old one
             known_ = false;
             if (idle_ && link_.shared()) {
                 switching_ = waiter;
@@ -388,6 +390,11 @@ void Router::attach_again() {
         return;
     }
     last_error_.clear();
+    // Otherwise the new output's states say it.
+    if (idle_ || state_ == VSPK_STATE_MISSING) {
+        publish_status();
+        emit(VSPK_ROUTER_EVENT_STATE, state_name(state_));
+    }
     idle_ = false;  // publishes the configuration again
     if (phase_ == Phase::kClosed) {
         restart_reason_ = "attached to the broker again";
@@ -586,7 +593,7 @@ bool Router::adopt(const OutputDevice &device, const OutputTiming &timing) {
     memory_ = link_.memory();
     renderer_.configure({memory_->get(), host_ticks_per_second(), device_.rate, target_, 4096,
                          &processor()});
-    renderer_.load_report(&report_);  // without what was measured against the old target
+    read_report();  // without what was measured against the old target
     reported_ = target_ + processor().latency_frames() + timing_.latency;
     clock_.configure(device_.uid, device_.rate, target_);
     update_clock();  // the virtual device can start with the right clock
@@ -601,7 +608,7 @@ void Router::started(bool ok) {
         return;
     }
     // The start may have taken long (F-24).
-    seen_callbacks_at_ = host_now();
+    seen_callbacks_at_ = opened_at_ = host_now();
     step();
     if (phase_ != Phase::kOpen) return;
     await_callback(opens_);
@@ -612,7 +619,7 @@ void Router::started(bool ok) {
 // Looks more often than once a second until the output plays.
 void Router::await_callback(std::uint64_t number) {
     if (number != opens_ || phase_ != Phase::kOpen) return;
-    renderer_.load_report(&report_);
+    read_report();
     if (report_.callbacks != seen_callbacks_) {
         update_report();
     } else if (host_seconds(seen_callbacks_at_, host_now()) < kFirstCallbackSeconds) {
@@ -637,7 +644,7 @@ void Router::close() {
 // There is no callback any more.
 void Router::closed() {
     phase_ = Phase::kClosed;
-    renderer_.load_report(&report_);
+    read_report();
     if (recording_) {
         recording_lost_ += recording_->lost();
         recording_.reset();
@@ -958,6 +965,7 @@ void Router::finish_idle_change(vspk_result result) {
         known_ = false;
         set_state(VSPK_STATE_MISSING);
     } else {
+        set_state(VSPK_STATE_IDLE);  // nothing is starting
         report_error(vspk_result_string(result));
     }
 }
@@ -1055,8 +1063,11 @@ void Router::check_stall() {
         renew("the output had stopped to play");
 }
 
+// Without success the last report still holds.
+void Router::read_report() { report_is_new_ = renderer_.load_report(&report_); }
+
 void Router::update_report() {
-    renderer_.load_report(&report_);
+    read_report();
     if (report_.callbacks == seen_callbacks_) {
         // The last look may have been only a moment ago.
         if (state_ != VSPK_STATE_MISSING &&
@@ -1081,7 +1092,8 @@ void Router::update_report() {
 void Router::update_clock() {
     if (device_.rate == 0) return;
     const std::uint64_t now = host_now();
-    clock_status_ = clock_.update(report_, now);
+    // An old report would look like an output that has stopped, which ends the correction.
+    if (report_is_new_) clock_status_ = clock_.update(report_, now);
     renderer_.set_output_rate(clock_status_.output_ticks_per_frame);
     if (vspk_shared *const shared = link_.shared())
         vspk_clock_request_store(shared, clock_status_.ticks_per_frame, now);
@@ -1107,7 +1119,7 @@ vspk_status Router::current_status() const {
     s.mode = mode_;
     s.attached = link_.shared() != nullptr;
     s.playing = phase_ == Phase::kOpen && report_.playing != 0;
-    s.seconds = running_ ? host_seconds(started_at_, host_now()) : 0;
+    s.seconds = running_ ? host_seconds(started_at_, host_now()) : ran_seconds_;
     s.sample_rate = device_.rate;
     s.buffer_frames = timing_.buffer_frames;
     s.target_latency_frames = target_;
@@ -1129,6 +1141,7 @@ vspk_status Router::current_status() const {
     s.clipped_samples = report_.clipped_samples;
     s.output_restarts = restarts_;
     s.recording_lost_frames = recording_lost_ + (recording_ ? recording_->lost() : 0);
+    s.least_ahead_frames = report_.least_ahead_frames;
     return s;
 }
 
@@ -1141,7 +1154,6 @@ void Router::set_state(vspk_state state) {
 
 // Once, however often it is tried again.
 void Router::report_error(const std::string &message) {
-    s.least_ahead_frames = report_.least_ahead_frames;
     if (message == last_error_) return;
     last_error_ = message;
     emit(VSPK_ROUTER_EVENT_ERROR, message);

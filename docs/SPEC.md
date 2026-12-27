@@ -1,8 +1,6 @@
 # Specification
 
-Status: Phase 1. Items marked **(verify)** are design decisions without a measurement behind
-them yet; the milestone that implements them must test them. F- and R-numbers refer to
-[FINDINGS.md](FINDINGS.md).
+Status: Phase 1, implemented. F- and R-numbers refer to [FINDINGS.md](FINDINGS.md).
 
 ## 1. Purpose and scope
 
@@ -132,9 +130,10 @@ back to launchd when the broker dies.
   `GetZeroTimeStamp` publishes the running time line as a new start in the new memory (3.4). An
   audible gap is acceptable; staying silent is not.
 - If no broker answers, the driver retries once a second. The device keeps working and its audio
-  is dropped. Until there is new memory the old one stays in use.
+  is dropped. Until there is new memory the old one stays in use, unless the broker still runs: it
+  would hand out the same memory again, which must not have two writers.
 - A client's rate request that the router has not read is lost with the old memory; the device
-  then simply keeps its rate.
+  then simply keeps its rate. The same holds for one made in the moment in which a router attaches.
 
 ### 3.3 Notifications
 
@@ -172,7 +171,8 @@ C++.
   times. If it fails, it goes on with its last record, or plays silence until the next callback
   if it has no valid one.
 - **One writer at a time**: `StartIO` writes the record when IO starts from idle, before the HAL
-  asks for time stamps. While IO runs, only `GetZeroTimeStamp` writes it. Concurrent calls take
+  asks for time stamps. While IO runs, only `GetZeroTimeStamp` writes it, or a configuration change that
+  the HAL performs meanwhile, which holds the same flags. Concurrent calls take
   a try-flag; a call that does not get it returns the last pair.
 - **Driver restart**: the memory outlives coreaudiod. On attach the driver resets all its fields
   before anything else, and start numbers begin at a value derived from the host time, so they
@@ -268,7 +268,7 @@ router plays it.
   offset again, so that the ring follows the driver's time line.
 - **Volume and mute**: a master volume of -96 to 0 dB and a mute control, so the volume keys
   work. The control's position p (0 to 1) stands for 60 log10(p) dB, that is, a gain of p³, and the
-  lowest position for silence. The driver publishes the linear gain and the mute state, and does
+  lowest position, like every one at or below -96 dB, for silence. The driver publishes the linear gain and the mute state, and does
   not change the audio itself. Both survive restarts through the plug-in host's storage
   (F-54).
 - Derived from Apple's NullAudio sample, reduced to what is needed: no input, data source,
@@ -322,6 +322,10 @@ already due are skipped (F-22). A router that joins a running sound places it in
 Latency measurements from before are discarded, and implausible ones rejected. The time line is
 never shifted to catch up, and nothing is trimmed (R-4).
 
+If a sound starts within `target` frames of the last one's end, or the HAL restarts IO (F-52), the end of
+the last sound has not been played yet. It goes on as before in the time before the new sound's first
+frame. Only what would overlap with the new sound is dropped.
+
 The placement ties ring positions to the output's sample time, not to the number of callbacks:
 
 - When the output skips time (its sample time jumps, and the host clock agrees within 5 ms), the
@@ -334,7 +338,7 @@ The placement ties ring positions to the output's sample time, not to the number
 - The placement uses the output's time stamps smoothed over 10 s, not that of a single callback:
   its jitter would otherwise stay in the latency for about a minute. The time stamps of a USB output
   also wander with a period of seconds (F-73). The filter goes on from one to the next with the
-  output's measured rate. As long as none is known, it takes the virtual device's and smooths over
+  output's rate, measured or saved (5.3). As long as none is known, it takes the virtual device's and smooths over
   1 s only. Right after the output has started or broken off there are no earlier ones to smooth
   with.
 - The sound is also placed again when three latencies in a row are implausible: not between 0 and
@@ -354,7 +358,8 @@ because the broker lists another client while the start number is still the same
   0 ppm (F-15). Offsets beyond 500 ppm are not used, since the driver would ignore the request. The
   estimate is saved when it becomes usable and then once a minute.
 - Correction: the measured latency, averaged over each second and smoothed over 10 s, is pulled
-  to the target with a 60 s time constant, by at most 50 ppm (F-17). In a second without a
+  to the target with a 60 s time constant, by at most 50 ppm (F-17). Offset and correction together
+  stay within 499.5 ppm, so that the driver accepts them. In a second without a
   measurement the correction stays. It returns to 0 when the sound is placed again, IO ends, or the
   output stops.
 - The request is refreshed every second for as long as the router runs, also while the output is
@@ -455,7 +460,8 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
   not start it: it publishes what the output has, and returns in the state `idle`. If `_start` fails the router is stopped. `_stop`
   leaves the virtual device configured, `_destroy` ends all callbacks.
 - `vspk_router_set_output`, `_set_mode` (with the app list) and `_set_hold` work at any time,
-  `_set_processor` only while stopped. In idle, `_set_output` publishes the new output's rates and
+  `_set_processor` only while stopped. While the output cannot run, because the Mac sleeps or there is no
+  broker, `_set_output` only checks that the device exists and is allowed. In idle, `_set_output` publishes the new output's rates and
   latency without starting it. An app list may be empty: `apps` is then the same as `on-demand`. An
   empty bundle identifier is an error. In the other modes the list is ignored.
 - `vspk_router_get_status` gives a snapshot. Events (status once a second, state changes, starts of
@@ -533,13 +539,13 @@ Options of `run`:
 | `--hold SECONDS` | Hold time of `on-demand` and `apps`, 0 to 86400, default 10 |
 | `--control PIPE` | Takes commands from an existing named pipe (`-` for standard input) while the router runs |
 | `--margin FRAMES` | Latency margin, default 256 |
+| `--buffer FRAMES` | IO buffer of the output, 14 to 16384, default as it is (usually 512); counts twice in the latency |
 | `--gain G` | Downmix gain, default 0.5 |
 | `--stats FILE` | JSON Lines: one record per second and one per event (`-` for stdout) |
 | `--record FILE.wav` | Also write the final two channels to a file |
 | `--duration SECONDS` | Stop by itself |
-| `--check` | At the end, fail on late, lost or missed frames, output restarts, gaps in the recording, errors, an output that never played or did not play all the time (except while idle and for up to 2 s of starting after that), or a one-second mean of the latency more than 1 ms off target. Frames skipped at a start are reported but do not fail it |
+| `--check` | At the end, fail on late, lost or missed frames, output restarts, gaps in the recording, errors, a recording that ended early, an output that never played or did not play all the time (except while idle and for up to 2 s of starting), or a one-second mean of the latency more than 1 ms off target. Frames skipped at a start are reported but do not fail it |
 
-| `--buffer FRAMES` | IO buffer of the output, 14 to 16384, default as it is (usually 512); counts twice in the latency |
 `--mode apps` needs at least one `--app`, and the other modes accept none.
 
 A command is a line: `mode always`, `mode on-demand`, `mode apps BUNDLE_ID...` or `hold SECONDS`. The
@@ -553,7 +559,8 @@ Every line of the statistics is an object with `event` and `time` (seconds since
 event's `message`, and the whole status: `mode`, `state` (`stopped`, `starting`, `running`, `missing`, `idle`), `attached`,
 `playing`, `rate`, `buffer`, `target`, `reported`, `latency` (mean of the last second, or null),
 `offset_ppm`, `offset_source` (`none`, `saved`, `measured`), `correction_ppm`, `callbacks`, `start`
-(the sound's number), `placements`, `spare`, and the counters `late`, `lost`, `missed`, `skipped`,
+(the sound's number), `placements`, `spare`, `ahead` (the fewest frames that were already written beyond those a callback
+needed, in the last sound, or null), and the counters `late`, `lost`, `missed`, `skipped`,
 `clipped`, `restarts`, `recording_lost`. `event` is `status` once a second, else `state`, `start`,
 `replaced`, `restart` or `error`. A start is noticed up to a second later; of two sounds that begin
 within a second only the last is reported.

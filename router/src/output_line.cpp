@@ -18,6 +18,7 @@ void OutputLine::configure(double sample_rate, double ticks_per_second) {
 void OutputLine::restart(std::int64_t sample, std::uint64_t host) VSPK_REALTIME {
     next_sample_ = sample_ = sample;
     host_ = host;
+    fraction_ = 0;
     count_ = 1;
     deviations_ = 0;
 }
@@ -34,9 +35,8 @@ OutputLine::Result OutputLine::update(const OutputTime &time, double ticks_per_f
     }
     const std::int64_t skipped = distance(sample, next_sample_);
     const auto frames = static_cast<double>(distance(sample, sample_));
-    const std::uint64_t expected =
-        host_ + static_cast<std::uint64_t>(vspk_round_i64(frames * ticks_per_frame));
-    const auto error = static_cast<double>(distance(time.host, expected));
+    const double step = frames * ticks_per_frame + fraction_;
+    const double error = static_cast<double>(distance(time.host, host_)) - step;
 
     if (skipped < 0 || std::fabs(error) > kBreakSeconds * ticks_per_second_) {
         if (skipped == 0 && ++deviations_ < kBreakCallbacks) return {Step::kNone, 0};
@@ -50,7 +50,10 @@ OutputLine::Result OutputLine::update(const OutputTime &time, double ticks_per_f
     const double weight =
         std::min(1.0, std::max(1.0 / count_, frames / (seconds * sample_rate_)));
     next_sample_ = sample_ = sample;
-    host_ = expected + static_cast<std::uint64_t>(vspk_round_i64(error * weight));
+    const double moved = step + error * weight;
+    const double whole = std::floor(moved);
+    host_ += static_cast<std::uint64_t>(vspk_round_i64(whole));
+    fraction_ = moved - whole;
     return {Step::kFollowed, skipped};
 }
 
@@ -60,7 +63,7 @@ void OutputLine::advance(std::uint32_t frames) VSPK_REALTIME {
 
 std::uint64_t OutputLine::host(double ticks_per_frame) const VSPK_REALTIME {
     const auto frames = static_cast<double>(distance(next_sample_, sample_));
-    return host_ + static_cast<std::uint64_t>(vspk_round_i64(frames * ticks_per_frame));
+    return host_ + static_cast<std::uint64_t>(vspk_round_i64(frames * ticks_per_frame + fraction_));
 }
 
 }  // namespace vspk

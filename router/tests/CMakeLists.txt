@@ -105,7 +105,7 @@ foreach(suffix IN ITEMS "" "-tsan")
   add_test(NAME router.modes_test${suffix}
     COMMAND modes_test${suffix} "$<TARGET_FILE:test_broker>")
   list(APPEND tests router.modes_test${suffix})
-  set_tests_properties(${tests} PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+  set_tests_properties(${tests} PROPERTIES TIMEOUT 180
     ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
 endforeach()
 add_test(NAME router.router_test-silent COMMAND router_test "$<TARGET_FILE:test_broker>" silent)

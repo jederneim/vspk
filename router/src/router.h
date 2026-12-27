@@ -148,6 +148,7 @@ private:
     void check_rate_request();
     void publish_config();
     void notify();
+    void read_report();
     void update_clock();
     void update_report();
     void publish_status();
@@ -180,6 +181,7 @@ private:
     bool closing_ = false;  // being destroyed
     std::uint64_t ticked_at_ = 0;
     std::uint64_t started_at_ = 0;
+    double ran_seconds_ = 0;  // how long, once it has stopped
     std::string output_uid_;
 
     Waiter starting_;
@@ -252,6 +254,7 @@ private:
     bool built_ = false;  // since start() or since it was idle
     std::string last_error_;
     RenderReport report_;
+    bool report_is_new_ = true;  // else it could not be read last time
     std::uint64_t seen_callbacks_ = 0;
     bool config_due_ = false;  // to be published when the output plays
     std::uint64_t seen_callbacks_at_ = 0;  // host time

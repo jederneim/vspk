@@ -58,6 +58,7 @@ struct Listener {
     WavWriter wav;
     bool recording = false;
     bool recording_failed = false;
+    bool recording_cut = false;
     Check check;
     vspk_status last{};
 
@@ -81,6 +82,7 @@ struct Listener {
         if (wav.rate() != 0 && wav.rate() != rate) {
             std::fputs("vspk: the rate has changed; the recording ends here\n", stderr);
             recording = false;
+            recording_cut = true;
         } else if (!wav.write(stereo, frames, 2, rate)) {
             std::fputs("vspk: cannot write the recording\n", stderr);
             recording = false;
@@ -144,9 +146,9 @@ int run_router(const RunOptions &options) {
     vspk_router_config_init(&config);
     config.output_uid = options.device.c_str();
     config.margin_frames = options.margin;
+    config.buffer_frames = options.buffer;
     config.gain = options.gain;
     config.mode = options.mode;
-    config.buffer_frames = options.buffer;
     config.hold_seconds = options.hold;
     std::vector<const char *> apps;
     for (const std::string &app : options.apps) apps.push_back(app.c_str());
@@ -190,7 +192,8 @@ int run_router(const RunOptions &options) {
         return cannot_open(options.record);
     if (listener.stats_failed) return kExitError;
     if (options.check) {
-        const std::string failures = listener.check.failures(s);
+        std::string failures = listener.check.failures(s);
+        if (listener.recording_cut) failures += "the recording ended before the run\n";
         std::fputs(failures.c_str(), stderr);
         if (!failures.empty()) return kExitCheckFailed;
     }

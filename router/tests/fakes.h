@@ -83,6 +83,7 @@ struct World {
     bool open_fails = false;
     bool start_fails = false;
     double start_delay = 0;  // before the first callback, seconds
+    double start_takes = 0;  // the call itself, seconds
     int opens = 0;
     int starts = 0;
     std::vector<std::uint64_t> open_times;
@@ -291,13 +292,15 @@ public:
     vspk::OutputTiming timing() const override { return timing_; }
     bool start() override {
         world_->wait_for_answer();
-        double delay;
+        double delay, takes;
         {
             const std::lock_guard guard(world_->lock);
             if (world_->start_fails) return false;
             world_->starts++;
             delay = world_->start_delay;
+            takes = world_->start_takes;
         }
+        if (takes > 0) sleep_seconds(takes);
         CHECK(!thread_.joinable());
         quit_ = false;
         thread_ = std::thread([this, delay] { run(delay); });

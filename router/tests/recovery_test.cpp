@@ -706,6 +706,19 @@ void timing_never_fits() {
     }
 }
 
+// The same with an output that takes longer to start than a timing takes to count as settled (F-89).
+void slow_and_never_fits() {
+    Rig rig;
+    World &world = *rig.world;
+    start_with_sound(rig);
+    locked(rig, [](World &w) { w.start_takes = 3.3; });
+    const int opens = world.open_count();
+    world.show_timing("a", {512, 73, 50});
+    sleep_seconds(9);
+    CHECK(world.open_count() == opens + 1);
+    CHECK(rig.runs());
+}
+
 void attempts_fail() {
     Rig rig;
     start_with_sound(rig);
@@ -1285,6 +1298,7 @@ const std::vector<List> kLists = {
                  {"running", running_stays_running},
                  {"attempts_fail", attempts_fail}}},
     {"changes", {{"timing_returns", timing_returns}, {"timing_never_fits", timing_never_fits}}},
+    {"changes", {{"slow_and_never_fits", slow_and_never_fits}}},
     {"changes", {{"listening", notices_by_listening}, {"looking", notices_by_looking}}},
     {"losses", {{"router_stops", router_stops}, {"router_crashes", router_crashes},
                 {"audio_restarts", audio_restarts}}},
