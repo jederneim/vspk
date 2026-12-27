@@ -1141,6 +1141,7 @@ void Router::set_state(vspk_state state) {
 
 // Once, however often it is tried again.
 void Router::report_error(const std::string &message) {
+    s.least_ahead_frames = report_.least_ahead_frames;
     if (message == last_error_) return;
     last_error_ = message;
     emit(VSPK_ROUTER_EVENT_ERROR, message);

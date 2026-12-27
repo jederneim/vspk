@@ -10,7 +10,9 @@ namespace vspk {
 // Plays through AUHAL. One thread at a time, as its listeners follow the devices.
 class CoreAudioSystem final : public AudioSystem {
 public:
-    CoreAudioSystem();
+    // buffer_frames: the IO buffer that this process wants on the device it looks for, as far as the
+    // device allows it; 0 leaves it as it is.
+    explicit CoreAudioSystem(std::uint32_t buffer_frames = 0);
     ~CoreAudioSystem() override;
     std::vector<OutputDevice> outputs() override;
     DeviceResult find(const std::string &uid, OutputDevice *out) override;
@@ -25,7 +27,13 @@ private:
     class Listeners;
     std::uint64_t epoch() const;
     void follow(std::uint32_t id);
+    void choose_buffer(std::uint32_t id);
 
+    const std::uint32_t buffer_frames_;
+    // The last device that was asked for them, and what it made of it: it is not asked again for that.
+    std::uint32_t asked_id_ = 0;
+    std::uint64_t asked_epoch_ = 0;
+    std::uint32_t given_frames_ = 0;
     std::unique_ptr<Listeners> listeners_;  // null before watch()
 };
 

@@ -126,6 +126,7 @@ void RingReader::place(std::uint64_t host) VSPK_REALTIME {
         return;
     }
     spare_frames_ = spare;
+    least_ahead_ = kNothingRead;
     const std::uint64_t begin = vspk_load_u64(&s->positions.write_begin);
     const std::uint64_t oldest = begin > VSPK_RING_FRAMES ? begin - VSPK_RING_FRAMES : 0;
     counters_.skipped += written_between(std::max(oldest, start_position_), position);
@@ -186,13 +187,15 @@ void RingReader::read(float *dst, std::uint32_t frames) VSPK_REALTIME {
     const vspk_shared *s = config_.shared;
     const std::uint32_t rest = frames - silent;
     // Before the read, so that a first cycle that comes meanwhile does not make padding late.
-    const bool begun =
-        distance(vspk_load_acquire_u64(&s->positions.write_end), start_position_) > 0;
+    const std::uint64_t end = vspk_load_acquire_u64(&s->positions.write_end);
+    const bool begun = distance(end, start_position_) > 0;
     const vspk_ring_read_result result =
         vspk_ring_read(s, position_, dst + std::size_t{silent} * VSPK_CHANNELS, rest);
     position_ += rest;
     counters_.lost += result.lost;
-    if (begun && io_running_) counters_.late += result.late;
+    if (!begun || !io_running_) return;
+    counters_.late += result.late;
+    least_ahead_ = std::min(least_ahead_, distance(end, position_));
 }
 
 }  // namespace vspk

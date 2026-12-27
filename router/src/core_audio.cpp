@@ -426,12 +426,29 @@ void CoreAudioSystem::follow(std::uint32_t id) {
     if (listeners_) listeners_->follow_output(id);
 }
 
-CoreAudioSystem::CoreAudioSystem() {
+CoreAudioSystem::CoreAudioSystem(std::uint32_t buffer_frames) : buffer_frames_(buffer_frames) {
     // By default the HAL waits for the main thread's run loop to handle its notifications, which a
     // host may not have. It would never see a device come or go then (macOS 12).
     const AudioObjectPropertyAddress a = address(kAudioHardwarePropertyRunLoop);
     const CFRunLoopRef none = nullptr;
     AudioObjectSetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, sizeof none, &none);
+}
+
+// Each process has its own buffer size for a device. It is lost when the audio system restarts.
+void CoreAudioSystem::choose_buffer(std::uint32_t id) {
+    if (buffer_frames_ == 0) return;
+    const AudioObjectPropertyAddress a = address(kAudioDevicePropertyBufferFrameSize);
+    const auto range = get<AudioValueRange>(id, address(kAudioDevicePropertyBufferFrameSizeRange));
+    if (!range || !(range->mMinimum <= range->mMaximum)) return;
+    const auto frames = static_cast<UInt32>(
+        std::clamp<double>(buffer_frames_, range->mMinimum, range->mMaximum));
+    const UInt32 current = get<UInt32>(id, a).value_or(0);
+    const bool asked = id == asked_id_ && epoch() == asked_epoch_ && current == given_frames_;
+    if (current == frames || asked) return;
+    AudioObjectSetPropertyData(id, &a, 0, nullptr, sizeof frames, &frames);
+    asked_id_ = id;
+    asked_epoch_ = epoch();
+    given_frames_ = get<UInt32>(id, a).value_or(0);
 }
 
 std::vector<OutputDevice> CoreAudioSystem::outputs() {
@@ -452,7 +469,9 @@ DeviceResult CoreAudioSystem::find(const std::string &uid, OutputDevice *out) {
     follow(id);
     if (id == kAudioObjectUnknown) return DeviceResult::kNotFound;
     const DeviceResult result = describe(id, out);
-    if (result == DeviceResult::kOk) out->epoch = now;
+    if (result != DeviceResult::kOk) return result;
+    choose_buffer(id);
+    out->epoch = now;
     return result;
 }
 
@@ -464,6 +483,7 @@ bool CoreAudioSystem::look(const std::string &uid, OutputLook *out) {
     if (l.id == kAudioObjectUnknown || !alive(l.id)) return false;
     // An aggregate can be changed while it is in use. No rate: find() has to decide again.
     l.rate = contains_virtual_speakers(l.id, uid, kMaxNesting) ? 0 : nominal_rate(l.id);
+    if (l.rate != 0) choose_buffer(l.id);
     l.timing = timing_of(l.id);
     *out = l;
     return true;

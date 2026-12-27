@@ -92,6 +92,8 @@ void test_run() {
     CHECK(apps.run.mode == VSPK_MODE_APPS);
     CHECK((apps.run.apps == Arguments{"com.example.one", "two"}));
     CHECK(run({"--margin", "0"}).run.margin == 0);
+    CHECK(defaults.run.buffer == 0 && run({"--buffer", "64"}).run.buffer == 64);
+    for (const char *buffer : {"0", "13", "16385", "64.5", "x"}) bad_run({"--buffer", buffer});
     CHECK(run({"--gain", "0"}).run.gain == 0 && run({"--gain", "16"}).run.gain == 16);
     // Options in any order, and a UID as Core Audio makes them.
     const std::string uid = "AppleUSBAudioEngine:Maker:Some DAC:00001:1";

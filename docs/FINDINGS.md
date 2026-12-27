@@ -488,6 +488,15 @@ frames off target) and lost 75 ms in `on-demand` (+0.8 frames).
   effects through"). With the physical output chosen there, the router is not involved. It does not cover
   apps that play their notification sounds as ordinary audio, and it was not measured here.
 
+## Acceptance
+
+From M6, December 2026.
+
+**F-91 The IO buffer size belongs to a process** (both). A process that set 128 frames on an output saw them
+at once, while another went on seeing 512. So neither apps nor Audio MIDI Setup change the router's buffer,
+and trying other sizes needs an option of the router. The range was 14-4096 frames on the USB DAC and the built-in
+output (Mac) and 15-4096 on the virtual sound device (VM).
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

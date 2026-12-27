@@ -113,6 +113,8 @@ typedef struct {
     uint64_t clipped_samples;
     uint64_t output_restarts;          // how often the output was built anew, for any reason
     uint64_t recording_lost_frames;    // not handed to on_audio, because it was too slow
+    int64_t least_ahead_frames;        // in the last sound: the fewest frames that were written
+                                       // beyond those a callback needed; INT64_MAX = none read yet
 } vspk_status;
 
 typedef enum {
@@ -151,6 +153,8 @@ typedef struct {
                                  // to end. Not used in VSPK_MODE_ALWAYS.
     const char *const *bundle_ids;  // for VSPK_MODE_APPS, else ignored
     size_t bundle_id_count;
+    uint32_t buffer_frames;      // of the output's IO in this process, as far as the output allows it;
+                                 // part of the latency twice. 0, the default, leaves it as it is.
 } vspk_router_config;
 
 #define VSPK_MAX_HOLD_SECONDS 86400

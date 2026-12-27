@@ -105,6 +105,7 @@ std::string stats_line(const vspk_event &event) {
     add("start", count(s.start_number));
     add("placements", count(s.placements));
     add("spare", std::to_string(s.spare_frames));
+    add("ahead", s.least_ahead_frames == INT64_MAX ? "null" : std::to_string(s.least_ahead_frames));
     add("late", count(s.late_frames));
     add("lost", count(s.lost_frames));
     add("missed", count(s.missed_frames));

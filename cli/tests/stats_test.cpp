@@ -94,6 +94,7 @@ vspk_status running() {
     s.start_number = 1234567890123456789;  // a double would round it
     s.placements = 3;
     s.spare_frames = -17;
+    s.least_ahead_frames = INT64_MAX;
     return s;
 }
 
@@ -165,7 +166,7 @@ void test_line() {
     CHECK(std::fabs(o.number("correction_ppm") + 1.25) < 0.01);
     CHECK(o["offset_source"] == "\"measured\"");
     CHECK(o["callbacks"] == "1171" && o["start"] == "1234567890123456789");
-    CHECK(o["placements"] == "3" && o["spare"] == "-17");
+    CHECK(o["placements"] == "3" && o["spare"] == "-17" && o["ahead"] == "null");
     CHECK(o["late"] == "1" && o["lost"] == "2" && o["missed"] == "3" && o["skipped"] == "4");
     CHECK(o["clipped"] == "5" && o["restarts"] == "6" && o["recording_lost"] == "7");
 

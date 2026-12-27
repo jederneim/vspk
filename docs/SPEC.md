@@ -285,7 +285,10 @@ router plays it.
 - While the chosen output is missing the router waits, and resumes when it returns. It never
   switches to another device by itself.
 - Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30), or
-  for 1.5 s right after system audio has become available again.
+  for 1.5 s after system audio has become available again, until the first callback.
+- Leaves the IO buffer of the output as it is, usually 512 frames, or asks for another size
+  (`buffer_frames`, `--buffer`), as far as the device allows it. The size holds only for the router's
+  process (F-91).
 - Every change of the output (another rate, ID or timing, a stall, a restarted audio system, new shared
   memory) leads to the same step: the output is built anew and the target computed again. An output
   that shows another timing whenever it is open, within 3 s of being built, is rebuilt only once for
@@ -536,6 +539,7 @@ Options of `run`:
 | `--duration SECONDS` | Stop by itself |
 | `--check` | At the end, fail on late, lost or missed frames, output restarts, gaps in the recording, errors, an output that never played or did not play all the time (except while idle and for up to 2 s of starting after that), or a one-second mean of the latency more than 1 ms off target. Frames skipped at a start are reported but do not fail it |
 
+| `--buffer FRAMES` | IO buffer of the output, 14 to 16384, default as it is (usually 512); counts twice in the latency |
 `--mode apps` needs at least one `--app`, and the other modes accept none.
 
 A command is a line: `mode always`, `mode on-demand`, `mode apps BUNDLE_ID...` or `hold SECONDS`. The

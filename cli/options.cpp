@@ -21,6 +21,8 @@ const char kUsage[] =
     "  --control PIPE       take commands from a named pipe (- = standard input), one per line:\n"
     "                       mode always, mode on-demand, mode apps BUNDLE_ID..., hold SECONDS\n"
     "  --margin FRAMES      latency margin, default 256\n"
+    "  --buffer FRAMES      IO buffer of the output, 14 to 16384, default as it is (usually 512);\n"
+    "                       twice this is part of the latency\n"
     "  --gain G             downmix gain, default 0.5\n"
     "  --stats FILE         JSON Lines: a record per second and per event (- = standard output)\n"
     "  --record FILE.wav    also write the final two channels to a file\n"
@@ -131,6 +133,10 @@ private:
                 if (!value(0, 16384, &v)) return std::nullopt;
                 if (v != std::floor(v)) return fail("--margin: not a whole number");
                 run.margin = static_cast<std::uint32_t>(v);
+            } else if (a == "--buffer") {
+                if (!value(14, 16384, &v)) return std::nullopt;
+                if (v != std::floor(v)) return fail("--buffer: not a whole number");
+                run.buffer = static_cast<std::uint32_t>(v);
             } else if (a == "--gain") {
                 if (!value(0, 16, &v)) return std::nullopt;
                 run.gain = static_cast<float>(v);

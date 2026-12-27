@@ -146,6 +146,7 @@ int run_router(const RunOptions &options) {
     config.margin_frames = options.margin;
     config.gain = options.gain;
     config.mode = options.mode;
+    config.buffer_frames = options.buffer;
     config.hold_seconds = options.hold;
     std::vector<const char *> apps;
     for (const std::string &app : options.apps) apps.push_back(app.c_str());

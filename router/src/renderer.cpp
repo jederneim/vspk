@@ -70,6 +70,7 @@ void Renderer::publish() VSPK_REALTIME {
     report_.placement = reader_.placement();
     report_.start = reader_.start();
     report_.spare_frames = reader_.spare_frames();
+    report_.least_ahead_frames = reader_.least_ahead_frames();
     report_.late_frames = counters.late;
     report_.lost_frames = counters.lost;
     report_.skipped_frames = counters.skipped;

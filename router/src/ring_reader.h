@@ -68,6 +68,11 @@ public:
     // Whether a sound is placed and the virtual device runs IO.
     bool playing() const VSPK_REALTIME { return placed_ && io_running_; }
 
+    // In the sound placed last: how many frames beyond the callback's last one were already written, in
+    // the callback that had the fewest; negative if frames were late. Empty before its first cycle.
+    static constexpr std::int64_t kNothingRead = INT64_MAX;
+    std::int64_t least_ahead_frames() const VSPK_REALTIME { return least_ahead_; }
+
     // Whether there is a driver whose fields count.
     bool has_driver() const VSPK_REALTIME { return has_driver_; }
 
@@ -110,6 +115,7 @@ private:
     double latency_ = 0;
 
     ReaderCounters counters_;
+    std::int64_t least_ahead_ = kNothingRead;
 };
 
 }  // namespace vspk

@@ -22,6 +22,7 @@ struct RenderReport {
     std::uint64_t placement = 0;
     std::uint64_t start = 0;
     std::int64_t spare_frames = 0;
+    std::int64_t least_ahead_frames = INT64_MAX;  // if there is none
 
     // Sum and number of the latencies measured since this placement, in frames.
     double latency_sum = 0;
@@ -36,6 +37,6 @@ struct RenderReport {
 
 inline constexpr std::size_t kRenderReportWords = sizeof(RenderReport) / sizeof(std::uint64_t);
 static_assert(std::is_trivially_copyable_v<RenderReport>);
-static_assert(sizeof(RenderReport) == 15 * sizeof(std::uint64_t), "no padding");
+static_assert(sizeof(RenderReport) == 16 * sizeof(std::uint64_t), "no padding");
 
 }  // namespace vspk
