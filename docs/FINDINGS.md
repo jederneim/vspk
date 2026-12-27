@@ -603,6 +603,9 @@ Nothing like it occurred on the Mac.
 | Idle sleep not prevented in any mode | met in all three (F-90) | cannot be tested |
 | Recovery within 5 s, without user action | met: at most 1.7 s; 0.5 s after a real sleep | met since F-97; before that a stalled output did not recover |
 
+Decision (28 December 2026): the two misses are accepted and the targets stay as they are. The VM's numbers are for
+information only, since it is known to behave oddly; a newer real Mac still has to be tested.
+
 **F-100 Listening check** (Mac, USB DAC, the user, 28 December 2026). In the mode `on-demand` the user reported no problem
 with: starts, stops and changes of track in ordinary apps; sounds in quick succession (alert sounds); volume and
 mute; files with 6 and 8 channels in QuickTime Player, where a voice names each channel; the speaker setup in Audio MIDI
@@ -622,6 +625,9 @@ energy in the first 19 ms and nothing audible after 70 ms, was played six times,
 
 So the DAC itself adds no noticeable loss to what the router counts. Other system sounds last longer and lose
 only their beginning: 11 of the 14 have more than 30 % of their energy after 70 ms.
+
+Decision (28 December 2026): `on-demand` stays the default. The device is meant for music and video, where system sounds
+are rather unwanted, and `apps` is there for whoever needs the beginning.
 
 **F-102 Unplugging the output** (Mac, USB DAC, by hand). The router waited and the virtual device stayed. After the DAC was
 plugged in again the router played at once, at the same rate, and the next sound was within 0.22 ms of the target, with no late or
