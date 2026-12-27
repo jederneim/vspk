@@ -50,7 +50,7 @@ main() {
     trap clean_up EXIT
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
-    start_router unplug || { fail "the router runs"; exit 1; }
+    start_router unplug --mode always || { fail "the router runs"; exit 1; }
     start sound "$TONE" --seconds 3000 --gain 0
     sleep 3
     echo "ready: unplug the output now"

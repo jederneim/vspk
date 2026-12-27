@@ -134,7 +134,7 @@ void vspk_router_config_init(vspk_router_config *config) {
     if (!config) return;
     *config = {};
     config->size = sizeof *config;
-    config->mode = VSPK_MODE_ALWAYS;
+    config->mode = VSPK_MODE_ON_DEMAND;
     config->margin_frames = vspk::kDefaultMarginFrames;
     config->gain = vspk::kDefaultDownmixGain;
     config->hold_seconds = vspk::kDefaultHoldSeconds;

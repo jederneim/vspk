@@ -52,7 +52,7 @@ check_commands() {
 }
 
 check_start() {
-    check "the router runs" start_router main --check || exit 1
+    check "the router runs" start_router main --mode always --check || exit 1
     routed_since=$(date +%s)
     check "Virtual Speakers appears" tone --wait-present 5
     sleep 0.5
@@ -117,7 +117,7 @@ hear() {
     local result=0
     start sound "$TONE" --seconds 7 --channels 8 --gain 0.02
     sleep 0.5
-    start_router "$1" --record "$TEMP/$1.wav" --duration 4 || result=1
+    start_router "$1" --mode always --record "$TEMP/$1.wav" --duration 4 || result=1
     if [ "$1" = levels ]; then
         vspk dump --seconds 1 "$TEMP/ring.wav" || result=1
         cp "$TEMP/out" "$TEMP/dump"
@@ -148,7 +148,7 @@ check_levels() {
 
 check_broker_death() {
     local sound
-    check "the router runs again, with the saved offset" start_router broker || return
+    check "the router runs again, with the saved offset" start_router broker --mode always || return
     check "  from the start" run grep -m 1 '"offset_source":"saved"' "$TEMP/broker.jsonl"
     start sound "$TONE" --seconds 12 --gain 0
     sound=$last

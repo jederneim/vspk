@@ -46,6 +46,7 @@ typedef enum {
     VSPK_MODE_ALWAYS = 0,     // while the router runs
     VSPK_MODE_ON_DEMAND = 1,  // while an app plays to Virtual Speakers, and for the hold time after it.
                               // The beginning of a sound that starts the output is cut off.
+                              // The default.
     VSPK_MODE_APPS = 2        // as always while one of the listed apps runs, else as on demand
 } vspk_mode;
 

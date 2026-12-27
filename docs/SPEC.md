@@ -397,6 +397,10 @@ counts clipped samples (F-11). A sample that is not a number becomes 0 and count
 | `on-demand` | from the start of IO on the virtual device until a hold time (default 10 s) after it ends | cut off by the output's start time, if the output was off (F-26) |
 | `apps` | as `always` while one of the listed apps runs, else as `on-demand` | complete for listed apps, once the output runs |
 
+The default is `on-demand`: the output runs only when it is needed, and only the first sound after a
+pause loses anything. How much depends on the output (F-88), and outputs that were not measured may
+lose more. `always` and `apps` are there for outputs and apps where that matters.
+
 - The output is **wanted** while the mode is `always`, while an app does IO on the virtual device, and,
   in the mode `apps`, while a listed app runs. When the last of these reasons ends, the output goes on
   for the hold time; a reason that comes meanwhile ends the hold time. This holds for every way a
@@ -521,7 +525,7 @@ Options of `run`:
 
 | Option | Meaning |
 |---|---|
-| `--mode always\|on-demand\|apps` | Operating mode, default `always` |
+| `--mode always\|on-demand\|apps` | Operating mode, default `on-demand` |
 | `--app BUNDLE_ID` | Repeatable; with `--mode apps` |
 | `--hold SECONDS` | Hold time of `on-demand` and `apps`, 0 to 86400, default 10 |
 | `--control PIPE` | Takes commands from an existing named pipe (`-` for standard input) while the router runs |

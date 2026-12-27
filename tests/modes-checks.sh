@@ -88,7 +88,7 @@ more_answers() { [ "$(grep -c "^$2: ok" "$TEMP/$name.err")" -gt "$1" ]; }
 
 check_demand() {
     local i ended took latency
-    begin demand --mode on-demand --check || return
+    begin demand --check || return  # on-demand is the default
     check "on-demand: starts idle" state_is idle
     check "  Virtual Speakers appears" tone --wait-present 5
     check "  the output is off" output_is_off
@@ -124,7 +124,7 @@ check_demand() {
 
 check_switch() {
     local latency
-    begin switch --check || return
+    begin switch --mode always --check || return
     latency=$(reported)
     mark
     sound

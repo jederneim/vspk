@@ -81,8 +81,9 @@ void test_run() {
     const Options all = run({"--mode", "always", "--margin", "128", "--gain", "0.25", "--stats", "-",
                              "--record", "out file.wav", "--duration", "1.5", "--check"});
     CHECK(all.run.margin == 128 && all.run.gain == 0.25f && all.run.stats == "-");
+    CHECK(all.run.mode == VSPK_MODE_ALWAYS);
     CHECK(all.run.record == "out file.wav" && all.run.duration == 1.5 && all.run.check);
-    CHECK(defaults.run.mode == VSPK_MODE_ALWAYS && defaults.run.apps.empty());
+    CHECK(defaults.run.mode == VSPK_MODE_ON_DEMAND && defaults.run.apps.empty());
     CHECK(defaults.run.hold == 10 && defaults.run.control.empty());
     CHECK(run({"--mode", "on-demand", "--hold", "0.5"}).run.mode == VSPK_MODE_ON_DEMAND);
     CHECK(run({"--mode", "on-demand", "--hold", "0.5"}).run.hold == 0.5);

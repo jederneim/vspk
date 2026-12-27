@@ -10,7 +10,7 @@ func check(_ condition: Bool, _ what: String, line: Int = #line) {
 var config = vspk_router_config()
 vspk_router_config_init(&config)
 check(config.size == MemoryLayout<vspk_router_config>.size, "size")
-check(config.mode == VSPK_MODE_ALWAYS && config.margin_frames == 256, "defaults")
+check(config.mode == VSPK_MODE_ON_DEMAND && config.margin_frames == 256, "defaults")
 config.on_event = { _, event in print(String(cString: event!.pointee.message)) }
 
 var router: OpaquePointer?

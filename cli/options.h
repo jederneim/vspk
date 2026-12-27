@@ -10,7 +10,7 @@
 
 struct RunOptions {
     std::string device;
-    vspk_mode mode = VSPK_MODE_ALWAYS;
+    vspk_mode mode = VSPK_MODE_ON_DEMAND;
     std::vector<std::string> apps;
     double hold = 10;
     std::string control;  // empty = none, - = standard input

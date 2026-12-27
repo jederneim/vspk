@@ -43,7 +43,7 @@ public:
         std::string output_uid;
         std::uint32_t margin_frames = 0;
         float gain = kDefaultDownmixGain;
-        vspk_mode mode = VSPK_MODE_ALWAYS;
+        vspk_mode mode = VSPK_MODE_ON_DEMAND;
         double hold_seconds = kDefaultHoldSeconds;
         std::vector<std::string> apps;  // bundle identifiers, for VSPK_MODE_APPS
         std::string service;  // of the broker

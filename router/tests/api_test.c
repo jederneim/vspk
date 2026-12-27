@@ -53,7 +53,7 @@ static void test_config(void) {
     vspk_router_config config;
     memset(&config, 0xAA, sizeof config);
     vspk_router_config_init(&config);
-    CHECK(config.size == sizeof config && config.mode == VSPK_MODE_ALWAYS);
+    CHECK(config.size == sizeof config && config.mode == VSPK_MODE_ON_DEMAND);
     CHECK(config.margin_frames == 256 && config.gain == 0.5f);
     CHECK(!config.output_uid && !config.offsets_path && !config.on_event && !config.on_audio);
     CHECK(!config.context && config.hold_seconds == 10);
@@ -142,7 +142,7 @@ static void test_status_size(vspk_router *router) {
     memset(&s, 0xAA, sizeof s);
     s.status.size = sizeof s.status;
     CHECK(vspk_router_get_status(router, &s.status) == VSPK_OK);
-    CHECK(s.status.state == VSPK_STATE_STOPPED && s.status.mode == VSPK_MODE_ALWAYS);
+    CHECK(s.status.state == VSPK_STATE_STOPPED && s.status.mode == VSPK_MODE_ON_DEMAND);
     CHECK(!s.status.attached && !s.status.playing && s.status.callbacks == 0);
     CHECK(s.status.start_number == 0 && s.status.output_restarts == 0);
     CHECK(s.status.recording_lost_frames == 0 && isnan(s.status.latency_frames));

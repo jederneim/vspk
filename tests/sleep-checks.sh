@@ -196,7 +196,7 @@ main() {
         devctl restore-power || fail "restore-power"
         exit $failed
     fi
-    start_router sleep || { fail "the router runs"; exit 1; }
+    start_router sleep --mode always || { fail "the router runs"; exit 1; }
     sleep 3
     [ "$only" = deep ] || check_dark
     [ "$only" = dark ] || check_deep

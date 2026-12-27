@@ -73,7 +73,7 @@ background_sound() {
 
 check_rates() {
     local i to from
-    start_router rates || { fail "the router runs"; return; }
+    start_router rates --mode always || { fail "the router runs"; return; }
     from=$(lines rates)
     for ((i = 0; i < 2 * rounds; i++)); do
         to=$other
@@ -101,7 +101,7 @@ check_rates() {
 }
 
 check_request() {
-    start_router request || { fail "the router runs"; return; }
+    start_router request --mode always || { fail "the router runs"; return; }
     local to
     for to in $other $rate; do
         mark request
@@ -123,7 +123,11 @@ check_removal() {
     local to
     wrap_output || { fail "wrap the output"; return; }
     output=$WRAPPED
-    start_router removal || { fail "the router runs on the wrapped output"; output=$real; return; }
+    start_router removal --mode always || {
+        fail "the router runs on the wrapped output"
+        output=$real
+        return
+    }
     for to in $rate $other; do
         background_sound 12
         unwrap_output || fail "remove the output"
@@ -154,7 +158,7 @@ check_removal() {
 }
 
 check_audio() {
-    start_router audio || { fail "the router runs"; return; }
+    start_router audio --mode always || { fail "the router runs"; return; }
     background_sound 3
     mark audio
     devctl restart-audio || fail "restart-audio"
@@ -167,7 +171,7 @@ check_audio() {
 }
 
 check_pause() {
-    start_router pause || { fail "the router runs"; return; }
+    start_router pause --mode always || { fail "the router runs"; return; }
     mark pause
     devctl pause-audio 9 || fail "pause-audio"
     since=$(now)
@@ -182,7 +186,7 @@ check_pause() {
 nominal_clock() { vspk status && awk -F= '/^clock_ppm/ { exit !($2 < 1 && $2 > -1) }' "$TEMP/out"; }
 check_router() {
     local pid
-    start_router killed || { fail "the router runs"; return; }
+    start_router killed --mode always || { fail "the router runs"; return; }
     background_sound 25
     vspk status
     pid=$(sed -n 's/^router_pid=//p' "$TEMP/out")
@@ -192,7 +196,7 @@ check_router() {
     sleep 4
     check "  the clock returns to nominal" eventually 12 nominal_clock
     since=$(now)
-    check "  a new router is admitted" start_router again
+    check "  a new router is admitted" start_router again --mode always
     check "  and joins the running sound" eventually 5 status_is "state=\"running\"" "io_running=true"
     check "  at once" eventually 3 run grep -m 1 '"playing":true' "$TEMP/again.jsonl"
     printf '     after %.1f s, including the start of its job\n' \
@@ -204,7 +208,7 @@ check_router() {
 }
 
 check_broker() {
-    start_router broker || { fail "the router runs"; return; }
+    start_router broker --mode always || { fail "the router runs"; return; }
     background_sound 7
     mark broker
     devctl restart-broker || fail "restart-broker"
@@ -217,7 +221,7 @@ check_broker() {
 
 refused_version() { exits 3 vspk status; }
 check_version() {
-    start_router version || { fail "the router runs"; return; }
+    start_router version --mode always || { fail "the router runs"; return; }
     cp "$STAGED_BROKER" "$TEMP/broker" || return
     cp "$TOOLS/vspk-broker-next" "$STAGED_BROKER"
     devctl install || fail "install a broker of another version"
