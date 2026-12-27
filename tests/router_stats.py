@@ -35,6 +35,7 @@ Prints what it found and exits 1 if that is not good enough. Needs only the stan
 """
 import argparse
 import json
+import math
 import sys
 import time
 
@@ -211,23 +212,34 @@ def follow(path, after, seconds):
 
 
 def wait_recovered(path, after, since, reason, playing, limit):
-    built = None
+    # What counts is when something happened, not when it is read here, which may be seconds later. A
+    # record cannot be read before it is written, so the smallest difference is the closest to the
+    # truth; the records that come live, once a second, make it exact.
+    offset = math.inf
+    built = done = None
     for record in follow(path, after, max(since + limit - time.time(), 0) + 5):
         if record is None:
             break
-        if record["event"] == "restart" and reason in record["message"]:
-            built = time.time() - since, record
-        if not built or record["state"] != "running" or playing and not record["playing"]:
-            continue
-        took = time.time() - since
-        # Without a sound the event itself says that the output plays.
-        took = took if playing else built[0]
-        print("%s: %.2f s, output %d Hz, target %d%s" % (
-            built[1]["message"], built[0], record["rate"], record["target"],
-            ", sound seen %.2f s" % took if playing else ""))
-        return int(built[0] > limit or took > limit + 1)  # the status comes once a second
-    print("not recovered: " + ("no sound" if built else "no restart of the output"))
-    return 1
+        now = time.time()
+        offset = min(offset, now - record["time"])
+        if not done:
+            if record["event"] == "restart" and reason in record["message"]:
+                built = record
+            if built and record["state"] == "running" and (record["playing"] or not playing):
+                # Without a sound the event itself says that the output plays.
+                done = record if playing else built
+                read_at = now
+        elif now - read_at > 0.1:  # this one came live
+            break
+    if not done:
+        print("not recovered: " + ("no sound" if built else "no restart of the output"))
+        return 1
+    built_after = built["time"] + offset - since
+    took = done["time"] + offset - since
+    print("%s: %.2f s, output %d Hz, target %d%s" % (
+        built["message"], built_after, done["rate"], done["target"],
+        ", sound seen %.2f s" % took if playing else ""))
+    return int(built_after > limit or took > limit + 1)  # the status comes once a second
 
 
 def wait_steady(path, seconds):
