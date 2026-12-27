@@ -11,6 +11,10 @@ target_link_libraries(vspk-tone PRIVATE "-framework AudioToolbox" "-framework Co
   "-framework CoreFoundation")
 vspk_sign(vspk-tone "${VSPK_BASE_ID}.test.tone")
 
+# An app for modes-live.sh.
+add_executable(vspk-testapp app.m)
+target_link_libraries(vspk-testapp PRIVATE "-framework AppKit")
+
 # A broker of another protocol version, for recovery-live.sh. It passes for the real one with devctl.
 add_executable(vspk-broker-next "${CMAKE_SOURCE_DIR}/broker/main.c"
   "${CMAKE_SOURCE_DIR}/broker/checker.c" "${CMAKE_SOURCE_DIR}/broker/policy.c"

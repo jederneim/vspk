@@ -5,6 +5,10 @@
     router_stats.py FILE starts COUNT [--wander N]  that many sounds started on target
     router_stats.py FILE latency SECONDS            the last sound: every one-second mean is within
                                                     1 ms of the target, over at least SECONDS
+    router_stats.py FILE cut-off COUNT [--complete] [--wander N]
+                                                    that many sounds started with the right latency;
+                                                    print how much of their beginning was skipped.
+                                                    With --complete that must be nothing
     router_stats.py FILE count EVENT                print how many such events there are
     router_stats.py FILE counters                   print the counters at the end
 
@@ -89,6 +93,36 @@ def judge_starts(records, wanted, wander):
               "%s" % (len(errors), last["target"], min(errors), max(errors), mean, min(spares),
                       max(spares), " ".join(map(str, spares))))
     return failed
+
+
+def judge_cut_off(records, wanted, complete, wander):
+    limit = wander or MAX_START_ERROR
+    failed = 0
+    all_sounds = sounds(records)
+    before = records[0]
+    skipped = before["skipped"]
+    texts, cuts = [], []
+    for start, measured in all_sounds:
+        cut = start["skipped"] - skipped
+        skipped = start["skipped"]
+        cuts.append(1000 * cut / start["rate"])
+        error = measured[0]["latency"] - measured[0]["target"] if measured else None
+        texts.append("%d frames (spare %d, %s off)" % (
+            cut, start["spare"], "?" if error is None else "%+.1f" % error))
+        failed = failed or error is None or abs(error) > limit or (complete and cut != 0)
+    last = records[-1]
+    for name in ("late", "lost", "missed", "restarts"):
+        if last[name] != before[name]:
+            print("%s: %d" % (name, last[name] - before[name]))
+            failed = 1
+    if len(all_sounds) != wanted:
+        print("%d sounds, not %d" % (len(all_sounds), wanted))
+        failed = 1
+    if cuts:
+        print("target %d, reported %d; skipped %.1f to %.1f ms, mean %.1f: %s" % (
+            last["target"], last["reported"], min(cuts), max(cuts), sum(cuts) / len(cuts),
+            ", ".join(texts)))
+    return int(failed)
 
 
 def judge_latency(records, seconds):
@@ -202,13 +236,14 @@ def judge_quiet(records, after, seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("file")
-    parser.add_argument("what", choices=["starts", "latency", "count", "counters", "recovered",
+    parser.add_argument("what", choices=["starts", "cut-off", "latency", "count", "counters", "recovered",
                                          "steady", "spare", "quiet"])
     parser.add_argument("value", nargs="?")
     parser.add_argument("seconds", nargs="?", type=float)
     parser.add_argument("--since", type=float)
     parser.add_argument("--reason", default="")
     parser.add_argument("--playing", action="store_true")
+    parser.add_argument("--complete", action="store_true")
     parser.add_argument("--limit", type=float, default=5)
     parser.add_argument("--wander", type=float, default=0)
     options = parser.parse_args()
@@ -223,6 +258,8 @@ def main():
         return 1
     if options.what == "starts":
         return judge_starts(records, int(options.value), options.wander)
+    if options.what == "cut-off":
+        return judge_cut_off(records, int(options.value), options.complete, options.wander)
     if options.what == "latency":
         return judge_latency(records, float(options.value))
     if options.what == "spare":

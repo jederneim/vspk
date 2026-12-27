@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BSL-1.0
 #
 # Installs the build on the test Mac (VSPK_REMOTE=user@host), puts the Mac into a dark wake and into
-# real sleep with the router running, and uninstalls again. Takes about four minutes. The Mac wakes
-# up by itself. File Sharing must be off there (docs/TESTING.md 4). Output in logs/.
+# real sleep with the router running, and uninstalls again. Takes about four minutes, or 13 with
+# "-- --only idle", which lets it fall asleep by itself in each mode. The Mac wakes up by itself. File
+# Sharing must be off there (docs/TESTING.md 4). Output in logs/.
 #
 #   tests/sleep-live.sh [--keep] [--no-install] [-- ARGUMENT...]
 #
@@ -28,13 +29,13 @@ while [ $# -gt 0 ]; do
 done
 remote() { "${SSH[@]}" "$VSPK_REMOTE" "$@"; }
 
-cmake --build "$BUILD_DIR" --target stage vspk-tone > /dev/null || exit 1
+cmake --build "$BUILD_DIR" --target stage vspk-tone vspk-testapp > /dev/null || exit 1
 mkdir -p "$ROOT/logs"
 log=$ROOT/logs/sleep-live-$(date +%Y%m%d-%H%M%S)
 failed=0
 [ -z "$install" ] || "$ROOT/tools/deploy.sh" --remote --no-build install || exit 1
 
-rsync -a --delete -e "${SSH[*]}" "$BUILD_DIR/tests/vspk-tone" \
+rsync -a --delete -e "${SSH[*]}" "$BUILD_DIR"/tests/{vspk-tone,vspk-testapp} \
     "$ROOT"/tests/{router_stats.py,checks-lib.sh,router-lib.sh,sleep-checks.sh} \
     "$VSPK_REMOTE:.vspk-tests/" || exit 1
 # As a job of its own: the connection may not survive the sleep.
@@ -45,9 +46,11 @@ bash .vspk-tests/sleep-checks.sh .vspk-tests$arguments > .vspk-tests/output 2>&1
 echo \$? > .vspk-tests/status
 launchctl remove $LABEL
 EOF
-echo "started on the test Mac; looking again in 200 s"
 # No connection meanwhile: it would keep the Mac from sleeping, or wake it.
-sleep 200
+pause=200
+[[ " $* " != *" idle "* ]] || pause=780
+echo "started on the test Mac; looking again in $pause s"
+sleep $pause
 for _ in {1..30}; do
     status=$(remote cat .vspk-tests/status 2> /dev/null) && break
     sleep 10

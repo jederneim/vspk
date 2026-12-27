@@ -5,20 +5,26 @@
 # both, with silent sounds. Needs devctl, the staging directory and somebody logged in at the
 # console; restores the power settings. Run by tests/sleep-live.sh as a job of its own.
 #
-#   sleep-checks.sh TOOLS [--output UID] [--asleep SECONDS] [--only dark|deep]
+#   sleep-checks.sh TOOLS [--output UID] [--asleep SECONDS] [--wander FRAMES]
+#                   [--only dark|deep|idle] [--modes MODE,...]
 #
-# --asleep is the time until the scheduled wake (default 70, at least 60).
+# --asleep is the time until the scheduled wake (default 70, at least 60). Without --only it does
+# dark and deep. "idle" waits until the Mac falls asleep by itself, once in each mode with the router
+# running, which takes about three minutes per mode; --modes selects from always, on-demand and apps.
+# --wander is as for router-checks.sh.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-output= asleep=70 only=
+output= asleep=70 only= wander=0 modes=always,on-demand,apps
 while [ $# -gt 1 ]; do
     case $1 in
     --output) output=$2 ;;
     --asleep) asleep=$2 ;;
     --only) only=$2 ;;
+    --wander) wander=$2 ;;
+    --modes) modes=$2 ;;
     *) usage ;;
     esac
     shift 2
@@ -107,8 +113,69 @@ check_deep() {
     devctl restore-power || fail "restore-power"
 }
 
+# The app for the mode "apps": one without a Dock icon.
+APP=$BASE.test.background
+start_app() {
+    local contents=$TEMP/background.app/Contents
+    mkdir -p "$contents/MacOS"
+    cp "$TOOLS/vspk-testapp" "$contents/MacOS/$APP"
+    cat > "$contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$APP</string>
+<key>CFBundleExecutable</key><string>$APP</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSBackgroundOnly</key><true/>
+</dict></plist>
+EOF
+    codesign --force --sign - "$TEMP/background.app" 2> /dev/null
+    run open -g "$TEMP/background.app"
+}
+state_is() { status_is "state=\"$1\""; }
+
+# In "always", and in "apps" with a listed app, the output runs all the time.
+check_idle() {
+    local mode=$1 begun state=running options=()
+    case $mode in
+    on-demand) state=idle ;;
+    apps) options=(--app "$APP"); start_app || fail "start an app" ;;
+    esac
+    start_router sleep --mode "$mode" --hold 2 ${options[@]+"${options[@]}"} || {
+        fail "the router runs"
+        return
+    }
+    check "$mode: the router is $state" eventually 5 state_is "$state"
+    begun=$(date '+%Y-%m-%d %H:%M:%S')
+    woken=$(wake_time)
+    devctl sleep-test 1 "$asleep" || { fail "sleep-test"; return; }
+    marked=$(lines)
+    kill "$awake"
+    wait "$awake" 2> /dev/null
+    # This wait stands still while the Mac sleeps.
+    check "  the Mac falls asleep by itself, and wakes up" eventually 400 awake_again
+    caffeinate -u -t 2
+    stay_awake
+    sleep 3
+    sleep_log "$begun"
+    check "  it was idle sleep" run grep -m 1 "Entering Sleep state due to 'Idle Sleep'" \
+        <(sleep_log "$begun")
+    check "  the output was stopped before" run grep -m 1 '"state":"stopped"' <(since_mark)
+    check "  the router is $state again" eventually 5 state_is "$state"
+    marked=$(lines)
+    tone --seconds 1.6 --gain 0 || fail "a sound"
+    sleep 1.1
+    since_mark > "$TEMP/part.stats"
+    options=()
+    [ $state = idle ] || options=(--complete)
+    check "  the next sound has the right latency" stats_say "$TEMP/part.stats" cut-off 1 \
+        --wander "$wander" ${options[@]+"${options[@]}"}
+    stop_router
+    cp "$TEMP/sleep.jsonl" "$TEMP/idle-$mode.jsonl"
+}
+
 clean_up() {
     stop_router
+    pkill -x -f ".*/MacOS/$APP"
     [ ! -e "/Library/Application Support/$BASE/devctl-power.txt" ] || devctl restore-power
     "$VSPK" unconfigure 2> /dev/null
     mkdir -p "$TOOLS/results"
@@ -124,6 +191,11 @@ main() {
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     if pgrep -x smbd > /dev/null; then fail "File Sharing is on; it can prevent sleep"; exit 1; fi
+    if [ "$only" = idle ]; then
+        for mode in ${modes//,/ }; do check_idle "$mode"; done
+        devctl restore-power || fail "restore-power"
+        exit $failed
+    fi
     start_router sleep || { fail "the router runs"; exit 1; }
     sleep 3
     [ "$only" = deep ] || check_dark

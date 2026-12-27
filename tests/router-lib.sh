@@ -62,7 +62,7 @@ start_router() {  # start_router NAME ARGUMENT...
         return 1
     }
 }
-running_once() { [ -f "$TEMP/$1.jsonl" ] && grep -q '"state":"running"' "$TEMP/$1.jsonl"; }
+running_once() { [ -f "$TEMP/$1.jsonl" ] && grep -qE '"state":"(running|idle)"' "$TEMP/$1.jsonl"; }
 job() { launchctl print "$DOMAIN/$LABEL" 2> /dev/null; }
 router_ended() { ! job | grep -q 'pid = '; }
 # Ends it with SIGTERM if it still runs. Sets $exit_code.

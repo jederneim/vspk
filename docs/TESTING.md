@@ -126,7 +126,8 @@ The router and the CLI have two kinds of tests:
 
 - `router/tests` tests the library in virtual time (`loop_test`, `spec_*`), part by part, and the
   whole router against a real broker under another service name and a simulated output
-  (`router_test`, and `recovery_test` for the events of SPEC 8, also under ThreadSanitizer); then the C API from C and from Swift. `cli/tests`
+  (`router_test`, `recovery_test` for the events of SPEC 8 and `modes_test` for SPEC 5.6, the last two
+  also under ThreadSanitizer); then the C API from C and from Swift. `cli/tests`
   tests the options, the statistics and the WAV files. None of them starts IO on a device.
 - `tests/router-live.sh` installs the build on both machines, runs `tests/router-checks.sh` on their
   default outputs and uninstalls again. Arguments after `--` go to the checks; `--output UID` chooses
@@ -161,6 +162,22 @@ Recovery (SPEC 8) has three live tests of its own:
 ```
 tests/recovery-live.sh --local -- --output AVIODevice --other 96000
 tests/recovery-live.sh --remote -- --rate 44100 --other 48000 --wander 20
+```
+
+The operating modes (SPEC 5.6) have one:
+
+- `tests/modes-live.sh` counts what is skipped when a sound starts the output, changes mode, app list
+  and hold time through `vspk run --control`, opens and quits apps with and without a Dock icon
+  (`vspk-testapp`, in bundles made on the spot), and does to an idle output what `recovery-live.sh`
+  does to a running one. The router runs as a LaunchAgent. It takes about four minutes. `--only pauses
+  --pauses 2,10,300` instead measures starts after the output has been off for so many seconds.
+- `tests/sleep-live.sh -- --only idle` lets the test Mac fall asleep by itself in each mode,
+  with the router running, and checks that the power log names idle sleep as the cause. It takes about
+  13 minutes, during which the Mac cannot be reached; `--modes` selects modes.
+
+```
+tests/modes-live.sh --local -- --output AVIODevice --other 96000
+tests/modes-live.sh --remote -- --rate 44100 --other 48000 --wander 20
 ```
 
 What no live test produces, because no device here does it: an output that refuses a rate, and a jump

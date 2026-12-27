@@ -47,10 +47,13 @@ end() { kill "$1" 2> /dev/null; finish "$1"; }
 
 default_output() { "$TONE" --default | sed 's/^default=//'; }
 
-# A Mac that is only reached over ssh would fall asleep, or not play at all.
+# A Mac that is only reached over ssh would fall asleep, or not play at all. Sets $awake, the process
+# that prevents it.
 stay_awake() {
     caffeinate -u -t 2
-    caffeinate -i -w $$ < /dev/null > /dev/null 2>&1 &
+    # The display too: an HDMI output does not start without it (F-89).
+    caffeinate -d -i -w $$ < /dev/null > /dev/null 2>&1 &
+    awake=$!
 }
 
 # Sets $default, which clean_up_checks restores.
