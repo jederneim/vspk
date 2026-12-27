@@ -103,6 +103,18 @@ void RingReader::place(std::uint64_t host) VSPK_REALTIME {
     if (!placed_) return;
 
     const bool again = placed_start_ == time_line_.start;
+    const vspk_shared *s = config_.shared;
+    // Nothing is left to play of a sound that has ended before the output got to it.
+    placed_ = io_running_ ||
+              distance(position, vspk_load_acquire_u64(&s->positions.write_end)) < 0;
+    if (!placed_) {
+        if (again) {
+            start_position_ = time_line_.start_position;
+            counters_.missed += written_between(old_position, position);
+            position_ = position;
+        }
+        return;
+    }
     position_ = position;
     start_position_ = time_line_.start_position;
     placed_start_ = time_line_.start;
@@ -114,12 +126,9 @@ void RingReader::place(std::uint64_t host) VSPK_REALTIME {
         return;
     }
     spare_frames_ = spare;
-    const vspk_shared *s = config_.shared;
     const std::uint64_t begin = vspk_load_u64(&s->positions.write_begin);
     const std::uint64_t oldest = begin > VSPK_RING_FRAMES ? begin - VSPK_RING_FRAMES : 0;
-    const std::uint64_t end = vspk_load_acquire_u64(&s->positions.write_end);
-    const bool over = !io_running_ && distance(position, end) >= 0;
-    if (!over) counters_.skipped += written_between(std::max(oldest, start_position_), position);
+    counters_.skipped += written_between(std::max(oldest, start_position_), position);
 }
 
 void RingReader::measure(std::uint64_t host) VSPK_REALTIME {

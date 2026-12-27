@@ -540,6 +540,74 @@ void test_already_finished(Via via) {
     rig.check_no_counts();
 }
 
+// "A sound of which nothing is left to play when the output gets to it is ignored: it is neither
+// placed nor counted nor reported." Here one that began and ended while no output ran, and one that
+// was played before the output was opened again.
+void test_ended_sound_is_ignored(Via via, bool heard_before) {
+    Rig rig(via, kMhz24, 48000, 512);
+    if (heard_before) {
+        rig.start();
+        rig.callbacks(50);
+        rig.driver.stop();
+        rig.callbacks(20);
+    } else {
+        rig.callbacks(5);
+        rig.start();
+        for (int i = 0; i < 20; i++) {  // less than a ring
+            rig.pass(0.010);
+            rig.driver.run(rig.wall());
+        }
+        rig.driver.stop();
+    }
+    const std::uint64_t placement = rig.placement();
+    const std::uint64_t start = rig.placed_start();
+    const std::int64_t spare = rig.spare();
+    CHECK(placement == (heard_before ? 1 : 0));
+    for (int i = 0; i < 2; i++) {
+        rig.pass(0.100);
+        rig.configure();
+        const std::size_t from = rig.heard.size();
+        rig.callbacks(50);
+        rig.check_silent(from);
+        rig.check_no_counts();
+        CHECK(rig.placement() == placement && rig.placed_start() == start);
+        CHECK(rig.spare() == spare && !rig.playing());
+    }
+
+    // The next one is a normal start.
+    const std::size_t from = rig.heard.size();
+    rig.start();
+    rig.callbacks(30);
+    const std::size_t sound = rig.first_sound(from);
+    CHECK(rig.heard[sound].id == 1);
+    rig.check_contiguous(sound);
+    rig.check_on_target(sound);
+    rig.check_no_counts();
+    CHECK(rig.placement() == placement + 1 && rig.placed_start() == rig.driver.t.start);
+}
+
+// The end of a sound that has stopped is played, as long as some of it is not yet due.
+void test_end_is_left(Via via) {
+    Rig rig(via, kMhz24, 48000, 512);
+    rig.start();
+    for (int i = 0; i < 20; i++) {
+        rig.pass(0.010);
+        rig.driver.run(rig.wall());
+    }
+    rig.driver.stop();
+    const std::uint64_t written = rig.driver.written();
+    rig.callbacks(20);
+    const std::uint64_t passed = rig.heard[0].id - 1;
+    CHECK(rig.heard[0].id > 1 && rig.heard[0].id <= written);
+    rig.check_on_target(0);
+    const auto left = static_cast<std::size_t>(written - passed);
+    for (std::size_t i = 0; i < left; i++) CHECK(rig.heard[i].id == passed + 1 + i);
+    rig.check_silent(left);
+    const ReaderCounters c = rig.counters();
+    CHECK(c.skipped == passed && c.late == 0 && c.lost == 0 && c.missed == 0);
+    CHECK(rig.placement() == 1 && rig.spare() == -static_cast<std::int64_t>(passed));
+}
+
 // "A new start number means the reader must place the sound again."
 void test_new_start_while_playing(Via via, bool io_stops) {
     Rig rig(via, kMhz24, 48000, 512);
@@ -1220,6 +1288,9 @@ int main() {
         test_join(via, 0.3);
         test_join(via, 5);
         test_already_finished(via);
+        test_ended_sound_is_ignored(via, false);
+        test_ended_sound_is_ignored(via, true);
+        test_end_is_left(via);
         test_new_start_while_playing(via, true);
         test_new_start_while_playing(via, false);
         test_late_and_tail(via, 1u << 30);

@@ -221,7 +221,8 @@ The reader asks for the positions it needs:
 - already overwritten: silence, counted as **lost frames**;
 - written, but due before the output could play them, at a start or when a router joins a
   running sound: skipped, counted as **skipped at start**, as far as the ring still holds them.
-  This is expected in `on-demand` (F-26). A sound that had already ended is not counted;
+  This is expected in `on-demand` (F-26). A sound of which nothing is left to play when the
+  output gets to it is ignored: it is neither placed nor counted nor reported;
 - written, but passed over because the output itself broke off or was rebuilt (5.2): counted as **missed
   frames**. The status in shared memory has no field for them; there they are part of the lost
   frames.

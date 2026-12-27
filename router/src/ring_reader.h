@@ -29,6 +29,7 @@ struct ReaderCounters {
 // - again, when the output's own time line broke: its callbacks stalled or its sample time
 //   restarted. What the output passed over in agreement with the host clock keeps the placement;
 // - again, when the latency stays implausible.
+// A sound of which nothing is left to play is not placed.
 //
 // Everything but configure() is called from the render callback.
 class RingReader {
