@@ -523,21 +523,26 @@ Options of `run`:
 |---|---|
 | `--mode always\|on-demand\|apps` | Operating mode, default `always` |
 | `--app BUNDLE_ID` | Repeatable; with `--mode apps` |
-| `--hold SECONDS` | Hold time of `on-demand`, default 10 |
+| `--hold SECONDS` | Hold time of `on-demand` and `apps`, 0 to 86400, default 10 |
+| `--control PIPE` | Takes commands from an existing named pipe (`-` for standard input) while the router runs |
 | `--margin FRAMES` | Latency margin, default 256 |
 | `--gain G` | Downmix gain, default 0.5 |
 | `--stats FILE` | JSON Lines: one record per second and one per event (`-` for stdout) |
 | `--record FILE.wav` | Also write the final two channels to a file |
 | `--duration SECONDS` | Stop by itself |
-| `--check` | At the end, fail on late, lost or missed frames, output restarts, gaps in the recording, errors, an output that never played or did not play all the time, or a one-second mean of the latency more than 1 ms off target. Frames skipped at a start are reported but do not fail it |
+| `--check` | At the end, fail on late, lost or missed frames, output restarts, gaps in the recording, errors, an output that never played or did not play all the time (except while idle and for up to 2 s of starting after that), or a one-second mean of the latency more than 1 ms off target. Frames skipped at a start are reported but do not fail it |
 
-`--mode` accepts only `always` until M5.
+`--mode apps` needs at least one `--app`, and the other modes accept none.
+
+A command is a line: `mode always`, `mode on-demand`, `mode apps BUNDLE_ID...` or `hold SECONDS`. The
+result, or that it is no command, goes to standard error. Several writers may use the pipe one after the
+other.
 
 Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is
 running, 5 device not found, 6 `--check` failed. SIGINT and SIGTERM stop cleanly.
 
 Every line of the statistics is an object with `event` and `time` (seconds since the start), an
-event's `message`, and the whole status: `state` (`stopped`, `starting`, `running`, `missing`), `attached`,
+event's `message`, and the whole status: `mode`, `state` (`stopped`, `starting`, `running`, `missing`, `idle`), `attached`,
 `playing`, `rate`, `buffer`, `target`, `reported`, `latency` (mean of the last second, or null),
 `offset_ppm`, `offset_source` (`none`, `saved`, `measured`), `correction_ppm`, `callbacks`, `start`
 (the sound's number), `placements`, `spare`, and the counters `late`, `lost`, `missed`, `skipped`,

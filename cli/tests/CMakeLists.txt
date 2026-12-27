@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: BSL-1.0
 function(vspk_cli_test name source)
   add_executable(${name} ${name}.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../${source}")
+  if(source STREQUAL options.cpp)
+    target_sources(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../control.cpp")
+  endif()
   target_include_directories(${name} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_SOURCE_DIR}/protocol/tests")
   target_compile_options(${name} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)

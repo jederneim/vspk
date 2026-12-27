@@ -6,8 +6,14 @@
 #include <string>
 #include <vector>
 
+#include "vspk/router.h"
+
 struct RunOptions {
     std::string device;
+    vspk_mode mode = VSPK_MODE_ALWAYS;
+    std::vector<std::string> apps;
+    double hold = 10;
+    std::string control;  // empty = none, - = standard input
     std::uint32_t margin = 256;
     float gain = 0.5f;
     std::string stats;   // empty = none, - = standard output

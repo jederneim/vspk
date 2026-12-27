@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "control.h"
+
 const char kUsage[] =
     "usage: vspk devices [--json]             list the outputs that a router can use\n"
     "       vspk run --device UID [options]   run the router until it is interrupted\n"
@@ -11,7 +13,13 @@ const char kUsage[] =
     "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
     "Options of run:\n"
-    "  --mode always        operating mode; on-demand and apps are not implemented yet\n"
+    "  --mode MODE          when the output runs: always (default), on-demand (while something\n"
+    "                       plays; cuts off the beginning of a sound), or apps (always while one\n"
+    "                       of the apps runs, else on demand)\n"
+    "  --app BUNDLE_ID      an app for --mode apps; repeatable\n"
+    "  --hold SECONDS       how long the output goes on after a sound, default 10\n"
+    "  --control PIPE       take commands from a named pipe (- = standard input), one per line:\n"
+    "                       mode always, mode on-demand, mode apps BUNDLE_ID..., hold SECONDS\n"
     "  --margin FRAMES      latency margin, default 256\n"
     "  --gain G             downmix gain, default 0.5\n"
     "  --stats FILE         JSON Lines: a record per second and per event (- = standard output)\n"
@@ -131,16 +139,24 @@ private:
                 run.duration = v;
             } else if (a == "--mode") {
                 if (!value(&text)) return std::nullopt;
-                if (text == "on-demand" || text == "apps")
-                    return fail("--mode " + text + " is not implemented yet; only always is");
-                if (text != "always") return fail("--mode: not a mode: " + text);
-            } else if (a == "--app" || a == "--hold") {
-                return fail(a + " belongs to a mode that is not implemented yet; only always is");
+                const std::optional<vspk_mode> mode = parse_mode(text);
+                if (!mode) return fail("--mode: not a mode: " + text);
+                run.mode = *mode;
+            } else if (a == "--app") {
+                if (!value(&text)) return std::nullopt;
+                run.apps.push_back(text);
+            } else if (a == "--hold") {
+                if (!value(0, VSPK_MAX_HOLD_SECONDS, &run.hold)) return std::nullopt;
+            } else if (a == "--control") {
+                if (!value(&run.control)) return std::nullopt;
             } else {
                 return unexpected();
             }
         }
         if (run.device.empty()) return fail("run needs --device; vspk devices lists them");
+        if (run.mode == VSPK_MODE_APPS && run.apps.empty()) return fail("--mode apps needs --app");
+        if (run.mode != VSPK_MODE_APPS && !run.apps.empty())
+            return fail("--app belongs to --mode apps");
         return options_;
     }
 

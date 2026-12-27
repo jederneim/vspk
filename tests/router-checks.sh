@@ -47,7 +47,7 @@ check_commands() {
     check "devices lists the output" run grep -qF "\"uid\":\"$output\"" <("$VSPK" devices --json)
     check "an unknown output: exit 5" exits 5 vspk run --device "no such device"
     check "Virtual Speakers as the output: exit 1" exits 1 vspk run --device "$VIRTUAL"
-    check "another mode: exit 2" exits 2 vspk run --device "$output" --mode apps
+    check "another mode: exit 2" exits 2 vspk run --device "$output" --mode sometimes
     check "nothing to record: exit 1" exits 1 vspk dump --seconds 0.1 "$TEMP/nothing.wav"
 }
 

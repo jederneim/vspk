@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSL-1.0
 #include "run.h"
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <signal.h>
 
 #include <cmath>
@@ -8,31 +10,42 @@
 #include <memory>
 #include <vector>
 
+#include "control.h"
 #include "exit_code.h"
 #include "stats.h"
 #include "vspk/router.h"
 #include "wav.h"
 
-Interrupt::Interrupt() : signalled_(dispatch_semaphore_create(0)) {
-    const dispatch_semaphore_t signalled = signalled_;
+namespace {
+
+double uptime() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) * 1e-9; }
+
+}  // namespace
+
+Interrupt::Interrupt() {
     for (const int number : {SIGINT, SIGTERM}) {
         signal(number, SIG_IGN);
         // Lives as long as the process.
         const dispatch_source_t source = dispatch_source_create(
             DISPATCH_SOURCE_TYPE_SIGNAL, static_cast<uintptr_t>(number), 0,
-            dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+            dispatch_get_main_queue());
+        // Runs inside wait().
         dispatch_source_set_event_handler(source, ^{
-          dispatch_semaphore_signal(signalled);
+          signalled_ = true;
+          CFRunLoopStop(CFRunLoopGetMain());
         });
         dispatch_resume(source);
     }
 }
 
 bool Interrupt::wait(double seconds) {
-    const dispatch_time_t limit =
-        seconds < 0 ? DISPATCH_TIME_FOREVER
-                    : dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC));
-    return dispatch_semaphore_wait(signalled_, limit) == 0;
+    const double end = uptime() + seconds;
+    while (!signalled_) {
+        const double left = seconds < 0 ? 1e9 : end - uptime();
+        if (left <= 0) break;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, false);
+    }
+    return signalled_;
 }
 
 namespace {
@@ -83,6 +96,22 @@ struct CloseMonitor {
     void operator()(vspk_monitor *monitor) const { vspk_monitor_close(monitor); }
 };
 
+void carry_out(vspk_router *router, const std::string &line) {
+    const std::optional<ControlCommand> command = parse_control(line);
+    if (!command) {
+        std::fprintf(stderr, "vspk: not a command: %s\n", line.c_str());
+        return;
+    }
+    vspk_result result = VSPK_OK;
+    if (command->hold) result = vspk_router_set_hold(router, *command->hold);
+    if (command->mode) {
+        std::vector<const char *> apps;
+        for (const std::string &app : command->apps) apps.push_back(app.c_str());
+        result = vspk_router_set_mode(router, *command->mode, apps.data(), apps.size());
+    }
+    std::fprintf(stderr, "%s: %s\n", line.c_str(), vspk_result_string(result));
+}
+
 int fail(vspk_result result) {
     std::fprintf(stderr, "vspk: %s\n", vspk_result_string(result));
     return exit_code(result);
@@ -116,6 +145,12 @@ int run_router(const RunOptions &options) {
     config.output_uid = options.device.c_str();
     config.margin_frames = options.margin;
     config.gain = options.gain;
+    config.mode = options.mode;
+    config.hold_seconds = options.hold;
+    std::vector<const char *> apps;
+    for (const std::string &app : options.apps) apps.push_back(app.c_str());
+    config.bundle_ids = apps.data();
+    config.bundle_id_count = apps.size();
     config.context = &listener;
     config.on_event = [](void *context, const vspk_event *event) {
         static_cast<Listener *>(context)->on_event(*event);
@@ -131,7 +166,17 @@ int run_router(const RunOptions &options) {
     if (const vspk_result result = vspk_router_start(router.get()); result != VSPK_OK)
         return fail(result);
 
-    interrupt.wait(options.duration.value_or(-1));
+    {
+        ControlReader control;
+        if (!options.control.empty() &&
+            !control.open(options.control, [&router](const std::string &line) {
+                carry_out(router.get(), line);
+            })) {
+            std::fprintf(stderr, "vspk: not a named pipe: %s\n", options.control.c_str());
+            return kExitError;
+        }
+        interrupt.wait(options.duration.value_or(-1));
+    }
     router.reset();
 
     const vspk_status &s = listener.last;

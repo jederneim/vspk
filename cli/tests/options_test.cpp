@@ -3,9 +3,17 @@
 // The command line (docs/SPEC.md 7).
 #include "options.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
 
 #include "check.h"
+#include "control.h"
 #include "exit_code.h"
 
 namespace {
@@ -59,7 +67,8 @@ void test_commands() {
     bad({"unconfigure", "now"});
     CHECK(std::string(kUsage).find("vspk") != std::string::npos);
     for (const char *word : {"devices", "run", "status", "dump", "unconfigure", "--device", "--mode",
-                             "--margin", "--gain", "--stats", "--record", "--duration", "--check"})
+                             "--app", "--hold", "--control", "--margin", "--gain", "--stats",
+                             "--record", "--duration", "--check"})
         CHECK(std::string(kUsage).find(word) != std::string::npos);
 }
 
@@ -73,6 +82,14 @@ void test_run() {
                              "--record", "out file.wav", "--duration", "1.5", "--check"});
     CHECK(all.run.margin == 128 && all.run.gain == 0.25f && all.run.stats == "-");
     CHECK(all.run.record == "out file.wav" && all.run.duration == 1.5 && all.run.check);
+    CHECK(defaults.run.mode == VSPK_MODE_ALWAYS && defaults.run.apps.empty());
+    CHECK(defaults.run.hold == 10 && defaults.run.control.empty());
+    CHECK(run({"--mode", "on-demand", "--hold", "0.5"}).run.mode == VSPK_MODE_ON_DEMAND);
+    CHECK(run({"--mode", "on-demand", "--hold", "0.5"}).run.hold == 0.5);
+    CHECK(run({"--hold", "0"}).run.hold == 0 && run({"--control", "-"}).run.control == "-");
+    const Options apps = run({"--app", "com.example.one", "--mode", "apps", "--app", "two"});
+    CHECK(apps.run.mode == VSPK_MODE_APPS);
+    CHECK((apps.run.apps == Arguments{"com.example.one", "two"}));
     CHECK(run({"--margin", "0"}).run.margin == 0);
     CHECK(run({"--gain", "0"}).run.gain == 0 && run({"--gain", "16"}).run.gain == 16);
     // Options in any order, and a UID as Core Audio makes them.
@@ -85,12 +102,15 @@ void test_run() {
     bad({"run", "--device"});
     bad({"run", "--device", ""});
     for (const char *option :
-         {"--mode", "--margin", "--gain", "--stats", "--record", "--duration"})
+         {"--mode", "--app", "--hold", "--control", "--margin", "--gain", "--stats", "--record",
+          "--duration"})
         bad_run({option});
-    // Until M5
-    bad_run({"--mode", "on-demand"});
-    bad_run({"--mode", "apps"});
     bad_run({"--mode", "sometimes"});
+    bad_run({"--mode", "apps"});
+    bad_run({"--app", "com.example.app"});
+    bad_run({"--mode", "on-demand", "--app", "com.example.app"});
+    for (const char *hold : {"-1", "x", "", "1s", "nan", "inf", "86401"})
+        bad_run({"--hold", hold});
     bad_run({"--json"});
     bad_run({"--unknown"});
     bad_run({"more"});
@@ -100,6 +120,58 @@ void test_run() {
         bad_run({"--gain", gain});
     for (const char *duration : {"-1", "x", "", "1s", "nan", "inf"})
         bad_run({"--duration", duration});
+}
+
+void test_control() {
+    const auto parsed = [](const std::string &line) {
+        const std::optional<ControlCommand> command = parse_control(line);
+        CHECK(command);
+        CHECK(command->mode.has_value() != command->hold.has_value());
+        return *command;
+    };
+    CHECK(parsed("mode always").mode == VSPK_MODE_ALWAYS);
+    CHECK(parsed("  mode\ton-demand ").mode == VSPK_MODE_ON_DEMAND);
+    const ControlCommand apps = parsed("mode apps com.example.one two");
+    CHECK(apps.mode == VSPK_MODE_APPS && (apps.apps == Arguments{"com.example.one", "two"}));
+    CHECK(parsed("hold 2.5").hold == 2.5 && parsed("hold 0").hold == 0);
+    for (const char *line : {"", " ", "mode", "mode apps", "mode always x", "mode sometimes", "hold",
+                             "hold x", "hold -1", "hold nan", "hold 1 2", "hold 1e9", "stop now"})
+        CHECK(!parse_control(line));
+}
+
+// Lines arrive one by one, however they were written, and also from several writers.
+void test_control_pipe() {
+    char directory[] = "/tmp/vspk-options-test.XXXXXX";
+    CHECK(mkdtemp(directory));
+    const std::string pipe = std::string(directory) + "/pipe", file = pipe + ".txt";
+    CHECK(mkfifo(pipe.c_str(), 0600) == 0);
+    std::mutex lock;
+    std::vector<std::string> lines;
+    const auto count = [&] {
+        const std::lock_guard guard(lock);
+        return lines.size();
+    };
+    {
+        ControlReader reader;
+        CHECK(reader.open(pipe, [&](const std::string &line) {
+            const std::lock_guard guard(lock);
+            lines.push_back(line);
+        }));
+        for (const char *part : {"mode al", "ways\nhold 3\n", "hold 4\nhal", "f\n"}) {
+            const int out = open(pipe.c_str(), O_WRONLY);
+            CHECK(write(out, part, strlen(part)) == static_cast<ssize_t>(strlen(part)));
+            close(out);
+            usleep(20000);
+        }
+        for (int i = 0; i < 1000 && count() < 4; i++) usleep(5000);
+    }
+    CHECK((lines == Arguments{"mode always", "hold 3", "hold 4", "half"}));
+
+    std::fclose(std::fopen(file.c_str(), "w"));
+    CHECK(!ControlReader().open(file, nullptr) && !ControlReader().open(pipe + "x", nullptr));
+    unlink(pipe.c_str());
+    unlink(file.c_str());
+    rmdir(directory);
 }
 
 void test_dump() {
@@ -124,6 +196,8 @@ int main() {
     static_assert(kExitUsage == 2 && kExitCheckFailed == 6);
     test_commands();
     test_run();
+    test_control();
+    test_control_pipe();
     test_dump();
     return 0;
 }

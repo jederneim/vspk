@@ -42,7 +42,10 @@ expect 2 nonsense
 expect 2 devices more
 expect 2 run
 expect 2 run --device
-expect 2 run --device x --mode on-demand
+expect 2 run --device x --mode sometimes
+expect 2 run --device x --mode apps
+expect 2 run --device x --mode on-demand --app com.example.app
+expect 2 run --device x --mode on-demand --hold -1
 expect 2 run --device x --margin -5
 expect 2 run --device x --gain 17
 expect 2 run --device x --unknown
@@ -63,6 +66,7 @@ except ValueError:
 PYTHON
 
 expect 5 run --device "no such output" --duration 1
+expect 5 run --device "no such output" --mode on-demand --duration 1
 
 if [[ -e /Library/LaunchDaemons/$base.broker.plist ]]; then
     echo "skip without a broker: Virtual Speakers is installed"
