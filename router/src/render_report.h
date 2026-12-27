@@ -11,6 +11,7 @@ namespace vspk {
 // Counters only grow. Eight bytes per field, so that it can be copied word by word.
 struct RenderReport {
     std::uint64_t callbacks = 0;
+    std::uint64_t frames = 0;  // that they asked for
 
     // The output's last valid time stamp, and how many there have been.
     std::uint64_t time_stamps = 0;
@@ -37,6 +38,6 @@ struct RenderReport {
 
 inline constexpr std::size_t kRenderReportWords = sizeof(RenderReport) / sizeof(std::uint64_t);
 static_assert(std::is_trivially_copyable_v<RenderReport>);
-static_assert(sizeof(RenderReport) == 16 * sizeof(std::uint64_t), "no padding");
+static_assert(sizeof(RenderReport) == 17 * sizeof(std::uint64_t), "no padding");
 
 }  // namespace vspk

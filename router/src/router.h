@@ -4,6 +4,7 @@
 #include <dispatch/dispatch.h>
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -139,6 +140,7 @@ private:
     void on_wake();
     void allow_sleep();
     void check_stall();
+    void check_pace();
 
     // Control queue: the rest
     void tick();
@@ -258,6 +260,11 @@ private:
     std::uint64_t seen_callbacks_ = 0;
     bool config_due_ = false;  // to be published when the output plays
     std::uint64_t seen_callbacks_at_ = 0;  // host time
+    // What the open output had played at the last looks once a second.
+    struct Pace {
+        std::uint64_t host, frames;
+    };
+    std::deque<Pace> pace_;
     bool was_unavailable_ = false;  // system audio, since the last callback
     bool available_seen_ = false;   // and is available again
     std::uint64_t seen_start_ = 0;

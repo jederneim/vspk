@@ -13,6 +13,7 @@ namespace {
 
 constexpr double kStallSeconds = 3;       // without callbacks (SPEC 5.1)
 constexpr double kStallAfterWakeSeconds = 1.5;  // when audio has only just become available
+constexpr double kPaceSeconds = 2.5;      // over which an output must play at half its rate at least
 constexpr double kSilentSeconds = 0.5;       // without callbacks: not running, for the state
 constexpr double kFirstCallbackSeconds = 2;  // USB outputs take 0.1 s (F-24)
 constexpr double kNoAnswerSeconds = 5;       // from the audio system, until that is reported
@@ -609,6 +610,7 @@ void Router::started(bool ok) {
     }
     // The start may have taken long (F-24).
     seen_callbacks_at_ = opened_at_ = host_now();
+    pace_.clear();
     step();
     if (phase_ != Phase::kOpen) return;
     await_callback(opens_);
@@ -1020,6 +1022,7 @@ void Router::tick() {
     if (phase_ == Phase::kOpen) {
         update_report();
         check_stall();
+        if (phase_ == Phase::kOpen) check_pace();
         if (phase_ == Phase::kOpen) look();
     } else if (phase_ == Phase::kClosed) {
         // Nothing can play now, for example in a dark wake: start() has done what it could.
@@ -1061,6 +1064,21 @@ void Router::check_stall() {
     if (host_seconds(seen_callbacks_at_, host_now()) >=
         (was_unavailable_ ? kStallAfterWakeSeconds : kStallSeconds))
         renew("the output had stopped to play");
+}
+
+// An output may go on with a few callbacks a second, for as long as it is open (F-43).
+void Router::check_pace() {
+    if (!power_->audio_available()) return pace_.clear();
+    if (!report_is_new_) return;
+    // Without any callback since the last look it is for check_stall() to judge.
+    const bool plays = !pace_.empty() && report_.frames != pace_.back().frames;
+    const std::uint64_t now = host_now();
+    pace_.push_back({now, report_.frames});
+    while (pace_.size() > 2 && host_seconds(pace_[1].host, now) >= kPaceSeconds) pace_.pop_front();
+    const double seconds = host_seconds(pace_.front().host, now);
+    if (!plays || seconds < kPaceSeconds) return;
+    const auto played = static_cast<double>(report_.frames - pace_.front().frames);
+    if (played < 0.5 * device_.rate * seconds) renew("the output had nearly stopped to play");
 }
 
 // Without success the last report still holds.

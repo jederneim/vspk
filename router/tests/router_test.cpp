@@ -259,6 +259,32 @@ void rebuilds_a_stalled_output() {
     rig.check_sound();
 }
 
+// Some callbacks still come, so the output has not stopped (F-43).
+void rebuilds_an_output_that_nearly_stops() {
+    Rig rig;
+    CHECK(rig.router->start() == VSPK_OK);
+    rig.driver->play(Signal::kNumbers);
+    rig.check_sound();
+    const int opens = rig.world->open_count();
+
+    // Two of three are enough to go on, although frames are missed.
+    rig.world->slow_down(2, 3);
+    sleep_seconds(5);
+    CHECK(rig.world->open_count() == opens);
+
+    const std::uint64_t begun = now();
+    rig.world->slow_down(1, 40);
+    while (rig.world->open_count() == opens && seconds_since(begun) < 20) usleep(5000);
+    CHECK(rig.world->open_count() == opens + 1);
+    CHECK(seconds_since(begun) < 5);
+    EVENTUALLY(rig.runs());
+    CHECK(rig.router->status().output_restarts == 1);
+    EVENTUALLY(rig.log.count(VSPK_ROUTER_EVENT_RESTARTED) == 1);
+    rig.check_sound();
+    sleep_seconds(4);
+    CHECK(rig.world->open_count() == opens + 1);
+}
+
 void waits_for_a_missing_output() {
     Rig rig;
     Driver &driver = *rig.driver;
@@ -513,7 +539,8 @@ void counts_what_a_slow_callback_loses() {
 
 const std::vector<List> kLists = {
     {"", {{"plays", plays}, {"callbacks", callbacks_may_call}}},
-    {"", {{"stall", rebuilds_a_stalled_output}, {"processor", takes_another_processor}}},
+    {"", {{"stall", rebuilds_a_stalled_output},
+          {"slow", rebuilds_an_output_that_nearly_stops}, {"processor", takes_another_processor}}},
     {"",
      {{"missing", waits_for_a_missing_output}, {"overflow", counts_what_a_slow_callback_loses}}},
     {"",

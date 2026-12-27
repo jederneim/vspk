@@ -61,6 +61,7 @@ void Renderer::render(const OutputTime &time, float *out, std::uint32_t frames) 
         done += n;
     }
     report_.callbacks++;
+    report_.frames += frames;
     publish();
 }
 

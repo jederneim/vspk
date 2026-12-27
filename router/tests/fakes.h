@@ -118,6 +118,8 @@ struct World {
     std::atomic<bool> hang_at_open{false};  // from the next call that opens an output on
     std::atomic<bool> hang_at_stop{false};  // the same with one that stops it
     std::atomic<bool> available{true};
+    std::atomic<int> slow_up_to{0};    // that skip most callbacks or some, see slow_down()
+    std::atomic<std::uint64_t> slow_share{1}, slow_out_of{1};
     std::atomic<int> silent_up_to{0};  // outputs opened so far that call back no more
     std::atomic<int> outputs{0};       // that exist
     std::atomic<int> threads{0};       // that run
@@ -242,6 +244,13 @@ struct World {
         const std::lock_guard guard(lock);
         silent_up_to = opens;
     }
+    // The outputs opened so far make only `share` of `out_of` callbacks (F-43).
+    void slow_down(std::uint64_t share, std::uint64_t out_of) {
+        const std::lock_guard guard(lock);
+        slow_share = share;
+        slow_out_of = out_of;
+        slow_up_to = opens;
+    }
     int open_count() {
         const std::lock_guard guard(lock);
         return opens;
@@ -332,6 +341,8 @@ private:
             mach_wait_until(static_cast<std::uint64_t>(due));
             if (quit_) break;
             if (number_ <= world_->silent_up_to || !world_->exists(device_.uid, device_.id))
+                continue;
+            if (number_ <= world_->slow_up_to && n % world_->slow_out_of >= world_->slow_share)
                 continue;
             const auto host = static_cast<std::uint64_t>(due + ahead);
             std::fill(out.begin(), out.end(), kNotRendered);

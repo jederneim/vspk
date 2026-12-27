@@ -196,7 +196,7 @@ happens.
 
 **F-43 The VM's output sometimes nearly stops after a rate change** (1-2 callbacks/s for up to
 about 6 s), which makes starts late. This is the virtual sound device, not the design. A
-watchdog on missing callbacks does not notice it.
+watchdog on missing callbacks does not notice it. See F-97.
 
 ## Shared memory ordering
 
@@ -411,16 +411,17 @@ callbacks/s for two seconds.
 | Broker killed | 0.1 s | 0.1 s |
 | Broker of the right version returns | 1.0 s | 0.9 s |
 | Dark wake, then awake | 1.0 s | |
-| 76 s of real sleep during a sound, from the end of the wake (F-85) | 0.1-3.2 s | |
+| 76 s of real sleep during a sound, from the end of the wake (F-85) | 0.6 s | |
 
 **F-84 A coreaudiod that does not answer no longer stops the control loop** (both, stopped for 9 s
 with `devctl pause-audio`). Status and clock request came every second throughout, the error after
 5 s. One call was waiting on the audio queue all the time, as in F-79.
 
 **F-85 The system itself may take more than 5 s to wake up** (test Mac). The power log's `WakeTime` was 1-2 s
-as a rule and 6.2 s once. The notification that the system has powered on comes 0-3 s after that. The
-router's output plays 0.1 s after the notification, which was 0.1, 0.5 and 3.2 s after the end of the
-wake in three sleeps of 76-80 s.
+as a rule and 6.2 s once. The notification that the system has powered on comes 0.5 s after that, and the
+router's output plays 0.1 s after the notification. Corrected in M6: this said 0-3 s for the notification, because the
+test counted the time it took to read the power log. In the system log of three sleeps the router opened its
+output 5-7 ms after the notification and 1.6 s after the kernel woke up.
 
 **F-86 The VM's output skips a cycle now and then.** In 2 of 6 runs of the router's checks 580 and 1072
 frames were missed at once, with no frame late or lost. The system logged "skipping cycle due to
@@ -517,6 +518,59 @@ client's rate request made in the moment in which a router attaches is lost; if 
 when it restores a rate (F-51), the driver would take that for an app's request; a mono output probably plays the left
 channel only.
 
+**F-93 The first long sound on an output that was never measured misses the ±1 ms** (Mac, USB DAC at +35 ppm,
+44.1 kHz, `on-demand`). It drifted by about 40 frames until its rate was known, and with the wander of
+the time stamps (F-73) one second read -51.4 frames, 1.17 ms. F-70 had it in simulation. In
+`on-demand` nothing runs the output before that sound, so everybody with such a DAC gets this once per
+device and rate; `always` measures the rate in 30 s without a sound. No frame was late or lost, and a drift
+over half a minute cannot be heard. All later sounds start with the saved rate.
+
+**F-94 Load and other buffer sizes leave the margin of 256 frames sufficient** (`tests/endurance-live.sh`, both).
+The first number is the fewest frames to spare when a sound began on a running output (16 sounds), the
+second the fewest frames written ahead of what a callback needed, in two sounds of 12 s without and two with load (2
+busy threads on the VM, 4 on the Mac; both have 4 processors). Nothing was late, lost, missed or skipped, and
+no second was more than 0.38 ms off the target.
+
+| Buffer | VM, the router's | Mac, the router's | VM, the app's | Mac, the app's |
+|---|---|---|---|---|
+| 64 | 260, 652 | 261, 736 | 295, 289 | 275, 287 |
+| 128 | 259, 656 | 263, 721 | 262, 325 | 314, 366 |
+| 256 | 265, 648 | 254, 836 | 296, 459 | 278, 579 |
+| 1024 | 286, 719 | 427, 790 | 289, 1364 | 329, 1264 |
+| 2048 | 413, 808 | 379, 915 | 266, 2301 | 263, 2265 |
+
+The other side had 512 frames each time. The first number is the margin and what the rounding of the start to
+buffers adds; 254 is the wander of the time stamps. The second is what a delay may use up: at the least 287 frames, 6.5 ms, with an app that has a small
+buffer. With 512 frames on both sides, two sounds of 120 s each under 2 and 4 busy threads on the VM and 4 and 8 on
+the Mac had at the least 981 and 717 frames, and the recorded tone had no break. The default margin stays.
+
+120 starts on the USB DAC, 12 for each size, were -15.9 to +13.5 frames off, 0.6 in the mean.
+
+**F-95 Many starts in `on-demand`** (both, USB DAC on the Mac; the output off before each sound, its rate
+measured). 20 sounds each:
+
+| | Skipped | Off the target |
+|---|---|---|
+| VM | 5.9-13.9 ms, mean 7.0 | -0.4 to +0.4 frames |
+| VM, 4 busy threads | 7.4-12.6 ms, mean 8.9 | -0.5 to +0.5 |
+| Mac | 64.1-77.1 ms, mean 66.1 | -0.3 to +1.3 |
+| Mac, 8 busy threads | 69.5-82.0 ms, mean 73.1 | -0.4 to +1.5 |
+
+No frame was late, lost or missed. Load lengthens the start by 2 and 7 ms.
+
+**F-96 An HDMI output that already runs goes on when its display goes to sleep** (Mac, 48 kHz, `always` and
+`on-demand`). It kept its state, was not rebuilt, and the latency stayed within 0.3 ms. While
+the display slept, coreaudiod skipped cycles, about 1500 of 48000 frames each second, evenly spread; this ended
+a few seconds after the display was on again. The router counted them as missed. The next sound was as
+usual. An output that is off does not start in that state (F-89).
+
+**F-97 The stall of F-43 lasts until the output is opened anew** (VM, December 2026). It had been taken to pass after 6 s.
+The acceptance run found the output at 2 callbacks a second for 25 s after a change to 96 kHz, until the
+next change. In 70 changes it occurred 4 times, each time to 96 kHz. Left alone, the output was at 0-28 % of its callbacks 30 s later (2
+of 2); opened anew, it was at 100 % at once (2 of 2). The watchdog did not see it because callbacks still came. Now
+the router also restarts an output that plays less than half of its rate (SPEC 5.1): in 80 changes it did so
+3 times, and no stall remained when it was looked at 5.5 s after the change.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
@@ -547,5 +601,4 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 - Developer ID and notarized signing.
 - Clicks when the output starts or stops, and listening tests of rate changes.
 - Real multichannel apps, and the speaker setup in Audio MIDI Setup.
-- IO buffer sizes other than 512 frames; behavior under CPU load.
 - The broker's checks for code of the other architecture (Rosetta is not installed on the VM).

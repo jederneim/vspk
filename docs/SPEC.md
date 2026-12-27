@@ -285,7 +285,8 @@ router plays it.
 - While the chosen output is missing the router waits, and resumes when it returns. It never
   switches to another device by itself.
 - Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30), or
-  for 1.5 s after system audio has become available again, until the first callback.
+  for 1.5 s after system audio has become available again, until the first callback. Also restarts one that
+  played less than half of its rate for 2.5 to 4 s (F-43).
 - Leaves the IO buffer of the output as it is, usually 512 frames, or asks for another size
   (`buffer_frames`, `--buffer`), as far as the device allows it. The size holds only for the router's
   process (F-91).
@@ -581,7 +582,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | coreaudiod restarts | The driver loads and attaches again; the router notices, rebuilds its output and moves its listeners. |
 | Output unplugged | Router waits; the virtual device stays. Playback resumes when the output returns, at whatever rate it has (F-38). |
 | Output rate changes | 5.4. |
-| Output stops to play | Built anew after 3 s (5.1). |
+| Output stops to play, or nearly | Built anew after 3 to 4 s (5.1). |
 | Audio system does not answer | The router's loop goes on; playback resumes when the answer comes (5.1). |
 | Sleep, dark wake | 5.6; no restarts while system audio is unavailable (F-30). |
 | Client jumps in sample time | Heard as silence for the gap; the time line is kept (3.5). |
@@ -616,9 +617,12 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
 - Any local process can flood the broker with requests and so delay an attach, or use up the
   places for code checks and keep a new router out while the flood lasts. Clients that are
   attached keep their memory, so sound that is playing goes on.
-- The margin has been tried only with 512-frame buffers and without CPU load, and after a rate
-  change as little as 13 frames were left once (F-42), though at least 266 in later measurements (F-82).
-  M6 tests load.
+- The margin of 256 frames was enough with buffers of 64 to 2048 frames in the router and in the app, and with
+  twice as many busy threads as processors: at the least 287 frames were left (F-94). Only two machines were
+  measured. After a rate change as little as 13 frames were left once (F-42), though at least 266 in later
+  measurements (F-82).
+- The first long sound on an output that was never measured drifts by about 1 ms, more than section 9 allows, until the
+  output's rate is known (F-93). Later sounds do not.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
   has to start the output: 4-14 ms on some outputs, 65-125 ms on others (F-88), and
   possibly more on outputs that were not measured. This is accepted, for system sounds too: there will
