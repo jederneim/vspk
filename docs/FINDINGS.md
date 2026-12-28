@@ -646,8 +646,11 @@ lost frame.
 - `screensharingd` holds `PreventSystemSleep` and `UserIsActive` while somebody is connected. After the window
   was closed the first was released within 20 s, the second 15 s after the first. So a connection prevents
   sleep, and has to be closed before a sleep test.
+- Screen Sharing that is only turned on does not prevent sleep: 10 min after the visit the display went off, and
+  31 s later the Mac entered sleep "due to 'Idle Sleep'".
 - `screencapture` over ssh is no substitute. It exits with 0, but the picture shows the wallpaper and the menu
-  bar without any window, because the ssh session has no permission to record the screen.
+  bar without any window, because the ssh session has no permission to record the screen. It also
+  opens a dialog on the Mac that asks for this permission for `sshd-keygen-wrapper`, that is, for everything that comes over ssh.
 
 ## Binaural rendering
 
@@ -695,7 +698,6 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 
 - Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
 - Developer ID and notarized signing.
-- Whether the Mac falls asleep by itself while Screen Sharing is turned on and nobody is connected.
 - Listening on outputs other than the USB DAC, and multichannel films or games: only test files with 6 and 8 channels.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.
