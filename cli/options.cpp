@@ -13,6 +13,8 @@ const char kUsage[] =
     "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
     "       vspk import-hrtf < IN.sofa > OUT  convert an HRTF (--room: room responses)\n"
+    "       vspk render --hrtf FILE [options] IN.wav OUT.wav   what binaural rendering makes of a\n"
+    "                                         file; \"vspk render\" alone lists the options\n"
     "Options of run:\n"
     "  --mode MODE          when the output runs: on-demand (default; while something plays;\n"
     "                       cuts off the beginning of a sound), always, or apps (always while\n"
@@ -70,6 +72,11 @@ public:
                 if (arguments_[next_++] != "--room") return unexpected();
                 options_.room = true;
             }
+            return options_;
+        }
+        if (command == "render") {
+            options_.command = Options::Command::kRender;
+            options_.arguments.assign(arguments_.begin() + 1, arguments_.end());
             return options_;
         }
         if (command == "dump") return parse_dump();

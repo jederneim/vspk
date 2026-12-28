@@ -8,6 +8,7 @@
 
 #include "exit_code.h"
 #include "options.h"
+#include "render.h"
 #include "run.h"
 #include "sofa.h"
 #include "stats.h"
@@ -120,6 +121,7 @@ int main(int argc, char **argv) {
     case Options::Command::kImportHrtf:
         return vspk::import_hrtf_main(options->room ? vspk::Hrtf::Kind::kRoom
                                                     : vspk::Hrtf::Kind::kFreeField);
+    case Options::Command::kRender: return render(options->arguments);
     case Options::Command::kRun: return run_router(options->run);
     }
     return kExitError;

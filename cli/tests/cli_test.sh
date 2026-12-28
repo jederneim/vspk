@@ -4,10 +4,11 @@
 # Exit codes and messages of the built program, as far as they need neither a broker nor audio.
 # Never starts an output: the only device it names does not exist.
 #
-#   cli_test.sh VSPK
+#   cli_test.sh VSPK DIRECTORY_OF_THE_HRTFS
 set -uo pipefail
 
 vspk=$1
+data=$2
 base=io.github.jederneim.vspk
 work=$(mktemp -d "${TMPDIR:-/tmp}/vspk-cli-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -56,6 +57,62 @@ expect 2 dump --seconds 0 "$work/ring.wav"
 expect 2 import-hrtf file.sofa
 expect 1 import-hrtf </dev/null
 expect 1 import-hrtf <"$0"
+
+/usr/bin/python3 - "$work" <<'PYTHON' || fail "cannot write the WAV files"
+import struct, sys, wave
+# Clicks on L, at frame 0, and on LFE.
+for name, channels, rate in (("in", 8, 44100), ("fast", 8, 192000), ("nine", 9, 48000), ("slow", 8, 4000)):
+    with wave.open(f"{sys.argv[1]}/{name}.wav", "wb") as f:
+        f.setnchannels(channels)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        first = [16384] + [0] * (channels - 1)
+        second = [0, 0, 0, 16384] + [0] * (channels - 4)
+        f.writeframes(b"".join(struct.pack(f"<{channels}h", *x)
+                               for x in [first] + [[0] * channels] * 499 + [second] + [[0] * channels] * 99))
+PYTHON
+in=$work/in.wav out=$work/out.wav head=$data/KU100.vhrtf
+expect 2 render
+expect 2 render --hrtf "$head" "$in"
+expect 2 render "$in" "$out"
+expect 2 render --hrtf "$head" --set gain "$in" "$out"
+expect 2 render --hrtf "$head" --set gain=x "$in" "$out"
+expect 2 render --hrtf "$head" --set gain=99 "$in" "$out"
+expect 2 render --hrtf "$head" --set nothing=1 "$in" "$out"
+expect 2 render --hrtf "$head" --unknown "$in" "$out"
+expect 1 render --hrtf "$work/missing" "$in" "$out"
+expect 1 render --hrtf "$in" "$in" "$out"
+expect 1 render --hrtf "$head" "$work/missing" "$out"
+expect 1 render --hrtf "$head" "$work/nine.wav" "$out"
+expect 1 render --hrtf "$head" "$work/slow.wav" "$out"
+expect 1 render --hrtf "$head" --room "$head" "$in" "$out"
+[[ ! -e $out ]] || fail "a failed render leaves a file"
+expect 0 render --hrtf "$head" --room none "$in" "$work/none.wav"
+expect 0 render --hrtf "$head" "$in" "$work/synthetic.wav"
+expect 0 render --hrtf "$head" --room "$data/KU100-room.vhrtf" "$work/fast.wav" "$work/measured.wav"
+expect 0 render --downmix "$in" "$work/downmix.wav"
+/usr/bin/python3 - "$work" <<'PYTHON' || fail "render writes something wrong"
+import array, struct, sys
+def read(name):
+    b = open(f"{sys.argv[1]}/{name}.wav", "rb").read()
+    channels, rate = struct.unpack("<HI", b[22:28])
+    a = array.array("f", b[b.index(b"data") + 8:])
+    assert channels == 2 and len(a) % 2 == 0
+    return rate, a[0::2], a[1::2]
+def energy(x): return sum(v * v for v in x)
+def start(x): return next(i for i, v in enumerate(x) if abs(v) > 0.5 * max(map(abs, x)))
+for name, rate in (("none", 44100), ("synthetic", 44100), ("measured", 192000)):
+    r, left, right = read(name)
+    assert r == rate, (name, r)
+    left, right = left[:500], right[:500]
+    assert energy(left) > 2 * energy(right) > 0, name
+    # As late as the downmix, 0.5 ms, and the way around the head to the front speaker.
+    assert -1 <= start(left) - rate * 0.0005 <= rate * 0.0002, (name, start(left))
+assert energy(read("synthetic")[2]) > energy(read("none")[2])  # the far ear hears more
+assert len(read("synthetic")[1]) > 0.2 * 44100
+rate, left, right = read("downmix")
+assert start(left) == 22 and left[22] > 0 and not any(right[:500]), start(left)
+PYTHON
 
 expect 0 devices
 grep -q "$base" "$work/out" && fail "lists Virtual Speakers"
