@@ -37,8 +37,7 @@ function(vspk_daemon_test name)
     target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/daemon/src"
       "${CMAKE_SOURCE_DIR}/control/src" "${CMAKE_SOURCE_DIR}/control/include"
       "${CMAKE_SOURCE_DIR}/router/include" "${CMAKE_SOURCE_DIR}/common" "${CMAKE_SOURCE_DIR}/dsp/src")
-    target_sources(${name} PRIVATE "${CMAKE_SOURCE_DIR}/router/tests/tsan_map.c")
-    target_compile_definitions(${name} PRIVATE mach_vm_map=vspk_tsan_vm_map)
+    target_link_libraries(${name} PRIVATE vspk-tsan-map)
     target_compile_options(${name} PRIVATE ${ARGN})
     target_link_options(${name} PRIVATE ${ARGN})
     target_link_libraries(${name} PRIVATE "-framework AppKit" "-framework AudioToolbox"
@@ -52,7 +51,9 @@ function(vspk_daemon_test name)
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
       --identifier "${VSPK_BASE_ID}.test.router" "$<TARGET_FILE:${name}>"
     VERBATIM)
-  add_test(NAME daemon.${name} COMMAND ${name} "$<TARGET_FILE:test_broker>"
+  add_test(NAME daemon.${name} COMMAND
+    "${CMAKE_SOURCE_DIR}/tests/keep_output.sh" "${CMAKE_BINARY_DIR}/failed-tests"
+    "$<TARGET_FILE:${name}>" "$<TARGET_FILE:test_broker>"
     "$<TARGET_FILE:vspk-cli>" "${CMAKE_SOURCE_DIR}/dsp/data")
   set_tests_properties(daemon.${name} PROPERTIES TIMEOUT 180
     ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")

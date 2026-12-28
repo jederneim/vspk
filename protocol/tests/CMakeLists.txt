@@ -50,3 +50,16 @@ foreach(language IN ITEMS c cxx)
   target_link_libraries(protocol_test-${language}-asan PRIVATE vspk-protocol)
   add_test(NAME protocol.protocol_test-${language}-asan COMMAND protocol_test-${language}-asan)
 endforeach()
+
+# For everything that maps the shared memory and is built for ThreadSanitizer.
+add_library(vspk-tsan-map INTERFACE)
+target_sources(vspk-tsan-map INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tsan_map.c")
+target_compile_definitions(vspk-tsan-map INTERFACE mach_vm_map=vspk_tsan_vm_map
+  mach_vm_deallocate=vspk_tsan_vm_deallocate)
+add_executable(tsan_map_test tsan_map_test.c)
+target_compile_options(tsan_map_test PRIVATE -fsanitize=thread)
+target_link_options(tsan_map_test PRIVATE -fsanitize=thread)
+target_link_libraries(tsan_map_test PRIVATE vspk-protocol vspk-tsan-map)
+add_test(NAME protocol.tsan_map_test COMMAND tsan_map_test)
+set_tests_properties(protocol.tsan_map_test PROPERTIES TIMEOUT 60
+  ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
