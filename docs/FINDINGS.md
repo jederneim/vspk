@@ -806,6 +806,19 @@ channel.
 The largest possible output is +28.4 dB, for eight full-scale signals with the worst signs. The user kept the gain, with
 which stereo is as loud as in the downmix.
 
+**F-119 Binaural rendering in the installed daemon** (`tests/daemon-live.sh`, both).
+
+- A tone on L alone is in both ears, with the downmix only in the left one. Changing the rendering, the amount of room
+  and the HRTF during a sound lost no frame and delayed none, and neither did a client's import of a SOFA file.
+- With a damaged file for the chosen HRTF the daemon played within 5 s of its start, with the shipped one, and
+  said so. After a change of the output's rate during a sound (44.1 and 48 kHz; on the VM 48 and 96 kHz) it played
+  again, binaurally, within 8 s.
+- It takes 4 to 6 % of a processor with a sound on one channel (downmix: 0.4 to 0.6 %, as in F-112), 5 to 7 % with
+  sounds on all eight.
+- The live tests of recovery and of the modes, whose routers use the downmix, still pass on both.
+- Not tested live: a damaged shipped HRTF, which needs a broken app bundle, and the binaural rendering in the 30 min run
+  and under load (M11). The unit tests cover the first.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
