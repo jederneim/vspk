@@ -58,6 +58,9 @@ vspk::State copy(const vspk_control_state *s) {
     to.settings.rendering = from.rendering;
     to.settings.hrtf = from.hrtf;
     to.settings.room = from.room;
+    to.settings.front_angle = from.front_angle;
+    to.settings.side_angle = from.side_angle;
+    to.settings.rear_angle = from.rear_angle;
     if (s->status) to.status = *s->status;
     to.rendering_used = s->rendering_used;
     to.error = s->error ? s->error : "";
@@ -444,6 +447,40 @@ void rendering() {
     CHECK(w.state().rendering_used == VSPK_RENDERING_BINAURAL);
     CHECK(w.set([](vspk_settings *v) { v->room = 0.1; }, VSPK_SETTING_ROOM) == VSPK_OK);
     CHECK(w.rendered == 4 && w.created == 1 && w.state().settings.room == 0.1);
+
+    // Three angles at once are one change, and one bad one spoils them all.
+    constexpr unsigned kAngles =
+        VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE | VSPK_SETTING_REAR_ANGLE;
+    const auto angles = [&w](double front, double side, double rear) {
+        return w.set([=](vspk_settings *v) {
+            v->front_angle = front, v->side_angle = side, v->rear_angle = rear;
+        }, kAngles);
+    };
+    const auto are = [&w](double front, double side, double rear) {
+        const vspk::Settings now = w.state().settings;
+        return now.front_angle == front && now.side_angle == side && now.rear_angle == rear;
+    };
+    CHECK(are(30, 100, 145));
+    CHECK(angles(22, 100, 150) == VSPK_OK);
+    CHECK(w.rendered == 5 && are(22, 100, 150));
+    CHECK(angles(40, 90, 176) == VSPK_ERROR_ARGUMENT);
+    CHECK(w.rendered == 5 && are(22, 100, 150));
+    CHECK(w.set([](vspk_settings *v) { v->side_angle = 90; }, VSPK_SETTING_SIDE_ANGLE) == VSPK_OK);
+    CHECK(w.rendered == 6 && are(22, 90, 150));
+    // With the downmix they are only kept.
+    CHECK(w.set([](vspk_settings *v) { v->rendering = VSPK_RENDERING_DOWNMIX; },
+                VSPK_SETTING_RENDERING) == VSPK_OK);
+    CHECK(angles(22, 100, 150) == VSPK_OK);
+    CHECK(w.rendered == 7);
+    w.stop();
+    w.start();
+    CHECK(are(22, 100, 150));
+    CHECK(angles(30, 100, 145) == VSPK_OK && are(30, 100, 145));
+
+    vspk::Settings other;
+    other.front_angle = 10, other.side_angle = 70, other.rear_angle = 130;
+    const vspk::RenderSettings r = vspk::render_settings(other);
+    CHECK(r.front_angle == 10 && r.side_angle == 70 && r.rear_angle == 130);
 }
 
 // The largest output in the next seconds.
@@ -490,6 +527,18 @@ void binaural() {
     s = w.state();
     CHECK(s.rendering_used == VSPK_RENDERING_BINAURAL && s.status->reported_latency_frames == with);
     CHECK(s.status->output_restarts == restarts && s.status->state == VSPK_STATE_RUNNING);
+    // And for other angles, of which no frame is lost.
+    const std::uint64_t late = s.status->late_frames, lost = s.status->lost_frames;
+    CHECK(w.set([](vspk_settings *v) { v->front_angle = 22, v->side_angle = 60, v->rear_angle = 175; },
+                VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE | VSPK_SETTING_REAR_ANGLE) == VSPK_OK);
+    CHECK(w.set([](vspk_settings *v) { v->front_angle = 5; }, VSPK_SETTING_FRONT_ANGLE) == VSPK_OK);
+    CHECK(loudest(w, 0.6) > 0);
+    s = w.state();
+    CHECK(s.settings.front_angle == 5 && s.settings.side_angle == 60 && s.settings.rear_angle == 175);
+    CHECK(s.rendering_used == VSPK_RENDERING_BINAURAL && s.status->reported_latency_frames == with);
+    CHECK(s.status->late_frames == late && s.status->lost_frames == lost);
+    CHECK(s.status->output_restarts == restarts && s.status->state == VSPK_STATE_RUNNING);
+    CHECK(w.created == 1);
 
     // At another rate with other responses.
     w.world->set_rate("a", 96000);

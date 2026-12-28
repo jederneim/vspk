@@ -34,7 +34,7 @@ std::string plist(const std::string &content) {
 }
 
 const Settings kOther = {"uid", "Name \xC3\xA9", VSPK_MODE_APPS, {"com.example.a", "b"}, 0.5, 64, 0,
-                         VSPK_RENDERING_DOWNMIX, "Mine", 0.125};
+                         VSPK_RENDERING_DOWNMIX, "Mine", 0.125, 22.5, 60, 175};
 
 void test_round_trip() {
     const std::string path = directory + "/new/settings.plist";
@@ -68,6 +68,9 @@ void test_values() {
                            "<key>Rendering</key><integer>1</integer>"
                            "<key>HRTF</key><string>../secret</string>"
                            "<key>Room</key><real>7</real>"
+                           "<key>FrontAngle</key><real>4.5</real>"
+                           "<key>SideAngle</key><string>100</string>"
+                           "<key>RearAngle</key><real>200</real>"
                            "<key>Later</key><dict><key>x</key><true/></dict>"));
     Settings expected;
     expected.output = "uid";
@@ -80,6 +83,14 @@ void test_values() {
     CHECK(read_file(path).find("Later") != std::string::npos);
     write_file(path, plist("<key>Hold</key><integer>4</integer>"));  // also a whole number
     CHECK(SettingsFile(path).load(&problem).hold == 4 && problem.empty());
+    // One from before there were angles, and one with a part of them.
+    write_file(path, plist("<key>Version</key><integer>1</integer><key>Room</key><real>0.25</real>"));
+    s = SettingsFile(path).load(&problem);
+    CHECK(s.room == 0.25 && s.front_angle == 30 && s.side_angle == 100 && s.rear_angle == 145);
+    CHECK(problem.empty() && !exists(path + ".damaged"));
+    write_file(path, plist("<key>FrontAngle</key><integer>22</integer><key>RearAngle</key><real>119</real>"));
+    s = SettingsFile(path).load(&problem);
+    CHECK(s.front_angle == 22 && s.side_angle == 100 && s.rear_angle == 145 && problem.empty());
     unlink(path.c_str());
 }
 

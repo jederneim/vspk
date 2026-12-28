@@ -26,6 +26,17 @@ typedef enum {
     VSPK_RENDERING_DOWNMIX = 1
 } vspk_rendering;
 
+// The angles of the speakers, in degrees from the front, left and right alike (SPEC 5.9): limits and defaults.
+#define VSPK_FRONT_ANGLE_MIN 5.0
+#define VSPK_FRONT_ANGLE_MAX 60.0
+#define VSPK_FRONT_ANGLE_DEFAULT 30.0
+#define VSPK_SIDE_ANGLE_MIN 60.0
+#define VSPK_SIDE_ANGLE_MAX 120.0
+#define VSPK_SIDE_ANGLE_DEFAULT 100.0
+#define VSPK_REAR_ANGLE_MIN 120.0
+#define VSPK_REAR_ANGLE_MAX 175.0
+#define VSPK_REAR_ANGLE_DEFAULT 145.0
+
 // SPEC 11
 typedef struct {
     size_t size;
@@ -43,6 +54,9 @@ typedef struct {
     const char *hrtf;              // a name from vspk_control_state; "" = the one that is shipped, also if it
                                    // was set by its name
     double room;                   // amount, 0 to 1
+    double front_angle;            // of L and R, VSPK_FRONT_ANGLE_MIN to _MAX, and so on
+    double side_angle;             // of Ls and Rs
+    double rear_angle;             // of Rls and Rrs
 } vspk_settings;
 
 typedef struct {
@@ -109,7 +123,10 @@ typedef enum {
     VSPK_SETTING_MARGIN = 1 << 5,
     VSPK_SETTING_RENDERING = 1 << 6,
     VSPK_SETTING_HRTF = 1 << 7,
-    VSPK_SETTING_ROOM = 1 << 8
+    VSPK_SETTING_ROOM = 1 << 8,
+    VSPK_SETTING_FRONT_ANGLE = 1 << 9,
+    VSPK_SETTING_SIDE_ANGLE = 1 << 10,
+    VSPK_SETTING_REAR_ANGLE = 1 << 11
 } vspk_setting;
 
 // The functions below write why they fail to `why`, as text for people. It may be null.

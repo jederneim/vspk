@@ -20,9 +20,17 @@ constexpr std::size_t kKeptRates = 3;
 
 }  // namespace
 
+// `vspk render` is to sound like the daemon.
+static_assert(RenderSettings().front_angle == VSPK_FRONT_ANGLE_DEFAULT &&
+              RenderSettings().side_angle == VSPK_SIDE_ANGLE_DEFAULT &&
+              RenderSettings().rear_angle == VSPK_REAR_ANGLE_DEFAULT);
+
 RenderSettings render_settings(const Settings &settings) {
     RenderSettings s;
     s.room_amount = settings.room;
+    s.front_angle = settings.front_angle;
+    s.side_angle = settings.side_angle;
+    s.rear_angle = settings.rear_angle;
     return s;
 }
 

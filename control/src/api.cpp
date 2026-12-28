@@ -48,7 +48,7 @@ vspk_result fail(vspk_result result, const std::string &text, char *why, std::si
 
 // False with *why if a pointer is missing.
 bool changes_from(const vspk_settings &s, std::uint32_t which, vspk::Changes *c, std::string *why) {
-    constexpr std::uint32_t kAll = (VSPK_SETTING_ROOM << 1) - 1;
+    constexpr std::uint32_t kAll = (VSPK_SETTING_REAR_ANGLE << 1) - 1;
     if (which & ~kAll) return *why = "there is no such setting", false;
     if (which & VSPK_SETTING_OUTPUT) c->output = s.output ? s.output : "";
     if (which & VSPK_SETTING_MODE) c->mode = s.mode;
@@ -67,6 +67,9 @@ bool changes_from(const vspk_settings &s, std::uint32_t which, vspk::Changes *c,
     if (which & VSPK_SETTING_RENDERING) c->rendering = s.rendering;
     if (which & VSPK_SETTING_HRTF) c->hrtf = s.hrtf ? s.hrtf : "";
     if (which & VSPK_SETTING_ROOM) c->room = s.room;
+    if (which & VSPK_SETTING_FRONT_ANGLE) c->front_angle = s.front_angle;
+    if (which & VSPK_SETTING_SIDE_ANGLE) c->side_angle = s.side_angle;
+    if (which & VSPK_SETTING_REAR_ANGLE) c->rear_angle = s.rear_angle;
     return true;
 }
 

@@ -29,5 +29,8 @@ var why = [CChar](repeating: 0, count: 200)
 let result = vspk_control_set(control, &settings, VSPK_SETTING_ROOM.rawValue, &why, why.count)
 check(result == VSPK_ERROR_ARGUMENT)
 check(why[0] != 0)
+settings.rear_angle = VSPK_REAR_ANGLE_MAX + 1
+check(vspk_control_set(control, &settings, VSPK_SETTING_REAR_ANGLE.rawValue, &why, why.count)
+    == VSPK_ERROR_ARGUMENT)
 vspk_control_close(control)
 print("ok")

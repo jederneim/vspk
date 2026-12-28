@@ -18,7 +18,7 @@ State example() {
     State s;
     s.version = "1.2.3";
     s.settings = {"uid \xC3\xA9", "Name", VSPK_MODE_APPS, {"com.example.a", "b"}, 2.5, 128, 0,
-                  VSPK_RENDERING_DOWNMIX, "Mine", 0.25};
+                  VSPK_RENDERING_DOWNMIX, "Mine", 0.25, 22, 60, 170.5};
     vspk_status status{};
     status.size = sizeof status;
     status.state = VSPK_STATE_BUSY;
@@ -58,6 +58,8 @@ void test_state() {
     with_c_state(back, [&](const vspk_control_state *c) {
         taken = true;
         CHECK(c->settings->app_count == 2 && std::string(c->settings->apps[1]) == "b");
+        CHECK(c->settings->front_angle == 22 && c->settings->side_angle == 60);
+        CHECK(c->settings->rear_angle == 170.5);
         CHECK(c->status->sample_rate == 44100 && std::string(c->error) == "why");
     });
     CHECK(taken);
@@ -91,6 +93,7 @@ void test_changes() {
     std::string why;
     CHECK(decode(encode(none).get(), &back, &why));
     CHECK(!back.output && !back.mode && !back.apps && !back.hold && !back.room);
+    CHECK(!back.front_angle && !back.side_angle && !back.rear_angle);
 
     Changes all;
     all.output = "";
@@ -102,10 +105,14 @@ void test_changes() {
     all.rendering = VSPK_RENDERING_DOWNMIX;
     all.hrtf = "";
     all.room = 1;
+    all.front_angle = 5;
+    all.side_angle = 120;
+    all.rear_angle = 175;
     CHECK(decode(encode(all).get(), &back, &why));
     Settings s = example().settings;
     back.apply(&s);
-    CHECK(s == (Settings{"", "Name", VSPK_MODE_ALWAYS, {}, 0, 0, 16384, VSPK_RENDERING_DOWNMIX, "", 1}));
+    CHECK(s == (Settings{"", "Name", VSPK_MODE_ALWAYS, {}, 0, 0, 16384, VSPK_RENDERING_DOWNMIX, "", 1,
+                         5, 120, 175}));
 
     const auto refused = [](const std::function<void(Changes *)> &make) {
         Changes c, result;
@@ -127,6 +134,14 @@ void test_changes() {
     refused([](Changes *c) { c->hrtf = ".x"; });
     refused([](Changes *c) { c->hrtf = "a\nb"; });
     refused([](Changes *c) { c->room = 1.01; });
+    for (const double angle : {4.9, 60.1, -30., 1e300, std::nan("")})
+        refused([angle](Changes *c) { c->front_angle = angle; });
+    for (const double angle : {59.9, 120.1, std::nan("")})
+        refused([angle](Changes *c) { c->side_angle = angle; });
+    for (const double angle : {119.9, 175.1, std::nan("")})
+        refused([angle](Changes *c) { c->rear_angle = angle; });
+    // One bad one is enough.
+    refused([](Changes *c) { c->front_angle = 30, c->side_angle = 100, c->rear_angle = 180; });
 
     const XpcRef unknown = XpcRef::take(xpc_dictionary_create(nullptr, nullptr, 0));
     xpc_dictionary_set_bool(unknown.get(), "path", true);
