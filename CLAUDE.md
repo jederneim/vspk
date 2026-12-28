@@ -1,7 +1,8 @@
 # Virtual Speakers (vspk)
 
 A virtual multichannel output device for macOS. What apps play to it is handed over
-shared memory to a router, which renders it to two channels on a physical device.
+shared memory to a router, which renders it to two channels on a physical device. Phase 2 adds binaural
+rendering, a per-user daemon and a settings app.
 
 ## Documents
 
@@ -25,7 +26,11 @@ commits and say why. Add new measurements to FINDINGS.md under the next free num
   the ssh destination from `VSPK_REMOTE`.
 - New source files start with `SPDX-License-Identifier: BSL-1.0`. Files derived from Apple's
   NullAudio sample use `BSL-1.0 AND MIT` and keep Apple's copyright (LICENSES/NullAudio.txt).
-- No third-party dependencies in Phase 1. Deployment target macOS 12.0, arm64 and x86_64.
+- The only third-party code allowed is libmysofa, vendored at a fixed version. Nothing but the `import-hrtf`
+  process may call it (SPEC 5.9). License texts of everything shipped go to `LICENSES/`.
+- Nothing in a release returns audio to other programs: commands that do are development commands (SPEC 7.1),
+  and the control protocol carries none.
+- Deployment target macOS 12.0, arm64 and x86_64.
 
 ### Realtime code
 

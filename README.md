@@ -23,7 +23,8 @@ Phase 1 is complete: the driver, the broker, the router library with its C API, 
 router `vspk`. It is a development version:
 
 - The router makes a **plain stereo downmix**. Binaural rendering, which will make the channels sound
-  like speakers around you, is planned for Phase 2, as are a menu bar app and an installer.
+  like speakers around you, is being built in Phase 2, as are a background service and an app for the
+  settings. An installer comes after that.
 - There are no signed releases. The only way to install it is the development setup below, which is
   meant for test machines.
 - It supports macOS 12 and later on Apple silicon and Intel, but has been tested on two machines
@@ -114,7 +115,7 @@ the mode while the router runs. Programs can use the router through the C API in
 - [SPEC.md](docs/SPEC.md): how it works, in detail
 - [FINDINGS.md](docs/FINDINGS.md): measurements behind the design
 - [TESTING.md](docs/TESTING.md): deployment and tests
-- [ROADMAP.md](docs/ROADMAP.md): milestones and Phase 2
+- [ROADMAP.md](docs/ROADMAP.md): milestones of all phases
 
 ## License
 

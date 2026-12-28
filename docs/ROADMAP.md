@@ -107,23 +107,106 @@ mark is left in SPEC.md.
 
 ## Phase 2
 
-Not specified yet; each needs its own spec first.
+Binaural rendering, a daemon in the user's session, and an app for the settings. There are no DSP plug-ins and
+no menu bar app (FINDINGS R-10, R-11).
 
-- **DSP**: binaural rendering behind the processor interface (SPEC 5.5), HRTF loading, headroom.
-- **Router app**: menu bar app in Swift on the C API; output, mode and app selection; start at
-  login.
-- **Installer and uninstaller**: Developer ID signing, notarization, the release requirement for
-  routers, upgrades between protocol versions.
+| | Milestone | Status |
+|---|---|---|
+| M7 | DSP: convolver, IR builder, HRTF import | open |
+| M8 | Daemon, control protocol, one executable | open |
+| M9 | Voicing: HRTF, room, LFE, level | open |
+| M10 | App | open |
+| M11 | Acceptance | open |
+
+```
+M7 ──> M9 ──┐
+M8 ──┬─^────┼──> M11      M9 needs M7 and M8
+     └> M10 ┘             M7 and M8 can run in parallel
+```
+
+While M7 and M8 run in parallel, the machines belong to M8. M7 measures only when M8 does not use them. M7
+stays within new files under `dsp/`, `third_party/` and the import command; M8 changes the library, the CLI
+and the deployment.
+
+### M7 DSP
+
+SPEC 5.9, FINDINGS F-104.
+
+- Convolver behind the `Processor` interface.
+- libmysofa, vendored at a fixed version with its licenses checked; `import-hrtf`; the internal format and its checks.
+- The shipped HRTF candidates (SADIE II D1 and D2), converted by a tool in the repository, with license and
+  reference in `LICENSES/`.
+- IR builder with both kinds of room, and offline rendering of a WAV file.
+
+**Done when** the convolver agrees with a direct computation for any sequence of callback sizes; the
+compiler's check of the realtime rules passes (F-72); damaged and random SOFA files and internal files never
+crash anything but the import process, also under sanitizers; every rate from 44.1 to 192 kHz works; and the
+callback times are measured on both machines and recorded in FINDINGS.md.
+
+### M8 Daemon
+
+SPEC 5.5 (change of processor, levels), 5.7, 7, 11, 12; TESTING 1.
+
+- Library: change of the processor while running, levels, waiting for a missing output and for another router.
+- `vspk daemon`, settings, control protocol and client library, `vspk set`, `status`.
+- `VSPK_DEV_COMMANDS` and the preset `release`.
+- `devctl` version 3 and the deploy script; the app's bundle with `vspk` inside as a placeholder for M10. The
+  user runs the setup once more on each machine.
+
+**Done when**, on both machines, the daemon plays again without user action after a new login, a crash, a
+start with the output missing, and a killed broker; settings survive all of these; a change of the processor
+during a sound causes no late or lost frame and no click; the variant without development commands passes its
+tests; and the live tests of Phase 1 still pass.
+
+### M9 Voicing
+
+SPEC 5.9. Needs the user's ears, so prepare everything first: files rendered offline, then the real thing
+through the daemon.
+
+- Compare D1 and D2, synthetic and measured room, amounts of room, angles, LFE gain, with music, film and a
+  voice that names each channel.
+- Tests in which the listener does not know which version plays, where possible, and always announced, so that
+  a lost sound is not taken for a wrong keystroke.
+- Connect the DSP with the daemon's settings, and remove the candidates that were not chosen.
+
+**Done when** the user has decided on the defaults, front and rear can be told apart at least as well as the
+user finds acceptable, worst-case levels do not clip in ordinary material, and the decisions are in
+FINDINGS.md and SPEC 5.9.
+
+### M10 App
+
+SPEC 13, TESTING 3.1.
+
+**Done when** every item of SPEC 13 works on macOS 12 and on the VM, the first by a visit through Screen
+Sharing; the app survives a daemon that restarts or is not there; and the user has seen it.
+
+### M11 Acceptance
+
+- `tests/acceptance.sh` covers the daemon and binaural rendering.
+- 30 min with drift, load and all rates, with binaural rendering; sleep in all modes with the daemon and the app open.
+- A visit by the user with real apps: stereo, multichannel films, video in sync.
+
+**Done when** the targets in SPEC 9 are met with binaural rendering, and no **(planned)** mark is left in SPEC.md.
+
+## Phase 3
+
+Not specified yet.
+
+- **Installer and uninstaller**: Developer ID signing, notarization, upgrades between protocol versions,
+  `vspk` on the `PATH`.
+- **Release requirement for routers**: team and signing identifier, only for builds without development
+  commands (SPEC 7.1), and without the test client.
 
 Withdrawn: a second virtual device for system sounds, which would never cut off the beginning but
 give no latency guarantee (FINDINGS R-9).
 
 ## Working in sessions
 
-- One milestone is one session (M3 may be two). Start from the milestone's section here, the
+- One milestone is one session (M3 may be two), started from a coordinating session that keeps these documents
+  and checks the results. Start from the milestone's section here, the
   spec sections it names, and `CLAUDE.local.md`.
 - Hardware is exclusive: only one session at a time installs or tests on a machine. A parallel
-  session (M3a) works in its own worktree and runs unit tests only.
+  session (M3a, M7) works in its own worktree and runs unit tests only.
 - Use subagents within a session for independent pieces: reading reference code, writing tests
   from the spec without seeing the implementation, and reviewing the finished diff, especially
   realtime code and the driver's locking.
