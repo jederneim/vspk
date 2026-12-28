@@ -39,10 +39,10 @@ vspk_router_test(spec_reader_test SUFFIX asan
 
 function(vspk_router_part_test name)
   add_executable(${name} parts_test.cpp
-    "${CMAKE_CURRENT_SOURCE_DIR}/../src/offset_file.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/offset_file.cpp" "${CMAKE_SOURCE_DIR}/common/plist_file.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/core_audio.cpp")
   target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../include" "${CMAKE_SOURCE_DIR}/protocol/tests")
+    "${CMAKE_SOURCE_DIR}/common" "${CMAKE_CURRENT_SOURCE_DIR}/../include" "${CMAKE_SOURCE_DIR}/protocol/tests")
   target_compile_options(${name} PRIVATE ${ARGN})
   target_link_options(${name} PRIVATE ${ARGN})
   target_link_libraries(${name} PRIVATE vspk-protocol "-framework AudioToolbox"
@@ -66,8 +66,9 @@ function(vspk_router_process_test name source)
     target_sources(${name} PRIVATE ${router_sources}
       "${router_src}/api.cpp" "${router_src}/apps.mm" "${router_src}/broker_link.cpp" "${router_src}/core_audio.cpp"
       "${router_src}/monitor.cpp" "${router_src}/offset_file.cpp" "${router_src}/power.cpp"
-      "${router_src}/router.cpp")
-    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+      "${router_src}/router.cpp" "${CMAKE_SOURCE_DIR}/common/plist_file.cpp")
+    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+      "${CMAKE_SOURCE_DIR}/common")
     target_sources(${name} PRIVATE tsan_map.c)
     target_compile_definitions(${name} PRIVATE mach_vm_map=vspk_tsan_vm_map)
     target_compile_options(${name} PRIVATE ${ARGN})
