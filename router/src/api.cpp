@@ -119,6 +119,7 @@ const char *vspk_result_string(vspk_result result) {
     case VSPK_ERROR_BUSY: return "another router is running";
     case VSPK_ERROR_NO_DAEMON: return "no answer from the daemon";
     case VSPK_ERROR_VERSION: return "the daemon has another version";
+    case VSPK_ERROR_SAVE: return "the settings cannot be saved";
     }
     return "unknown error";
 }

@@ -24,7 +24,8 @@ typedef enum {
 
     // Only from vspk/control.h
     VSPK_ERROR_NO_DAEMON,         // the daemon is not there or does not answer
-    VSPK_ERROR_VERSION            // the daemon speaks another version of the protocol
+    VSPK_ERROR_VERSION,           // the daemon speaks another version of the protocol
+    VSPK_ERROR_SAVE               // the settings cannot be saved, so nothing was changed
 } vspk_result;
 
 // When the output runs (SPEC 5.6).
