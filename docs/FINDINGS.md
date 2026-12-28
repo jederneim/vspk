@@ -848,6 +848,23 @@ which stereo is as loud as in the downmix.
 - Not tested live: a damaged shipped HRTF, which needs a broken app bundle, and the binaural rendering in the 30 min run
   and under load (M11). The unit tests cover the first.
 
+**F-123 A change of an angle is in use after 0.1 to 0.5 s** (both), measured from the call of `vspk_control_set` until the
+levels of the output changed, with a tone on L and the front speakers going from 5 to 60° and back:
+
+| Room | Mac, 44.1 kHz | VM, 48 kHz |
+|---|---|---|
+| 0.5 | 0.42 to 0.46 s | 0.14 to 0.18 s |
+| 0 | 0.09 to 0.16 s | not measured |
+
+It is the time that the responses take to build, and all of them are built, whichever angle has changed. The levels come
+every 0.04 s, and the output's latency of about 0.03 s comes on top; after a movement of a slider the app also waits 0.15 s.
+The old responses play on meanwhile: no frame was late or lost in these changes, about a dozen in each run, nor
+with sliders dragged back and forth in the app during a sound on eight channels.
+
+**F-124 A SwiftUI slider moves by a tenth of its range with VoiceOver** (macOS 27.3). With whole degrees that was 5.5°, rounded
+differently up and down, so one step up and one down did not come back to the same angle. The app now sets the step itself, 1°.
+The sliders are drawn without an `NSView` of their own there, so a test in the process cannot find them that way.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
