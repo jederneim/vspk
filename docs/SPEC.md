@@ -1,6 +1,8 @@
 # Specification
 
-Status: Phase 1, implemented. F- and R-numbers refer to [FINDINGS.md](FINDINGS.md).
+Status: Phase 1 is implemented. Phase 2 is specified here and under construction: what is marked **(planned,
+Mn)** does not exist yet and comes with that milestone of the [ROADMAP](ROADMAP.md), which then removes the
+mark. F- and R-numbers refer to [FINDINGS.md](FINDINGS.md).
 
 ## 1. Purpose and scope
 
@@ -16,8 +18,15 @@ Phase 1 delivers:
 - the router library,
 - the router CLI, mainly for automated tests.
 
-Phase 1 renders with a plain downmix. Out of scope until Phase 2: binaural DSP, the menu bar
-app, an installer and uninstaller ([ROADMAP.md](ROADMAP.md)). Also out of scope: a separate
+Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M7-M11)**:
+
+- binaural rendering, so that the channels sound like speakers around the listener (5.9),
+- a daemon in the user's session that runs the router, in the same executable as the CLI (11, 12),
+- an app to choose the output, the mode and the rendering (13).
+
+Out of scope until Phase 3: an installer and uninstaller, Developer ID signing and notarization. Also out
+of scope: DSP plug-ins (R-10), headphone compensation, head tracking, languages other than English in the app, a
+separate
 virtual device for system sounds, capture of other apps' audio, more than one
 router at a time, following the system's default output.
 
@@ -33,7 +42,9 @@ Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
    decides who may attach                         ▲
                                                   │  writes: configuration, clock request
  physical device <── router library ──────────────┘
-                     (user process: CLI, later the app)
+                     (user process: the daemon, or vspk run)
+                                     ▲
+ app, vspk set ───── XPC ────────────┘  settings, state, levels; never audio (planned, M8)
 ```
 
 | Component | Language | Role |
@@ -41,10 +52,16 @@ Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
 | Driver | C17 | Presents the device, writes audio to the ring, derives its clock from the router's request |
 | Broker | C17 | Owns the memory, checks who attaches, saves the configuration, forwards notifications |
 | Router library `libvspkrouter` | C++20 core (Objective-C++ for app watching), C API with a module map for Swift | Plays the ring on the physical device, controls clock and latency, implements the operating modes |
-| CLI `vspk` | C++20, uses only the C API | Runs and inspects the router |
+| `vspk` | C++20, uses only the C API | One executable: the CLI that runs and inspects the router, and the daemon (planned, M8) |
+| Control client `libvspkcontrol` (planned, M8) | C API with a module map for Swift | What the app and the CLI use to talk to the daemon (12) |
+| App `Virtual Speakers` (planned, M10) | Swift, AppKit and SwiftUI | Settings, state, licenses (13). Not a client of the broker and without the router library |
 | Protocol header | C17 and C++20 | Memory layout, messages, ring functions; shared by all |
 
-Build: CMake with CTest, no third-party dependencies. Standard library features that need a
+Build: CMake with CTest. The only third-party code is libmysofa, vendored at a fixed version and run only in
+the process that imports SOFA files (5.9) (planned, M7); the only third-party data are the HRTFs. Swift is compiled by
+calling `swiftc` once per architecture and joining the results with `lipo`, since CMake's Makefile generator
+does not support
+Swift. Standard library features that need a
 newer system than the deployment target are not used; availability warnings are errors.
 
 ### 2.1 Names and locations
@@ -60,6 +77,9 @@ newer system than the deployment target are not used; availability warnings are 
 | CLI signing identifier | `io.github.jederneim.vspk.cli` |
 | Test client signing identifier | `io.github.jederneim.vspk.testclient` (development only) |
 | Log subsystem | `io.github.jederneim.vspk` |
+| App name, also `CFBundleName` (planned, M10) | `Virtual Speakers` (one character more than Apple recommends, like Activity Monitor) |
+| App bundle ID (planned, M10) | `io.github.jederneim.vspk.app` |
+| Daemon label and mach service (planned, M8) | `io.github.jederneim.vspk.router` |
 
 | Path | Content |
 |---|---|
@@ -69,6 +89,10 @@ newer system than the deployment target are not used; availability warnings are 
 | `/Library/Application Support/io.github.jederneim.vspk/router.req` | Code requirement for routers, root-owned |
 | `/Library/Application Support/io.github.jederneim.vspk/state.plist` | Saved configuration, written by the broker |
 | `~/Library/Application Support/io.github.jederneim.vspk/rate-offsets.plist` | Clock offsets per device and rate, written by the router |
+| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTFs in `Contents/Resources` (planned, M10; until then M8 installs a bundle with `vspk` only) |
+| `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon (planned, M8) |
+| `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon (planned, M8) |
+| `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M7) |
 
 A second virtual device, if it is ever added, gets its own suffix next to `speakers`.
 
@@ -400,6 +424,21 @@ R = gain * (FR + 0.707 * (C + Rs + Rrs))        LFE is ignored
 The router then applies volume and mute, with a ramp of about 10 ms on changes, clips to ±1, and
 counts clipped samples (F-11). A sample that is not a number becomes 0 and counts as clipped. The physical device's own volume is not touched.
 
+The downmix remains in Phase 2 as "no binaural processing", for comparison and for loudspeakers. The binaural
+processor is described in 5.9.
+
+**Changing the processor while the router runs (planned, M8).** The new processor is prepared outside the
+render thread and handed over through an atomic pointer; the render callback fades from the old one to the new
+one within about 20 ms, and the old one is released when no callback can use it any more. If the latency
+differs, the change goes through a rebuilt output instead (5.1), which interrupts the sound. To avoid that,
+the daemon delays the downmix by the latency of the binaural processor. A new rate always goes through a
+rebuilt output, for which the impulse responses have to be computed first: until they are ready the output
+plays silence, and the control loop goes on.
+
+**Levels (planned, M8).** The render callback measures the peak of each of the 8 input channels and of both
+output channels and leaves them in atomics. Reading them resets them. Without a reader this costs only the
+measurement.
+
 ### 5.6 Operating modes
 
 | Mode | The physical output runs | Beginning of a sound |
@@ -463,7 +502,8 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
   not start it: it publishes what the output has, and returns in the state `idle`. If `_start` fails the router is stopped. `_stop`
   leaves the virtual device configured, `_destroy` ends all callbacks.
 - `vspk_router_set_output`, `_set_mode` (with the app list) and `_set_hold` work at any time,
-  `_set_processor` only while stopped. While the output cannot run, because the Mac sleeps or there is no
+  `_set_processor` only while stopped (planned, M8: at any time, 5.5). While the output cannot run, because the
+  Mac sleeps or there is no
   broker, `_set_output` only checks that the device exists and is allowed. In idle, `_set_output` publishes the new output's rates and
   latency without starting it. An app list may be empty: `apps` is then the same as `on-demand`. An
   empty bundle identifier is an error. In the other modes the list is ignored.
@@ -474,6 +514,9 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
 - `vspk_list_outputs` lists what a router can use, `vspk_unconfigure` hides the virtual device,
   and `vspk_monitor_open`, `_get_status` and `_read` look at the shared memory and at the ring's
   audio without a router's role.
+- Planned, M8: a configuration flag that lets `_start` succeed while the output does not exist (state
+  `missing`) or while another router is attached (a new state, `busy`), and try again by itself;
+  `vspk_router_get_levels`. Without the flag `_start` fails as before.
 - Two settings hold for the whole process: the audio system delivers its notifications on a thread
   of its own instead of the main run loop, and sleep is allowed while audio runs (5.6).
 
@@ -499,6 +542,50 @@ of running callbacks, because the audio system does not promise it.
 - Release signatures do not carry `com.apple.security.get-task-allow`; with it, other processes
   of the user could read the router's memory, and so the audio.
 
+### 5.9 Binaural rendering (planned, M7; voicing M9)
+
+At run time this is only a convolution: 8 channels in, 2 out, with one impulse response per channel and ear.
+Everything that needs judgement lies in the **IR builder**, which computes these responses outside the render
+thread. Another room or another HRTF changes the responses, not the realtime code.
+
+**Convolver.** The first part of each response is applied directly in the time domain, the rest in blocks with
+FFTs (uniform partitions, Accelerate), so that the convolution adds no latency of its own. The work per
+callback is even: no callback computes much more than another of the same size. It accepts any number of
+frames per call, treats samples that are not numbers as 0, and follows the realtime rules. FFT setups and
+buffers are allocated in `prepare`.
+
+**IR builder.** Input: an HRTF, the rate, the settings. Steps:
+
+1. Choose the HRIRs for the speakers' directions, interpolated if the HRTF has none there: L/R ±30°, C 0°,
+   Ls/Rs ±90 to 110°, Rls/Rrs ±135 to 150°, elevation 0° (exact angles: M9).
+2. Remove the delay common to all of them. What remains before the first ear is the processor's declared latency.
+3. Equalize for the diffuse field, so that the dummy head and the measuring loudspeaker do not color the sound.
+4. Convert to the output's rate. All rates of 3.4 up to 192 kHz are supported; above that the router falls
+   back to the downmix.
+5. Add the room (below) and set the level, so that a stereo sound is about as loud as with the downmix.
+
+The LFE channel goes to both ears through a low-pass, without an HRIR. Its gain and the headroom are decided in M9.
+
+**Room.** Without any reflections the sound tends to stay inside the head. Two candidates are compared by
+listening in M9, rendered offline to files: *synthetic* (early reflections, each through the HRIR of its
+direction, then decaying noise with the correlation between the ears that a diffuse field has), and *measured*
+(the room responses of SADIE II, F-104). The result has one setting for the amount, 0 to 1.
+
+**HRTFs.**
+
+- One is shipped, from a dummy head of SADIE II (Apache 2.0, F-104): D1 (KU100) or D2 (KEMAR), decided in M9.
+  It is converted once by a tool of this repository and tracked in the internal format with its license.
+- The user can import SOFA files with free-field HRIRs. SOFA is a complex format from unknown sources, and the
+  daemon has the right to the audio. So the file is **never parsed in the daemon**: the daemon starts `vspk
+  import-hrtf` as a process of its own, gives it the opened file, and ends it after 10 s. That process alone
+  calls libmysofa and returns the internal format.
+- The internal format is flat: a header with magic, version, rate, counts and lengths, then directions and
+  samples as little-endian float32. The daemon checks it like any foreign data: sizes against limits before
+  anything is allocated, all values finite. An HRTF that does not pass is refused with a message, and the
+  router goes on with the one it has.
+- If the chosen HRTF is missing or damaged at the start, the shipped one is used, and if that fails too, the
+  downmix. The daemon reports either as an error; there is always sound.
+
 ## 6. Broker
 
 - LaunchDaemon started on demand through its mach service; no polling, no other interface.
@@ -521,7 +608,7 @@ of running callbacks, because the audio system does not promise it.
   either the client should try again. The driver's attach needs no such check and never waits for one.
 - The router requirement is `router.req`. Development builds pin the code directory hash. A
   universal binary has **one hash per architecture**, and all of them are listed. Releases
-  (Phase 2) use the Developer ID team and signing identifier.
+  (Phase 3) use the Developer ID team and signing identifier, and do not list the test client.
 
 ## 7. CLI
 
@@ -532,6 +619,31 @@ vspk status [--json]                       configuration, attached clients, rate
 vspk dump --seconds S OUT.wav              record the ring (8 channels), also while a router runs
 vspk unconfigure                           hide Virtual Speakers; refused while a router runs
 ```
+
+Planned, M7: `vspk import-hrtf` (5.9), started by the daemon, and a development command that renders a WAV
+file with 8 channels to 2 offline. Planned, M8:
+
+```
+vspk daemon                                run by launchd (11)
+vspk set [options]                         change the daemon's settings
+vspk status [--json]                       also shows the daemon's settings and errors, if it runs
+```
+
+`set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
+`--rendering binaural|downmix`, `--hrtf`, `--room`, with the meanings below and in 5.9. What is not named
+stays as it is. `--hrtf FILE.sofa` imports the file first.
+
+### 7.1 Development commands (planned, M8)
+
+The broker trusts `vspk` with the audio. Any program of the user can start `vspk`, and so could record what
+others play with `dump` or `run --record`, without the permission macOS asks for otherwise. These commands are
+therefore **not part of a release**:
+
+- The CMake option `VSPK_DEV_COMMANDS` (on by default) decides whether `run`, `dump` and the offline rendering
+  are compiled. Off, their code is not in the executable; a setting at run time would not be enough.
+- `daemon`, `set`, `status`, `devices`, `unconfigure` and `import-hrtf` are always there. None of them returns
+  audio or takes a path for a recording.
+- A CMake preset `release` turns the option off, and CTest builds and tests that variant too.
 
 Options of `run`:
 
@@ -589,6 +701,9 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Sleep, dark wake | 5.6; no restarts while system audio is unavailable (F-30). |
 | Client jumps in sample time | Heard as silence for the gap; the time line is kept (3.5). |
 | Mismatched versions | The broker refuses the attach; the driver and a running router keep retrying once a second. A router that is being started fails. |
+| Daemon crashes (planned, M8) | launchd starts it again; it attaches as a new router and goes on with the saved settings. |
+| The chosen output is missing when the daemon starts (planned, M8) | As for an unplugged output: it waits. |
+| Settings or HRTF unusable (planned, M8) | 11 and 5.9: defaults or the shipped HRTF, and an error in the status. |
 
 ## 9. Targets
 
@@ -599,6 +714,8 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
+| Time of a render callback with binaural processing, test Mac, 512 frames (planned, M7) | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz; to be confirmed by measuring |
+| Latency added by binaural processing (planned, M7) | below 1 ms, and part of the reported latency |
 | Recovery after any event in section 8 | without user action, within 5 s of the cause ending; a sleep ends when the system has woken its drivers (F-85) |
 
 The second value for the latency at a start is needed for USB outputs. Their time stamps swing around the
@@ -610,6 +727,11 @@ output has been measured, for which it must have run for 30 s without a stop (5.
 over 1 s only, and the error of the placement (up to 15 frames) adds to that of the measurement.
 
 ## 10. Risks and open points
+
+- Whether a dummy head's HRTF convinces a given listener cannot be known in advance. The import of other HRTFs
+  and the plain downmix are the ways out.
+- Any program of the user can change the daemon's settings (12). This is accepted: it gives no access to
+  audio, and such a program could change the user's other settings as well.
 
 - Real hardware on macOS newer than 12, Bluetooth outputs, and outputs with input on real
   hardware are untested. Bluetooth is not a Phase 1 target, but must not crash or hang the
@@ -630,3 +752,70 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   possibly more on outputs that were not measured. A sound shorter than that is lost as a whole, as some alert
   sounds are on a USB DAC (F-101). This is accepted, for system sounds too: there will
   be no separate device for them. Where it matters, `always` or `apps` avoids it.
+
+## 11. Daemon (planned, M8)
+
+`vspk daemon` is a LaunchAgent: it runs in the user's session, for the reasons in 5.8 and R-8, and owns the one router.
+
+- The job lies in `/Library/LaunchAgents`, sets `RunAtLoad` and `KeepAlive`, offers the mach service, and
+  names the app in `AssociatedBundleIdentifiers`, so that macOS can attribute it to the app in its list of
+  background items. `SMAppService` is not used (R-12).
+- It runs the main run loop (5.6, `apps`).
+- Without a chosen output it runs no router and waits for a setting. The virtual device then stays hidden, as
+  before the first use. `--device none` returns to this state and hides the device.
+- An output that is missing at the start, and a router in another session (fast user switching), are waited for (5.7).
+- **Settings** are in `settings.plist`, a property list with `Version` (1) and: `Output` (UID) and
+  `OutputName` (to show a device that is unplugged), `Mode`, `Apps`, `Hold`, `Buffer`, `Margin`, `Rendering`,
+  `HRTF` (a name), `Room`. The daemon alone writes it, as a whole, to a temporary file that is then renamed.
+  Unknown keys are kept; a value that is missing or out of range counts as its default, and a file that cannot
+  be read is set aside, reported, and replaced by the defaults at the next change.
+- A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
+  the output cannot be used, the old value stays and the client gets the reason.
+- The imported HRTFs belong to the daemon too: it names, stores, lists and deletes them.
+- It logs to the unified log, errors and changes of state only.
+
+## 12. Control protocol (planned, M8)
+
+XPC messages (dictionaries) to the daemon's mach service. `vspk/control.h` is the only code that knows them;
+the app and the CLI use its C API.
+
+| Request | Reply |
+|---|---|
+| state | version, settings, router status (as `vspk_status`), last error, HRTFs |
+| outputs | what `vspk_list_outputs` gives |
+| set | the changed settings, or an error and its reason |
+| import HRTF, delete HRTF | the name, or an error |
+| subscribe | from then on: changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
+
+- **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an
+  import the client opens the file and sends the descriptor. This also avoids a permission dialog for the
+  daemon when the file is in a protected folder.
+- Every message is checked like foreign data: types, ranges, sizes. A client with another protocol version is told so.
+- Any program of the same user may connect; a mach service of a LaunchAgent is only reachable in that user's
+  session. The daemon does not check the client's signature (section 10).
+- A client that does not read is not waited for: it gets no more levels until it has taken the last ones.
+- The daemon reads and sends levels only while somebody subscribes to them.
+
+## 13. App (planned, M10)
+
+An ordinary app with one main window, for macOS 12 and later, in English. It shows and changes what the daemon
+holds, and keeps no settings of its own about the sound. Closing the window or quitting the app does not
+affect the sound.
+
+- **Output**: a list of the devices that can be used. A chosen device that is unplugged stays in the list,
+  marked as such.
+- **Operating mode**: the three modes of 5.6, each with a sentence that says when the output runs, what
+  happens to the beginning of a sound, and whom it suits. With `apps`, the list of apps, chosen in the file
+  dialog or from the running apps and shown with name and icon. With `on-demand` and `apps`, the hold time.
+- **Rendering**: binaural or plain downmix; for binaural, the HRTF with import and removal, and the amount of room.
+- **State**: what the router does now, rate and latency, the last error in plain words, and a **level meter
+  for each of the 8 channels**, so that one can see which speakers an app uses.
+- Changes take effect at once; there is no Apply button. A refused change jumps back and says why.
+- If the daemon does not answer, the app says so and what to do, and connects by itself when the daemon is back.
+- **Open source licenses**, in a window of its own, opened from the app menu: the project's `LICENSE` and
+  every file in `LICENSES/`, among them `NullAudio.txt`, libmysofa and the HRTF data, each complete and with
+  the name of the part it applies to. They are read from the app's bundle, so the window works without the
+  daemon. A test compares the bundle with `LICENSES/`.
+- **Icon**: that of the driver, from `design/icons/`: compiled from `VirtualSpeakers.icon` for macOS 26 and
+  later, `VirtualSpeakers.icns` before.
+- Usable with the keyboard and VoiceOver; every control has a label.
