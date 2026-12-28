@@ -59,8 +59,12 @@ inline void sleep_seconds(double seconds) { usleep(static_cast<useconds_t>(secon
 #define EVENTUALLY(condition)                                                                    \
     do {                                                                                         \
         const std::uint64_t eventually_start = fake::now();                                      \
-        while (!(condition) && fake::seconds_since(eventually_start) < 15) usleep(5000);         \
-        CHECK(condition);                                                                        \
+        bool eventually_true = false;                                                            \
+        /* Not asked again once it was true: some conditions change what they look at. */        \
+        while (!(eventually_true = (condition)) && fake::seconds_since(eventually_start) < 15)   \
+            usleep(5000);                                                                        \
+        if (!eventually_true) std::fprintf(stderr, "not within 15 s: %s\n", #condition);         \
+        CHECK(eventually_true);                                                                  \
     } while (0)
 
 // ---- The audio system
