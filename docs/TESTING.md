@@ -227,6 +227,8 @@ tests/daemon-live.sh --local -- --output AVIODevice
 tests/daemon-live.sh --remote -- --rate 44100
 ```
 
+`daemon_test` also runs the daemon with the real binaural processors, and imports a SOFA file through `vspk`.
+
 The build without the development commands (SPEC 7.1) has the preset `release`: `cmake --preset release`,
 `cmake --build --preset release`, `ctest --preset release`. The live tests need the other build, since they use
 `vspk run` and `vspk dump`.
@@ -262,6 +264,11 @@ time with all libraries, libmysofa included, under AddressSanitizer and Undefine
 - `ir_builder_test` uses heads whose right answers are known, and the shipped ones. It is the slowest, 1 min
   under the sanitizers.
 - `cli/tests/cli_test.sh` renders files with `vspk render` and checks arrival, sides and tail.
+
+For listening, `dsp/tools/listening.sh BUILD OUT` makes 8-channel material (music, a film scene, a voice that
+names each channel, and one that asks where it is) and spoken announcements. `vspk render` renders versions of
+it, and `vspk-listening join` puts them into one file, each announced and equally loud. Play such files quietly
+at first, and announce everything, so that a lost sound is not taken for a version.
 
 `vspk-convolver-bench` is no test: it measures the time of render callbacks (F-109) at the pace of a real
 output. It is one file, which can be copied to a machine without anything else. Measure while nothing else runs.
