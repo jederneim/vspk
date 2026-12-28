@@ -633,6 +633,37 @@ are rather unwanted, and `apps` is there for whoever needs the beginning.
 plugged in again the router played at once, at the same rate, and the next sound was within 0.22 ms of the target, with no late or
 lost frame.
 
+## Screen Sharing
+
+**F-103 The test Mac's screen can be watched and operated from the VM through Screen Sharing** (28 December
+2026; the VM's Screen Sharing app, driven in the background by an agent's computer-use tools; the Mac on macOS
+12.7.6).
+
+- The picture is sharp enough to read small text. Clicks and menus work. The first click on a window that is
+  not in front only brings it to the front.
+- Text sent as a whole arrives as a row of "a": probably because the tool posts it with key code 0
+  and Screen Sharing passes on key codes only. Single key presses arrive correctly.
+- `screensharingd` holds `PreventSystemSleep` and `UserIsActive` while somebody is connected. After the window
+  was closed the first was released within 20 s, the second 15 s after the first. So a connection prevents
+  sleep, and has to be closed before a sleep test.
+- `screencapture` over ssh is no substitute. It exits with 0, but the picture shows the wallpaper and the menu
+  bar without any window, because the ssh session has no permission to record the screen.
+
+## Binaural rendering
+
+**F-104 Data and code that may be shipped** (read on the publishers' pages, 28 December 2026; the license
+texts themselves have to be checked when the files are added).
+
+| Item | License | Content |
+|---|---|---|
+| SADIE II database, University of York ([Zenodo 12092466](https://zenodo.org/records/12092466)) | Apache 2.0; the dataset has to be referenced | HRIRs of two dummy heads (D1 KU100, D2 KEMAR) and 18 people, SOFA and WAV at 44.1, 48 and 96 kHz; room responses (BRIR) on a 50-point grid |
+| TH Köln KU100 far-field HRIRs ([Zenodo 3928297](https://zenodo.org/records/3928297)) | CC BY 3.0 | One dummy head; headphone compensation filters |
+| TH Köln room responses, as listed by sofacoustics.org | none stated there | Not to be shipped on that basis |
+| [libmysofa](https://github.com/hoene/libmysofa) | BSD 3-clause; contains a k-d tree and a resampler by others, whose licenses have to be checked | Reads SOFA from a file or from memory; needs zlib, which macOS has |
+
+libmysofa has had vulnerabilities (CVE-2020-6860, "smaller security bug fixes" in 1.2), and its latest
+release, 1.3.5, hardens the parser against malformed input. SOFA files are HDF5 files, a complex format.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
@@ -656,11 +687,15 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 | R-7 | Resampling in the router | Not needed with slaving and rate following (F-13, F-35). |
 | R-8 | A root daemon as the router | Works and survives logout, but a root process doing audio is a poor fit for a per-user app, and it cannot follow apps in the user's session. |
 | R-9 | A second virtual device for system sounds, where the start delay becomes latency | Needs its own ring, configuration and rendering without a fixed latency, for sounds that are not important enough and gain nothing from virtual speakers. |
+| R-10 | DSP as plug-ins (Audio Units or an interface of our own) | Few Audio Units take 8 channels and return 2; the open source SPARTA suite lists builds as VST, VST3 and LV2 only. Foreign code would run with the router's right to the audio, needs library validation turned off, and cannot be held to the realtime rules. Their windows would force the router to be a GUI app. Data serves the purpose: SOFA files for the HRTF, and `vspk_processor` for programs that embed the library. |
+| R-11 | The router as a menu bar app | Only plug-in windows would have needed it (R-10). As a LaunchAgent the router runs without the app, restarts by itself after a crash, and is its own responsible process (F-41). |
+| R-12 | `SMAppService` to register the daemon | Needs macOS 13. The driver and the broker need an installation by root in any case, which can place the agent's job too; Apple's engineers also advise to keep installer packages and `launchctl` for that. |
 
 ## Not tested
 
 - Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
 - Developer ID and notarized signing.
+- Whether the Mac falls asleep by itself while Screen Sharing is turned on and nobody is connected.
 - Listening on outputs other than the USB DAC, and multichannel films or games: only test files with 6 and 8 channels.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.
