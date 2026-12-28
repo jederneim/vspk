@@ -35,19 +35,12 @@ bool attribute_is(MYSOFA_ATTRIBUTE *attributes, const char *name, const char *va
     return false;
 }
 
-std::string convention_problem(MYSOFA_HRTF *sofa, Hrtf::Kind kind) {
-    if (kind == Hrtf::Kind::kFreeField) {
-        const int result = mysofa_check(sofa);
-        if (result == MYSOFA_OK) return "";
-        if (!attribute_is(sofa->attributes, "SOFAConventions", "SimpleFreeFieldHRIR"))
-            return "the file does not contain free-field HRIRs (SimpleFreeFieldHRIR)";
-        return "unsupported SOFA file (" + std::to_string(result) + ")";
-    }
-    if (!attribute_is(sofa->attributes, "SOFAConventions", "SingleRoomSRIR") &&
-        !attribute_is(sofa->attributes, "SOFAConventions", "MultiSpeakerBRIR"))
-        return "the file does not contain room responses";
-    if (sofa->R != 2 || sofa->E != 1) return "unsupported SOFA file";
-    return "";
+std::string convention_problem(MYSOFA_HRTF *sofa) {
+    const int result = mysofa_check(sofa);
+    if (result == MYSOFA_OK) return "";
+    if (!attribute_is(sofa->attributes, "SOFAConventions", "SimpleFreeFieldHRIR"))
+        return "the file does not contain free-field HRIRs (SimpleFreeFieldHRIR)";
+    return "unsupported SOFA file (" + std::to_string(result) + ")";
 }
 
 // x, y, z in metres or azimuth, elevation, radius. False if it has no direction.
@@ -74,13 +67,12 @@ bool to_direction(const float *position, bool cartesian, Direction *direction, d
 
 }  // namespace
 
-std::optional<Hrtf> read_sofa(const char *data, std::size_t size, Hrtf::Kind kind,
-                              std::string *error) {
+std::optional<Hrtf> read_sofa(const char *data, std::size_t size, std::string *error) {
     int result = 0;
     const std::unique_ptr<MYSOFA_HRTF, decltype(&mysofa_free)> sofa(
         mysofa_load_data(data, size, &result), mysofa_free);
     if (!sofa) return fail(error, "not a readable SOFA file (" + std::to_string(result) + ")");
-    const std::string why = convention_problem(sofa.get(), kind);
+    const std::string why = convention_problem(sofa.get());
     if (!why.empty()) return fail(error, why);
 
     // The library does not compare the sizes with the dimensions.
@@ -127,10 +119,8 @@ std::optional<Hrtf> read_sofa(const char *data, std::size_t size, Hrtf::Kind kin
     const std::uint64_t length = taps + static_cast<std::uint64_t>(std::lround(*most - first));
 
     Hrtf hrtf;
-    hrtf.kind = kind;
     hrtf.rate = static_cast<std::uint32_t>(std::lround(rate));
-    const std::uint32_t longest = kind == Hrtf::Kind::kRoom ? kHrtfMaxRoomTaps : kHrtfMaxTaps;
-    if (length > longest) return fail(error, "responses too long");
+    if (length > kHrtfMaxTaps) return fail(error, "responses too long");
     if (chosen.size() * kEars * length > kHrtfMaxSamples) return fail(error, "too much data");
     hrtf.taps = static_cast<std::uint32_t>(std::max<std::uint64_t>(length, kHrtfMinTaps));
     std::vector<std::size_t> kept;
@@ -163,7 +153,7 @@ bool enter_sandbox() {
     return result == 0;
 }
 
-int import_hrtf_main(Hrtf::Kind kind) {
+int import_hrtf_main() {
     // The parent ends this process in time; these help if the parent is gone.
     alarm(kImportSeconds + 2);
     const rlimit none = {0, 0};
@@ -189,7 +179,7 @@ int import_hrtf_main(Hrtf::Kind kind) {
         return 1;
     }
     std::string error;
-    const std::optional<Hrtf> hrtf = read_sofa(data.data(), data.size(), kind, &error);
+    const std::optional<Hrtf> hrtf = read_sofa(data.data(), data.size(), &error);
     if (!hrtf) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;

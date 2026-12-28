@@ -39,9 +39,6 @@ const std::vector<RenderParameter> &render_parameters() {
         {"decay_low_s", &S::decay_low_s, 0.05, 3},
         {"decay_high_s", &S::decay_high_s, 0.05, 3},
         {"late_ear_correlation", &S::late_ear_correlation, 0, 1},
-        {"measured_start_ms", &S::measured_start_ms, 1, 50},
-        {"measured_fade_ms", &S::measured_fade_ms, 0.1, 50},
-        {"measured_db", &S::measured_db, -100, 12},
     };
     return all;
 }

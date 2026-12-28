@@ -6,8 +6,6 @@
 
 namespace vspk {
 
-enum class RoomKind { kNone, kSynthetic, kMeasured };
-
 // Everything about the sound of the binaural rendering that is a matter of taste (docs/SPEC.md 5.9).
 // The defaults are provisional until they have been judged by ear.
 struct RenderSettings {
@@ -33,11 +31,9 @@ struct RenderSettings {
 
     double lead_ms = 0.5;  // before the first sound: the declared latency
 
-    RoomKind room = RoomKind::kSynthetic;
-    double room_amount = 0.5;  // 0 none, 1 as calculated or measured
+    // Room: a box with the listener in it, facing one of the walls.
+    double room_amount = 0.5;  // 0 none, 1 as calculated
     double room_length_ms = 300;
-
-    // Synthetic room: a box with the listener in it, facing one of the walls.
     double box_length = 6;
     double box_width = 4.5;
     double box_height = 2.7;
@@ -53,11 +49,6 @@ struct RenderSettings {
     double decay_low_s = 0.3;         // reverberation time (60 dB) up to 250 Hz
     double decay_high_s = 0.15;       // at 8 kHz
     double late_ear_correlation = 1;  // 0: independent noise in the ears, 1: as in a diffuse field
-
-    // Measured room: what is used of it starts after the direct sound.
-    double measured_start_ms = 3;
-    double measured_fade_ms = 1;
-    double measured_db = 0;
 };
 
 // The numbers above by name, for tools and tests.

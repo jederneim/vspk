@@ -780,6 +780,7 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 | R-10 | DSP as plug-ins (Audio Units or an interface of our own) | Few Audio Units take 8 channels and return 2; the open source SPARTA suite lists builds as VST, VST3 and LV2 only. Foreign code would run with the router's right to the audio, needs library validation turned off, and cannot be held to the realtime rules. Their windows would force the router to be a GUI app. Data serves the purpose: SOFA files for the HRTF, and `vspk_processor` for programs that embed the library. |
 | R-11 | The router as a menu bar app | Only plug-in windows would have needed it (R-10). As a LaunchAgent the router runs without the app, restarts by itself after a crash, and is its own responsible process (F-41). |
 | R-12 | `SMAppService` to register the daemon | Needs macOS 13. The driver and the broker need an installation by root in any case, which can place the agent's job too; Apple's engineers also advise to keep installer packages and `launchctl` for that. |
+| R-13 | A measured room | The room responses of SADIE II were compared with the calculated room (F-114). They would have needed 0.9 MB more of data and fit one head only, not HRTFs that the user imports. |
 
 ## Not tested
 

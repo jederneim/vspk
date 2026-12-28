@@ -33,10 +33,10 @@ using vspk::Hrtf;
 
 std::string program;
 
-std::optional<Hrtf> read_file(const SofaFile &f, Hrtf::Kind kind = Hrtf::Kind::kFreeField) {
+std::optional<Hrtf> read_file(const SofaFile &f) {
     const std::string data = f.bytes();
     std::string error;
-    auto hrtf = vspk::read_sofa(data.data(), data.size(), kind, &error);
+    auto hrtf = vspk::read_sofa(data.data(), data.size(), &error);
     CHECK(hrtf.has_value() == error.empty());
     return hrtf;
 }
@@ -79,9 +79,6 @@ void conversion() {
     f = example_sofa();
     f.attributes[1].second = "SingleRoomSRIR";
     CHECK(!read_file(f));
-    CHECK(!read_file(example_sofa(), Hrtf::Kind::kRoom));
-    hrtf = read_file(f, Hrtf::Kind::kRoom);
-    CHECK(hrtf && hrtf->kind == Hrtf::Kind::kRoom);
 }
 
 void refused() {
@@ -142,7 +139,7 @@ void misbehave() {
         const std::string data = example_sofa().bytes();
         std::string error;
         return vspk::encode_hrtf(
-            *vspk::read_sofa(data.data(), data.size(), Hrtf::Kind::kFreeField, &error));
+            *vspk::read_sofa(data.data(), data.size(), &error));
     }();
     const auto send = [](const void *data, std::size_t size) {
         if (write(STDOUT_FILENO, data, size) < 0) _exit(1);
@@ -285,7 +282,7 @@ void damaged_files(const std::vector<std::string> &seeds, int count) {
 int main(int argc, char **argv) {
     if (argc == 2 && std::strcmp(argv[1], "import-hrtf") == 0) {
         misbehave();
-        return vspk::import_hrtf_main(Hrtf::Kind::kFreeField);
+        return vspk::import_hrtf_main();
     }
     signal(SIGPIPE, SIG_IGN);
     program = argv[0];

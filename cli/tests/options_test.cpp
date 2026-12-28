@@ -57,8 +57,8 @@ void test_commands() {
     CHECK(good({"status", "--json"}).json);
     CHECK(good({"unconfigure"}).command == Command::kUnconfigure);
     CHECK(good({"--help"}).command == Command::kHelp);
-    CHECK(good({"import-hrtf"}).command == Command::kImportHrtf && !good({"import-hrtf"}).room);
-    CHECK(good({"import-hrtf", "--room"}).room);
+    CHECK(good({"import-hrtf"}).command == Command::kImportHrtf);
+    bad({"import-hrtf", "--room"});
     bad({"import-hrtf", "in.sofa"});
     CHECK((good({"render", "--hrtf", "a", "b"}).arguments == Arguments{"--hrtf", "a", "b"}));
     CHECK(good({"render"}).command == Command::kRender);

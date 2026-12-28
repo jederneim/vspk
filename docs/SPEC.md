@@ -569,8 +569,7 @@ number of frames per call, treats samples that are not numbers as 0, limits inpu
 values by 0 (they would slow the processor down), and follows the realtime rules. FFT setups and buffers are
 allocated in `prepare`. Responses belong to one rate; prepared for another, the convolver renders silence.
 
-**IR builder** (`dsp/src/ir_builder.h`). Input: an HRTF, room responses if the room is measured, the rate, the
-settings. The same input gives the same result. Steps:
+**IR builder** (`dsp/src/ir_builder.h`). Input: an HRTF, the rate, the settings. The same input gives the same result. Steps:
 
 1. Choose the HRIRs for the speakers' directions: L/R ±30°, C 0°, Ls/Rs ±90 to 110°, Rls/Rrs ±135 to 150°,
    elevation 0° (exact angles: M9; 100° and 145° until then). If the HRTF has none within 0.5°, it is
@@ -597,22 +596,18 @@ processor plays on until the new responses are there; at a new rate there is sil
 Everything that is a matter of taste is a number with a name, a range and a default in
 `dsp/src/render_settings.h`. The defaults are provisional until M9.
 
-**Room.** Without any reflections the sound tends to stay inside the head. Two candidates are compared by
-listening in M9, rendered offline to files. The result has one setting for the amount, 0 to 1.
-
-- *Synthetic*: a box with the listener in it. Early reflections up to the second order (image sources), each
-  through the HRIR nearest to its direction, darker and weaker with every wall; then decaying noise, in octave
-  bands with their own decay times, with the spectrum of a diffuse field and the correlation between the ears
-  that this HRTF gives it. The noise has a fixed seed per channel.
-- *Measured*: the room responses of SADIE II (F-104, F-108), without the direct sound (the first 3 ms), at the
-  level that the direct sound of the same measurement gives, for the measured direction nearest to the speaker.
+**Room.** Without any reflections the sound tends to stay inside the head. So a box with the listener in
+it is calculated: early reflections up to the second order (image sources), each through the HRIR nearest to
+its direction, darker and weaker with every wall; then decaying noise, in octave bands with their own decay
+times, with the spectrum of a diffuse field and the correlation between the ears that this HRTF gives it. The
+noise has a fixed seed per channel. The user has one setting for the amount, 0 to 1. A measured room was the
+other candidate (F-114, R-13).
 
 **HRTFs.**
 
-- One is shipped, from a dummy head of SADIE II (Apache 2.0, F-104): D1 (KU100) or D2 (KEMAR), decided in M9.
-  Both are tracked in the internal format in `dsp/data`, with a part of the measured directions, together with
-  the room responses for eight directions. `dsp/tools/convert_sadie.cpp` made them, itself through the import
-  process below.
+- One is shipped: the dummy head Neumann KU100, subject D1 of SADIE II (Apache 2.0, F-104), chosen by ear
+  (F-115). It is tracked in the internal format in `dsp/data`, with a part of the measured directions.
+  `dsp/tools/convert_sadie.cpp` made it, itself through the import process below.
 - The user can import SOFA files with free-field HRIRs (`SimpleFreeFieldHRIR`). SOFA is a complex format from
   unknown sources, and the daemon has the right to the audio. So the file is **never parsed in the daemon**:
   the daemon starts `vspk import-hrtf` as a process of its own (`dsp/src/import_process.h`), gives it the
@@ -620,11 +615,11 @@ listening in M9, rendered offline to files. The result has one setting for the a
   has the file, the pipe for the result and one for messages, no other descriptor and no environment. It first
   puts itself into a sandbox that denies everything (F-106), and reads at most 256 MiB.
 - A crash of that process is an error of the import and nothing more. It does happen (F-107).
-- The internal format is flat, little-endian: `VSPKHRTF`; as uint32 the version 1, the kind (0 free field, 1
-  room), the rate, the numbers of directions and of samples per response, and 0; azimuth and elevation of each
-  direction in degrees as float32 (azimuth 90 is left); the samples as float32, by direction, ear and time.
+- The internal format is flat, little-endian: `VSPKHRTF`; as uint32 the version 1, 0, the rate, the
+  numbers of directions and of samples per response, and 0; azimuth and elevation of each direction in degrees
+  as float32 (azimuth 90 is left); the samples as float32, by direction, ear and time.
   Nothing follows. The reader checks it like any foreign data: rate 8 to 384 kHz, at most 32768
-  directions, 16 to 8192 samples per response (262144 in a room), 64 MiB of samples in all, before anything is
+  directions, 16 to 8192 samples per response, 64 MiB of samples in all, before anything is
   allocated; all values finite, no sample beyond ±1e6, and not silent. An HRTF that does not pass is refused
   with a message, and the router goes on with the one it has.
 - If the chosen HRTF is missing or damaged at the start, or gives no result at a rate, the shipped one is used,
@@ -669,12 +664,11 @@ vspk dump --seconds S OUT.wav              record the ring (8 channels), also wh
 vspk unconfigure                           hide Virtual Speakers; refused while a router runs
 vspk set [options]                         change the daemon's settings (11)
 vspk daemon                                the daemon; only launchd can start it
-vspk import-hrtf [--room] < IN > OUT       convert SOFA to the internal format (5.9)
+vspk import-hrtf < IN > OUT                convert SOFA to the internal format (5.9)
 vspk render --hrtf FILE [options] IN.wav OUT.wav   render a file offline (7.1)
 ```
 
-`import-hrtf` reads the file it is given as standard input and takes no path. `--room` expects room responses
-(`SingleRoomSRIR`, `MultiSpeakerBRIR`); the daemon does not use it.
+`import-hrtf` reads the file it is given as standard input and takes no path.
 
 `set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
 `--rendering binaural|downmix`, `--hrtf`, `--room`, with the meanings below and in 5.9. What is not named
@@ -702,8 +696,7 @@ therefore **not part of a release**:
   reads the ring are not in it.
 
 `render` turns a WAV file of 1 to 8 channels into two, at the file's rate, without a broker or audio. It takes
-`--room none`, `synthetic` (default) or a file of room responses in the internal format, `--set NAME=VALUE` for
-every number of the IR builder (`vspk render` alone lists them), and `--downmix` for the plain downmix with
+`--set NAME=VALUE` for every number of the IR builder (`vspk render` alone lists them), and `--downmix` for the plain downmix with
 the same latency, to compare with. It prints the latency, the room's level relative to the direct sound, the
 largest possible output and the peak.
 

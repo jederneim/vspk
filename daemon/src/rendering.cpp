@@ -91,7 +91,7 @@ private:
         bool failed = false;
         for (const Hrtf &hrtf : hrtfs_) {
             std::string why;
-            auto responses = build_impulse_responses(hrtf, nullptr, settings_, rate, &why);
+            auto responses = build_impulse_responses(hrtf, settings_, rate, &why);
             if (responses) {
                 next.responses = std::make_shared<const ImpulseResponses>(std::move(*responses));
                 if (failed) next.error += "; the default one is used instead";

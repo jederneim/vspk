@@ -27,7 +27,6 @@ using vspk::EarSignals;
 using vspk::Hrtf;
 using vspk::ImpulseResponses;
 using vspk::RenderSettings;
-using vspk::RoomKind;
 using vspk::Signal;
 
 constexpr double kPi = std::numbers::pi;
@@ -47,7 +46,7 @@ double db(double power) { return 10 * std::log10(power + 1e-30); }
 
 RenderSettings plain() {
     RenderSettings s;
-    s.room = RoomKind::kNone;
+    s.room_amount = 0;
     return s;
 }
 
@@ -78,9 +77,9 @@ Hrtf simple_head(std::uint32_t rate, int step, const Signal &color = {1}) {
 }
 
 ImpulseResponses build(const Hrtf &hrtf, const RenderSettings &settings, double rate,
-                       const Hrtf *room = nullptr, BuildInfo *info = nullptr) {
+                       BuildInfo *info = nullptr) {
     std::string error;
-    auto result = vspk::build_impulse_responses(hrtf, room, settings, rate, &error, info);
+    auto result = vspk::build_impulse_responses(hrtf, settings, rate, &error, info);
     if (!result) std::fprintf(stderr, "%s\n", error.c_str());
     CHECK(result);
     return *result;
@@ -370,47 +369,15 @@ void synthetic_room() {
     CHECK(std::fabs(correlation({h[0], other[0]}, 500, 15000)) < 0.15);
 }
 
-void measured_room() {
-    const Hrtf hrtf = simple_head(48000, 15);
-    // The same head with a softer loudspeaker, an echo after 10 ms, and another rate.
-    for (const std::uint32_t rate : {48000u, 44100u}) {
-        Hrtf room = simple_head(rate, 45);
-        const std::uint32_t taps = rate / 10;
-        std::vector<float> samples(room.directions.size() * 2 * taps);
-        for (std::size_t r = 0; r < room.directions.size() * 2; r++)
-            for (std::uint32_t i = 0; i < room.taps; i++) {
-                const float x = 0.25f * room.samples[r * room.taps + i];
-                samples[r * taps + i] += x;
-                samples[r * taps + i + rate / 100] += 0.5f * x;
-            }
-        room.kind = Hrtf::Kind::kRoom;
-        room.taps = taps;
-        room.samples = samples;
-        RenderSettings s;
-        const vspk::Head head(hrtf, s);
-        const EarSignals h = vspk::measured_room(head, room, s, {0, 0}, 200);
-        CHECK_NEAR(part_energy(h[0], 0, 200 + 144), 0, 1e-12);
-        const EarSignals direct = head.toward({0, 0});
-        CHECK_NEAR(vspk::weighted_power(h[0], 48000) / vspk::weighted_power(direct[0], 48000), 0.25,
-                   0.01);
-        const double at = center(h[0], 48000) * 48000 - 200;
-        CHECK_NEAR(at, 480 + center(direct[0], 48000) * 48000 -
-                           static_cast<double>(vspk::onset(direct)), 1.5);
-    }
-}
-
 void amount() {
     const Hrtf head = simple_head(48000, 15);
     RenderSettings s;
     BuildInfo half, whole;
-    s.room_amount = 0;
-    const ImpulseResponses none = build(head, s, 48000), without = build(head, plain(), 48000);
-    CHECK(none.h == without.h);
     s.room_amount = 0.5;
-    const ImpulseResponses first = build(head, s, 48000, nullptr, &half);
+    const ImpulseResponses first = build(head, s, 48000, &half);
     CHECK(build(head, s, 48000).h == first.h);
     s.room_amount = 1;
-    const ImpulseResponses more = build(head, s, 48000, nullptr, &whole);
+    const ImpulseResponses more = build(head, s, 48000, &whole);
     for (std::size_t c = 0; c < VSPK_CHANNELS; c++)
         if (c != 3) CHECK_NEAR(whole.room_db[c] - half.room_db[c], 6.02, 0.01);
     CHECK(whole.seconds > 0.1 && whole.seconds <= 0.31);
@@ -428,9 +395,9 @@ void amount() {
 void refused() {
     const Hrtf head = simple_head(48000, 45);
     std::string error;
-    const auto works = [&](const RenderSettings &s, double rate, const Hrtf *room = nullptr) {
+    const auto works = [&](const RenderSettings &s, double rate) {
         error.clear();
-        const bool result = vspk::build_impulse_responses(head, room, s, rate, &error).has_value();
+        const bool result = vspk::build_impulse_responses(head, s, rate, &error).has_value();
         CHECK(result == error.empty());
         return result;
     };
@@ -438,9 +405,6 @@ void refused() {
     for (const double rate : {0., 7999., 192001., 384000., -48000., std::nan("")})
         CHECK(!works(plain(), rate));
     RenderSettings s = plain();
-    s.room = RoomKind::kMeasured;
-    CHECK(!works(s, 48000));
-    CHECK(!works(s, 48000, &head));
     for (const vspk::RenderParameter &p : vspk::render_parameters()) {
         for (const double value : {p.low - 1, p.high + 1, std::nan("")}) {
             s = plain();
@@ -465,9 +429,8 @@ void nonsense() {
     std::uniform_real_distribution<float> uniform(-1, 1);
     int built = 0;
     for (int i = 0; i < 60; i++) {
-        const auto random = [&](Hrtf::Kind kind) {
+        const auto random = [&] {
             Hrtf h;
-            h.kind = kind;
             constexpr std::uint32_t kRates[] = {8000, 11025, 44100, 48000, 383999};
             constexpr std::uint32_t kTaps[] = {16, 17, 100, 3000};
             h.rate = kRates[generator() % 5];
@@ -484,13 +447,12 @@ void nonsense() {
             CHECK(vspk::hrtf_problem(h).empty());
             return h;
         };
-        const Hrtf hrtf = random(Hrtf::Kind::kFreeField), room = random(Hrtf::Kind::kRoom);
+        const Hrtf hrtf = random();
         RenderSettings s;
-        s.room = static_cast<RoomKind>(generator() % 3);
+        s.room_amount = generator() % 2;
         s.room_length_ms = 50;
         std::string error;
-        const auto r = vspk::build_impulse_responses(hrtf, &room, s, generator() % 2 ? 48000 : 8000,
-                                                     &error);
+        const auto r = vspk::build_impulse_responses(hrtf, s, generator() % 2 ? 48000 : 8000, &error);
         if (!r) continue;
         built++;
         for (const auto &channel : r->h)
@@ -501,36 +463,32 @@ void nonsense() {
 }
 
 void shipped() {
-    for (const char *name : {"KU100", "KEMAR"}) {
-        std::string error;
-        const auto hrtf = vspk::read_hrtf_file(data + "/" + name + ".vhrtf", &error);
-        const auto room = vspk::read_hrtf_file(data + "/" + name + "-room.vhrtf", &error);
-        CHECK(hrtf && room && room->kind == Hrtf::Kind::kRoom);
-        CHECK(hrtf->directions.size() == 314 && room->directions.size() == 8);
-        for (const RoomKind kind : {RoomKind::kNone, RoomKind::kSynthetic, RoomKind::kMeasured}) {
-            RenderSettings s;
-            s.room = kind;
-            const ImpulseResponses r = build(*hrtf, s, 48000, &*room);
-            const auto level = [&r](std::size_t c, std::size_t ear) {
-                return db(vspk::weighted_power(signal(r.h[c][ear]), 48000));
-            };
-            // Left is left and about as loud as right is on the right; the middle is in the middle.
-            for (const std::size_t c : {0u, 4u, 6u}) {
-                CHECK(level(c, 0) > level(c, 1) + 3);
-                CHECK_NEAR(level(c, 0), level(c + 1, 1), 1.5);
-                CHECK_NEAR(level(c, 1), level(c + 1, 0), 2.5);
-            }
-            CHECK_NEAR(level(2, 0), level(2, 1), 1.5);
-            // Bass from everywhere reaches both ears alike. A room cancels single frequencies, not at
-            // both ears equally, so the mean over the band counts there.
-            const auto bass = [&r](std::size_t c, std::size_t ear) {
-                double sum = 0;
-                for (int f = 50; f <= 160; f += 5) sum += power_at(signal(r.h[c][ear]), f, 48000);
-                return db(sum / 23);
-            };
-            for (std::size_t c = 0; c < 8; c++)
-                if (c != 3) CHECK_NEAR(bass(c, 0), bass(c, 1), kind == RoomKind::kNone ? 1 : 2);
+    std::string error;
+    const auto hrtf = vspk::read_hrtf_file(data + "/KU100.vhrtf", &error);
+    CHECK(hrtf && hrtf->directions.size() == 314);
+    for (const double amount : {0., 0.5}) {
+        RenderSettings s;
+        s.room_amount = amount;
+        const ImpulseResponses r = build(*hrtf, s, 48000);
+        const auto level = [&r](std::size_t c, std::size_t ear) {
+            return db(vspk::weighted_power(signal(r.h[c][ear]), 48000));
+        };
+        // Left is left and about as loud as right is on the right; the middle is in the middle.
+        for (const std::size_t c : {0u, 4u, 6u}) {
+            CHECK(level(c, 0) > level(c, 1) + 3);
+            CHECK_NEAR(level(c, 0), level(c + 1, 1), 1.5);
+            CHECK_NEAR(level(c, 1), level(c + 1, 0), 2.5);
         }
+        CHECK_NEAR(level(2, 0), level(2, 1), 1.5);
+        // Bass from everywhere reaches both ears alike. A room cancels single frequencies, not at
+        // both ears equally, so the mean over the band counts there.
+        const auto bass = [&r](std::size_t c, std::size_t ear) {
+            double sum = 0;
+            for (int f = 50; f <= 160; f += 5) sum += power_at(signal(r.h[c][ear]), f, 48000);
+            return db(sum / 23);
+        };
+        for (std::size_t c = 0; c < 8; c++)
+            if (c != 3) CHECK_NEAR(bass(c, 0), bass(c, 1), amount == 0 ? 1 : 2);
     }
 }
 
@@ -546,7 +504,6 @@ int main(int argc, char **argv) {
     equalization();
     bass();
     synthetic_room();
-    measured_room();
     amount();
     refused();
     nonsense();

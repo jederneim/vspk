@@ -132,8 +132,7 @@ int main(int argc, char **argv) {
     case Options::Command::kDaemon: return run_daemon();
     case Options::Command::kSet: return set_settings(options->set);
     case Options::Command::kImportHrtf:
-        return vspk::import_hrtf_main(options->room ? vspk::Hrtf::Kind::kRoom
-                                                    : vspk::Hrtf::Kind::kFreeField);
+        return vspk::import_hrtf_main();
 #if VSPK_DEV_COMMANDS
     case Options::Command::kDump: return dump(options->seconds, options->file);
     case Options::Command::kRender: return render(options->arguments);

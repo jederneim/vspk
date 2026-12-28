@@ -38,7 +38,7 @@ Hrtf example() {
 }
 
 bool same(const Hrtf &a, const Hrtf &b) {
-    return a.kind == b.kind && a.rate == b.rate && a.taps == b.taps && a.samples == b.samples &&
+    return a.rate == b.rate && a.taps == b.taps && a.samples == b.samples &&
            a.directions.size() == b.directions.size() &&
            std::memcmp(a.directions.data(), b.directions.data(), a.directions.size() * 8) == 0;
 }
@@ -96,9 +96,9 @@ void refused() {
         return data;
     };
     CHECK(!decode(with(0, 'X')));
-    // version, kind, rate, directions, taps, zero
+    // version, zero, rate, directions, taps, zero
     for (const std::uint32_t value : {0u, 2u, 0xffffffffu}) CHECK(!decode(with(8, value)));
-    for (const std::uint32_t value : {2u, 0xffffffffu}) CHECK(!decode(with(12, value)));
+    for (const std::uint32_t value : {1u, 0xffffffffu}) CHECK(!decode(with(12, value)));
     for (const std::uint32_t value : {0u, 7999u, 384001u, 0xffffffffu})
         CHECK(!decode(with(16, value)));
     for (const std::uint32_t value : {0u, 4u, 6u, 32768u, 32769u, 0x80000000u, 0xffffffffu})

@@ -13,7 +13,7 @@ namespace vspk {
 
 inline constexpr double kBuilderMinRate = 8000, kBuilderMaxRate = 192000;
 
-// What M9 wants to know about a result.
+// For judging a result.
 struct BuildInfo {
     // The largest output of each ear for input within -1 .. 1: the sum of all magnitudes.
     std::array<double, kEars> worst_case = {};
@@ -25,9 +25,8 @@ struct BuildInfo {
 // Computes the responses for the convolver (docs/SPEC.md 5.9). Takes a while and allocates: never on
 // the render thread. The same input gives the same result.
 //
-// hrtf: a free-field HRTF without a problem (hrtf_problem). room: one of kind kRoom, needed only for
-// RoomKind::kMeasured, else it may be null. Empty, with a reason, if it cannot be done.
-std::optional<ImpulseResponses> build_impulse_responses(const Hrtf &hrtf, const Hrtf *room,
+// hrtf: without a problem (hrtf_problem). Empty, with a reason, if it cannot be done.
+std::optional<ImpulseResponses> build_impulse_responses(const Hrtf &hrtf,
                                                         const RenderSettings &settings, double rate,
                                                         std::string *error,
                                                         BuildInfo *info = nullptr);

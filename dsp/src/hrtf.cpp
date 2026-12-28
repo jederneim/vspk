@@ -21,22 +21,18 @@ static_assert(sizeof(Direction) == 2 * sizeof(float));
 
 struct Header {
     char magic[8];
-    std::uint32_t version, kind, rate, directions, taps, zero;
+    std::uint32_t version, zero1, rate, directions, taps, zero2;
 };
 static_assert(sizeof(Header) == kHrtfHeaderSize);
 
 constexpr char kMagic[] = "VSPKHRTF";
 
-std::string problem(std::uint32_t kind, std::uint32_t rate, std::uint64_t directions,
-                    std::uint32_t taps) {
-    const std::uint32_t most =
-        kind == static_cast<std::uint32_t>(Hrtf::Kind::kRoom) ? kHrtfMaxRoomTaps : kHrtfMaxTaps;
-    if (kind > static_cast<std::uint32_t>(Hrtf::Kind::kRoom)) return "unknown kind";
+std::string problem(std::uint32_t rate, std::uint64_t directions, std::uint32_t taps) {
     if (rate < kHrtfMinRate || rate > kHrtfMaxRate) return "unusable rate";
     if (directions == 0) return "no directions";
     if (directions > kHrtfMaxDirections) return "too many directions";
     if (taps < kHrtfMinTaps) return "responses too short";
-    if (taps > most) return "responses too long";
+    if (taps > kHrtfMaxTaps) return "responses too long";
     if (directions * kEars * taps > kHrtfMaxSamples) return "too much data";
     return "";
 }
@@ -44,8 +40,8 @@ std::string problem(std::uint32_t kind, std::uint32_t rate, std::uint64_t direct
 std::string problem(const Header &header) {
     if (std::memcmp(header.magic, kMagic, sizeof header.magic) != 0) return "not an HRTF file";
     if (header.version != kHrtfVersion) return "unknown version";
-    if (header.zero != 0) return "damaged header";
-    return problem(header.kind, header.rate, header.directions, header.taps);
+    if (header.zero1 != 0 || header.zero2 != 0) return "damaged header";
+    return problem(header.rate, header.directions, header.taps);
 }
 
 std::size_t direction_bytes(const Header &header) { return header.directions * sizeof(Direction); }
@@ -69,7 +65,6 @@ std::string content_problem(const Hrtf &hrtf) {
 
 Hrtf sized(const Header &header) {
     Hrtf hrtf;
-    hrtf.kind = static_cast<Hrtf::Kind>(header.kind);
     hrtf.rate = header.rate;
     hrtf.taps = header.taps;
     hrtf.directions.resize(header.directions);
@@ -112,8 +107,7 @@ ssize_t read_all(int descriptor, void *out, std::size_t size, std::uint64_t end)
 }  // namespace
 
 std::string hrtf_problem(const Hrtf &hrtf) {
-    const std::string why = problem(static_cast<std::uint32_t>(hrtf.kind), hrtf.rate,
-                                    hrtf.directions.size(), hrtf.taps);
+    const std::string why = problem(hrtf.rate, hrtf.directions.size(), hrtf.taps);
     if (!why.empty()) return why;
     if (hrtf.samples.size() != hrtf.directions.size() * kEars * hrtf.taps) return "wrong size";
     return content_problem(hrtf);
@@ -123,7 +117,6 @@ std::vector<unsigned char> encode_hrtf(const Hrtf &hrtf) {
     Header header = {};
     std::memcpy(header.magic, kMagic, sizeof header.magic);
     header.version = kHrtfVersion;
-    header.kind = static_cast<std::uint32_t>(hrtf.kind);
     header.rate = hrtf.rate;
     header.directions = static_cast<std::uint32_t>(hrtf.directions.size());
     header.taps = hrtf.taps;
