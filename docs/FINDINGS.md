@@ -696,6 +696,28 @@ and room responses of SADIE II; `fail-issue-72`, `-77` and `-79` are refused wit
   reach +28 dB; with the measured one +26 dB, without a room +21 dB (level as the downmix at a gain of
   0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB. Headroom is for M9.
 
+**F-109 Time of a render callback of the convolver** (`vspk-convolver-bench`: 8 channels, responses of 0.3 s,
+512 frames per callback at the pace of an output, realtime scheduling, 9 s per rate, two runs). Processor time
+in percent of the buffer's duration, mean and 99.9th percentile:
+
+| Rate | Block | Mac, mean | Mac, 99.9 % | VM, mean | VM, 99.9 % |
+|---|---|---|---|---|---|
+| 44.1 kHz | 256 | 5.0 | 6.0-7.5 | 7 | 13-15 |
+| 48 kHz | 256 | 5.7 | 14.3-14.6 | 8 | 15-17 |
+| 88.2 kHz | 512 | 15 | 17-26 | 20 | 33-36 |
+| 96 kHz | 512 | 17 | 20-21 | 22 | 37-43 |
+| 176.4 kHz | 1024 | 37 | 44 | 44 | 88 |
+| 192 kHz | 1024 | 41-42 | 49-56 | 45 | 96-97 |
+
+- In these runs no callback took longer than its buffer, but on the VM the slowest ones at 192 kHz come close.
+- The convolver itself is not the reason for that: called without pauses, the same code on the VM needs 2 % at
+  44.1 kHz and 18 % at 192 kHz (Mac: 3 and 40 %), with a 99.9th percentile of 25 % (Mac 45 %). Between
+  callbacks the processor slows down and forgets, and the VM shares its processors with the host.
+- Block size, Mac: at 192 kHz, 256 frames take 96 % in the mean, 512 take 45 %, 1024 take 41 % and spread
+  less. At 96 kHz, 256 take 21 %, 512 take 17 %, 1024 take 19 %.
+- Without realtime scheduling the means are the same, but the 99.9th percentile was up to twice as high (Mac).
+- The tests of `dsp/` pass on macOS 12 on the Mac too, including the sandbox of F-106.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

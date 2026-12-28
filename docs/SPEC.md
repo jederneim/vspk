@@ -551,7 +551,8 @@ thread. Another room or another HRTF changes the responses, not the realtime cod
 
 **Convolver** (`dsp/src/convolver.h`). With a block of B frames, the first 2B samples of each response are
 applied directly in the time domain, the rest in partitions of B samples with FFTs of 2B (Accelerate), so that
-the convolution adds no latency of its own. B is 256 up to 50 kHz and 512 above (F-109). The work for the FFT
+the convolution adds no latency of its own. B is 256 up to 48 kHz, 512 up to 96 kHz and
+1024 above (F-109). The work for the FFT
 part is spread over the block that follows, so callbacks of the same size do the same work. It accepts any
 number of frames per call, treats samples that are not numbers as 0, limits input to ±1e6, replaces tiny
 values by 0 (they would slow the processor down), and follows the realtime rules. FFT setups and buffers are
@@ -579,7 +580,7 @@ settings. The same input gives the same result. Steps:
 The LFE channel goes to both ears through a low-pass (Linkwitz-Riley, 24 dB per octave, 120 Hz), without an
 HRIR, and starts after the declared latency. Its gain and the headroom are decided in M9.
 
-Building takes about 0.1 s (VM), so the responses for a new rate or setting have to be built before the
+Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room), so the responses for a new rate or setting have to be built before the
 renderer needs them.
 
 Everything that is a matter of taste is a number with a name, a range and a default in
@@ -754,7 +755,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
-| Time of a render callback with binaural processing, test Mac, 512 frames | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz; to be confirmed by measuring |
+| Time of a render callback with binaural processing, test Mac, 512 frames | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz, in the mean; met (F-109). At 192 kHz single callbacks reach 56 % |
 | Latency added by binaural processing | below 1 ms (0.5 ms), and part of the reported latency |
 | Recovery after any event in section 8 | without user action, within 5 s of the cause ending; a sleep ends when the system has woken its drivers (F-85) |
 
