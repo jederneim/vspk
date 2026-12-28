@@ -18,7 +18,7 @@ Phase 1 delivers:
 - the router library,
 - the router CLI, mainly for automated tests.
 
-Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M9-M11, except for the daemon)**:
+Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M9, except for the daemon and the app)**:
 
 - binaural rendering, so that the channels sound like speakers around the listener (5.9; the signal processing
   exists, but the router does not use it yet),
@@ -55,7 +55,7 @@ Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
 | Router library `libvspkrouter` | C++20 core (Objective-C++ for app watching), C API with a module map for Swift | Plays the ring on the physical device, controls clock and latency, implements the operating modes |
 | `vspk` | C++20, uses only the C APIs | One executable: the CLI that runs and inspects the router, and the daemon (11) |
 | Control client `libvspkcontrol` | C API with a module map for Swift | What the app and the CLI use to talk to the daemon (12) |
-| App `Virtual Speakers` (planned, M10) | Swift, AppKit and SwiftUI | Settings, state, licenses (13). Not a client of the broker and without the router library |
+| App `Virtual Speakers` | Swift, AppKit and SwiftUI | Settings, state, licenses (13). Not a client of the broker and without the router library |
 | Protocol header | C17 and C++20 | Memory layout, messages, ring functions; shared by all |
 
 Build: CMake with CTest. The only third-party code is libmysofa, vendored at a fixed version and run only in
@@ -75,11 +75,11 @@ newer system than the deployment target are not used; availability warnings are 
 | Device UID | `io.github.jederneim.vspk.driver.speakers` |
 | Model UID | `io.github.jederneim.vspk.driver.model.speakers` |
 | Broker label and mach service | `io.github.jederneim.vspk.broker` |
-| CLI signing identifier | `io.github.jederneim.vspk.cli`; also that of the app's bundle while `vspk` is its only executable |
+| CLI signing identifier | `io.github.jederneim.vspk.cli` |
 | Test client signing identifier | `io.github.jederneim.vspk.testclient` (development only) |
 | Log subsystem | `io.github.jederneim.vspk` |
-| App name, also `CFBundleName` (planned, M10) | `Virtual Speakers` (one character more than Apple recommends, like Activity Monitor) |
-| App bundle ID | `io.github.jederneim.vspk.app` |
+| App name, also `CFBundleName` | `Virtual Speakers` (one character more than Apple recommends, like Activity Monitor) |
+| App bundle ID and signing identifier | `io.github.jederneim.vspk.app` |
 | Daemon label and mach service | `io.github.jederneim.vspk.router` |
 
 | Path | Content |
@@ -90,7 +90,7 @@ newer system than the deployment target are not used; availability warnings are 
 | `/Library/Application Support/io.github.jederneim.vspk/router.req` | Code requirement for routers, root-owned |
 | `/Library/Application Support/io.github.jederneim.vspk/state.plist` | Saved configuration, written by the broker |
 | `~/Library/Application Support/io.github.jederneim.vspk/rate-offsets.plist` | Clock offsets per device and rate, written by the router |
-| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTFs in `Contents/Resources` (planned, M10; until then the bundle holds only `vspk`, as its main executable) |
+| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` the licenses and the icon in `Contents/Resources`, and there the shipped HRTFs too (planned, M9) |
 | `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon |
 | `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon; `settings.plist.damaged` is one that could not be read |
 | `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M9) |
@@ -885,22 +885,32 @@ for an error a text in English.
 - The client library connects again by itself when the daemon comes back, and says so.
 - The daemon reads and sends levels only while somebody subscribes to them.
 
-## 13. App (planned, M10)
+## 13. App
 
 An ordinary app with one main window, for macOS 12 and later, in English. It shows and changes what the daemon
 holds, and keeps no settings of its own about the sound. Closing the window or quitting the app does not
 affect the sound.
 
 - **Output**: a list of the devices that can be used. A chosen device that is unplugged stays in the list,
-  marked as such.
+  marked as such. The last entry is "None": nothing is played, and the virtual device is hidden (11).
 - **Operating mode**: the three modes of 5.6, each with a sentence that says when the output runs, what
   happens to the beginning of a sound, and whom it suits. With `apps`, the list of apps, chosen in the file
-  dialog or from the running apps and shown with name and icon. With `on-demand` and `apps`, the hold time.
+  dialog or from the running apps with a Dock icon, and shown with name and icon. With `on-demand` and `apps`, the hold time.
 - **Rendering**: binaural or plain downmix; for binaural, the HRTF with import and removal, and the amount of room.
+  If the router plays something else than was chosen, the app says so. An imported HRTF gets the name of its file,
+  with a number if there is one of that name, and is chosen at once. Removing one asks first; if it was in use, the
+  shipped one takes its place.
 - **State**: what the router does now, rate and latency, the last error in plain words, and a **level meter
-  for each of the 8 channels**, so that one can see which speakers an app uses.
-- Changes take effect at once; there is no Apply button. A refused change jumps back and says why.
-- If the daemon does not answer, the app says so and what to do, and connects by itself when the daemon is back.
+  for each of the 8 channels**, so that one can see which speakers an app uses. They show the ring, before volume and
+  rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for
+  only while the window can be seen.
+- Changes take effect at once; there is no Apply button. A refused change jumps back and says why, next to the setting.
+  One change is sent at a time, and of several for one setting only the last, so that a slider does not leave a queue
+  behind. A change stays visible until the daemon's state has it.
+- If the daemon does not answer for 2 s, the app says so and what to do, and connects by itself when the daemon is back.
+  A shorter pause, as after a crash, is not shown.
+- The daemon's and the router's messages are translated into words that need no knowledge of routers and brokers. What
+  the app does not know is shown as it is.
 - **Open source licenses**, in a window of its own, opened from the app menu: the project's `LICENSE` and
   every file in `LICENSES/`, among them `NullAudio.txt`, libmysofa and the HRTF data, each complete and with
   the name of the part it applies to. They are read from the app's bundle, so the window works without the
