@@ -90,7 +90,7 @@ newer system than the deployment target are not used; availability warnings are 
 | `/Library/Application Support/io.github.jederneim.vspk/router.req` | Code requirement for routers, root-owned |
 | `/Library/Application Support/io.github.jederneim.vspk/state.plist` | Saved configuration, written by the broker |
 | `~/Library/Application Support/io.github.jederneim.vspk/rate-offsets.plist` | Clock offsets per device and rate, written by the router |
-| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` the licenses and the icon in `Contents/Resources`, and there the shipped HRTFs too (planned, M9) |
+| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk`, the licenses and the icon in `Contents/Resources`, and there the shipped HRTFs too (planned, M9) |
 | `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon |
 | `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon; `settings.plist.damaged` is one that could not be read |
 | `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M9) |
