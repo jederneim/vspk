@@ -53,6 +53,10 @@ expect 2 dump "$work/ring.wav"
 expect 2 dump --seconds 0 "$work/ring.wav"
 [[ ! -e $work/ring.wav ]] || fail "a usage error leaves a file"
 
+expect 2 import-hrtf file.sofa
+expect 1 import-hrtf </dev/null
+expect 1 import-hrtf <"$0"
+
 expect 0 devices
 grep -q "$base" "$work/out" && fail "lists Virtual Speakers"
 expect 0 devices --json

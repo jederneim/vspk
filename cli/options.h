@@ -24,12 +24,13 @@ struct RunOptions {
 };
 
 struct Options {
-    enum class Command { kDevices, kRun, kStatus, kDump, kUnconfigure, kHelp };
+    enum class Command { kDevices, kRun, kStatus, kDump, kUnconfigure, kImportHrtf, kHelp };
     Command command = Command::kHelp;
     bool json = false;
     RunOptions run;
     double seconds = 0;
     std::string file;
+    bool room = false;  // of import-hrtf
 };
 
 extern const char kUsage[];

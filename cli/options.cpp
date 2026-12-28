@@ -12,6 +12,7 @@ const char kUsage[] =
     "       vspk status [--json]              what the driver and the router are doing\n"
     "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
+    "       vspk import-hrtf < IN.sofa > OUT  convert an HRTF (--room: room responses)\n"
     "Options of run:\n"
     "  --mode MODE          when the output runs: on-demand (default; while something plays;\n"
     "                       cuts off the beginning of a sound), always, or apps (always while\n"
@@ -61,6 +62,14 @@ public:
         if (command == "unconfigure") {
             options_.command = Options::Command::kUnconfigure;
             if (next_++ < arguments_.size()) return unexpected();
+            return options_;
+        }
+        if (command == "import-hrtf") {
+            options_.command = Options::Command::kImportHrtf;
+            while (next_ < arguments_.size()) {
+                if (arguments_[next_++] != "--room") return unexpected();
+                options_.room = true;
+            }
             return options_;
         }
         if (command == "dump") return parse_dump();
