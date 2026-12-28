@@ -6,18 +6,21 @@
 # console; restores the power settings. Run by tests/sleep-live.sh as a job of its own.
 #
 #   sleep-checks.sh TOOLS [--output UID] [--asleep SECONDS] [--wander FRAMES]
-#                   [--only dark|deep|idle] [--modes MODE,...]
+#                   [--only dark|deep|idle] [--modes MODE,...] [--with run|daemon]
 #
 # --asleep is the time until the scheduled wake (default 70, at least 60). Without --only it does
 # dark and deep. "idle" waits until the Mac falls asleep by itself, once in each mode with the router
 # running, which takes about three minutes per mode; --modes selects from always, on-demand and apps.
 # --wander is as for router-checks.sh.
+#
+# --with daemon (default run) uses the installed daemon with binaural rendering instead of `vspk run`, with the
+# app and its level meters open. The user's settings and clock offsets are set aside and come back at the end.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-output= asleep=70 only= wander=0 modes=always,on-demand,apps
+output= asleep=70 only= wander=0 modes=always,on-demand,apps with=run
 while [ $# -gt 1 ]; do
     case $1 in
     --output) output=$2 ;;
@@ -25,13 +28,21 @@ while [ $# -gt 1 ]; do
     --only) only=$2 ;;
     --wander) wander=$2 ;;
     --modes) modes=$2 ;;
+    --with) with=$2 ;;
     *) usage ;;
     esac
     shift 2
 done
-[ $# = 0 ] || usage
+reason="woken up"
+[ $with = run ] || reason=  # the daemon does not tell it
+[ $# = 0 ] && [[ $with = run || $with = daemon ]] || usage
 . "$TOOLS/checks-lib.sh"
 . "$TOOLS/router-lib.sh"
+
+run_router() { if [ $with = daemon ]; then daemon_router "$@"; else start_router "$@"; fi; }
+end_router() { if [ $with = daemon ]; then end_daemon_router; else stop_router; fi; }
+APP_PATH="/Applications/Virtual Speakers.app"
+app_runs() { pgrep -x -f "$APP_PATH/Contents/MacOS/Virtual Speakers" > /dev/null; }
 
 lines() { wc -l < "$TEMP/sleep.jsonl" | tr -d ' '; }
 now() { /usr/bin/python3 -c 'import time; print(time.time())'; }
@@ -78,7 +89,7 @@ check_dark() {
     since=$(now)
     caffeinate -u -t 2 &
     check "  awake again: it plays" stats_say "$TEMP/sleep.jsonl" recovered "$marked" \
-        --since "$since" --reason "woken up"
+        --since "$since" --reason "$reason"
     sleep_log "$begun"
     sound_after
 }
@@ -102,7 +113,7 @@ check_deep() {
     echo "     the system took $took s to wake up"
     since=$(echo "$(wake_time) + ${took:-0}" | bc)
     check "  it plays with the sound" stats_say "$TEMP/sleep.jsonl" recovered "$marked" \
-        --since "$since" --reason "woken up" --playing
+        --since "$since" --reason "$reason" --playing
     check "  the output was stopped before" run grep -m 1 '"state":"stopped"' <(since_mark)
     check "  and built once" [ "$(since_mark | grep -c '"event":"restart"')" = 1 ]
     caffeinate -u -t 2
@@ -140,7 +151,7 @@ check_idle() {
     on-demand) state=idle ;;
     apps) options=(--app "$APP"); start_app || fail "start an app" ;;
     esac
-    start_router sleep --mode "$mode" --hold 2 ${options[@]+"${options[@]}"} || {
+    run_router sleep --mode "$mode" --hold 2 ${options[@]+"${options[@]}"} || {
         fail "the router runs"
         return
     }
@@ -171,17 +182,23 @@ check_idle() {
     [ $state = idle ] || options=(--complete)
     check "  the next sound has the right latency" stats_say "$TEMP/part.stats" cut-off 1 \
         --wander "$wander" ${options[@]+"${options[@]}"}
-    stop_router
+    [ $with = run ] || check "  the app is still open" app_runs
+    end_router
     cp "$TEMP/sleep.jsonl" "$TEMP/idle-$mode.jsonl"
 }
 
 clean_up() {
-    stop_router
+    end_router
+    if [ $with = daemon ]; then
+        pkill -x -f "$APP_PATH/Contents/MacOS/Virtual Speakers"
+        stop_daemon
+        bring_back
+    fi
     pkill -x -f ".*/MacOS/$APP"
     [ ! -e "/Library/Application Support/$BASE/devctl-power.txt" ] || devctl restore-power
     "$VSPK" unconfigure 2> /dev/null
     mkdir -p "$TOOLS/results"
-    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TOOLS/results"
+    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TOOLS/results" 2> /dev/null
     clean_up_checks
 }
 
@@ -189,20 +206,27 @@ main() {
     stay_awake
     remember_default_output
     output=${output:-$default}
-    trap clean_up EXIT
     stop_daemon || exit 1
+    [ $with = run ] || set_aside || { fail "set the user's settings aside"; exit 1; }
+    trap clean_up EXIT
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
+    if [ $with = daemon ]; then
+        start_daemon && eventually 5 status_is "daemon.device=null" || { fail "the daemon answers"; exit 1; }
+        run open "$APP_PATH" && eventually 10 app_runs || fail "open the app"
+    fi
     if pgrep -x smbd > /dev/null; then fail "File Sharing is on; it can prevent sleep"; exit 1; fi
     if [ "$only" = idle ]; then
         for mode in ${modes//,/ }; do check_idle "$mode"; done
+        [ $with = run ] || no_new_crash
         devctl restore-power || fail "restore-power"
         exit $failed
     fi
-    start_router sleep --mode always || { fail "the router runs"; exit 1; }
+    run_router sleep --mode always || { fail "the router runs"; exit 1; }
     sleep 3
     [ "$only" = deep ] || check_dark
     [ "$only" = dark ] || check_deep
+    [ $with = run ] || no_new_crash
     exit $failed
 }
 main
