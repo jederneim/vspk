@@ -135,7 +135,7 @@ percent() { bc <<< "scale=1; ($2 - $1) * 100 / $3"; }
 
 # Clients and signals that come in the first moments of the daemon (F-120, F-121).
 check_start() {
-    local round crashed=0 refused=0 slow=0 silent=0 before began
+    local round crashed=0 refused=0 slow=0 silent=0 before began connected watchers=()
     for round in {1..20}; do
         stop_daemon || fail "the job ends"
         rm -f "${USER_FILES:?}/settings.plist"
@@ -162,6 +162,24 @@ check_start() {
         [ $(($(date +%s) - began)) -le 3 ] || slow=$((slow + 1))
     done
     check "the job is unloaded right after its start: ends at once, 20 times" [ $slow = 0 ]
+    # As at a logout with the app open.
+    slow=0
+    begin_sound 200
+    for round in {1..5}; do start "watch$round" "$TOOLS/vspk-watch" 200 levels; watchers+=("$last"); done
+    for round in {1..20}; do
+        start_daemon || fail "the job starts"
+        eventually 5 plays || fail "a sound"
+        # The clients try again every 2 s.
+        sleep "$(bc <<< "scale=3; 2.2 + $round / 50")"
+        began=$(date +%s)
+        stop_daemon || fail "the job ends"
+        [ $(($(date +%s) - began)) -le 3 ] || slow=$((slow + 1))
+    done
+    connected=$(cat "$TEMP"/watch[1-5] | grep -c '^connection 0$')
+    check "5 clients are connected at each of 20 starts" [ "$connected" -ge 100 ]
+    check "  the job is unloaded while they get levels: ends at once" [ $slow = 0 ]
+    for round in "${watchers[@]}"; do end "$round"; done
+    end_sound
     start_daemon || fail "the job starts"
     vspk set --mode on-demand --hold $HOLD --margin 300 || fail "the settings of the other checks"
 }
@@ -423,6 +441,7 @@ main() {
     stop_daemon || exit 1
     set_aside || { fail "set the user's settings aside"; exit 1; }
     trap clean_up EXIT
+    crash_reports > "$TEMP/reports"
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     start_daemon || exit 1
@@ -434,6 +453,11 @@ main() {
     for part in ${only//,/ }; do
         "check_$part"
     done
+    # A crash at the end of the process shows nowhere else.
+    sleep 10
+    crash_reports | diff "$TEMP/reports" - > "$TEMP/out"
+    check "there is no new crash report of vspk" [ ! -s "$TEMP/out" ]
     exit $failed
 }
+crash_reports() { find "$HOME/Library/Logs/DiagnosticReports" -name 'vspk-*' 2> /dev/null | sort; }
 main

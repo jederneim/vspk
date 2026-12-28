@@ -775,6 +775,14 @@ shows no cause. The part that failed there ran 8 times each with the daemon befo
 before, none after. So nothing points to the changes, but so few runs would not show a small difference. On the Mac the one
 whole run passed.
 
+**F-122 The daemon could crash at its end while clients were connected**, first seen once in the unit tests (VM). What XPC delivers is
+put on the server's queue once more, so requests and the answers to updates could still wait there when the end had begun, and then
+looked for a daemon that was already going. With 60 subscribers and constant changes the test crashed in 10 of 12 runs, in both ways.
+Now nothing is handled any more from the first step of the end on: no crash in 40 runs, nor in 120 runs of the whole
+`daemon_test` under load and 24 with AddressSanitizer. Installed, the job was unloaded 20 times on each machine while 5 clients got
+levels: it ended within 3 s each time, without a crash report. The live tests now look for new crash reports, because launchd
+hides such a crash.
+
 ## Listening
 
 F-114 to F-117 are the judgments of one listener, the user, on 28 December 2026, with headphones on the test Mac's
