@@ -10,9 +10,11 @@
 #include "exit_code.h"
 #include "options.h"
 #include "set.h"
+#include "sofa.h"
 #include "stats.h"
 #include "vspk/router.h"
 #if VSPK_DEV_COMMANDS
+#include "render.h"
 #include "run.h"
 #endif
 
@@ -129,8 +131,12 @@ int main(int argc, char **argv) {
     case Options::Command::kUnconfigure: return unconfigure();
     case Options::Command::kDaemon: return run_daemon();
     case Options::Command::kSet: return set_settings(options->set);
+    case Options::Command::kImportHrtf:
+        return vspk::import_hrtf_main(options->room ? vspk::Hrtf::Kind::kRoom
+                                                    : vspk::Hrtf::Kind::kFreeField);
 #if VSPK_DEV_COMMANDS
     case Options::Command::kDump: return dump(options->seconds, options->file);
+    case Options::Command::kRender: return render(options->arguments);
     case Options::Command::kRun: return run_router(options->run);
 #endif
     }

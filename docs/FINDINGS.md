@@ -646,8 +646,11 @@ lost frame.
 - `screensharingd` holds `PreventSystemSleep` and `UserIsActive` while somebody is connected. After the window
   was closed the first was released within 20 s, the second 15 s after the first. So a connection prevents
   sleep, and has to be closed before a sleep test.
+- Screen Sharing that is only turned on does not prevent sleep: 10 min after the visit the display went off, and
+  31 s later the Mac entered sleep "due to 'Idle Sleep'".
 - `screencapture` over ssh is no substitute. It exits with 0, but the picture shows the wallpaper and the menu
-  bar without any window, because the ssh session has no permission to record the screen.
+  bar without any window, because the ssh session has no permission to record the screen. It also
+  opens a dialog on the Mac that asks for this permission for `sshd-keygen-wrapper`, that is, for everything that comes over ssh.
 
 ## Binaural rendering
 
@@ -663,6 +666,60 @@ texts themselves have to be checked when the files are added).
 
 libmysofa has had vulnerabilities (CVE-2020-6860, "smaller security bug fixes" in 1.2), and its latest
 release, 1.3.5, hardens the parser against malformed input. SOFA files are HDF5 files, a complex format.
+
+**F-105 The licenses as delivered agree with F-104.** libmysofa 1.3.5: BSD 3-clause for the library, for the
+k-d tree (John Tsiombikas) and for the resampler (from Speex: Jean-Marc Valin and Thorvald Natvig; two headers
+name the Xiph.Org Foundation); one header is in the public domain. The k-d tree and the resampler are not
+compiled. SADIE II 2-2: the Apache License 2.0 as a file of its own, with no copyright notice filled in.
+
+**F-106 Of the sandboxes for `sandbox_init`, only a profile given as text works on macOS 27.3.** The named
+profiles (`pure-computation`, `no-write`, `no-internet`) get the calling process killed with SIGKILL;
+`kSBXProfilePureComputation` is gone from the SDK. `(version 1)(deny default)` works: descriptors that are
+already open stay usable, `open` fails.
+
+**F-107 libmysofa 1.3.5 still has memory errors on damaged files.** 3000 files, made by damaging eight real SOFA
+files at random, went through the import. Without sanitizers 396 were accepted, the others refused, and
+nothing crashed. With AddressSanitizer the import process ended three times with a memory error inside the
+library; the program that had started it was never affected. The eight are from the library's test files. As
+they are, the HRIRs from CIPIC, LISTEN, MIT (KEMAR), TH Köln and ARI (`hrtf_c_nh898`) are accepted, like the HRIRs
+and room responses of SADIE II; `fail-issue-72`, `-77` and `-79` are refused with a message.
+
+**F-108 The responses of SADIE II** (subjects D1 and D2, 48 kHz).
+
+- They ring before the sound, at about a tenth of the peak for up to 0.4 ms. On the horizontal plane, the
+  sample in which the louder ear first reaches a tenth of the peak varies irregularly between 72 and 98 from
+  direction to direction. That in which it first reaches half of it lies between 89 at the side and 101 in
+  front, as the way around the head demands; only within 15° of straight behind up to 110. Taking the tenth as
+  the arrival made the rendering up to 0.5 ms later than declared.
+- The room responses have 50 directions. Their 0.3 s are 14,400 samples; zeros follow.
+- The room, taken from 3 ms after the direct sound, has 7.6 to 14.5 dB less energy than the direct sound of the
+  speakers' directions, both ears together. At the default amount of 0.5 that is 13.7 to 20.5 dB; the
+  synthetic room with its default settings has 11 to 14 dB less.
+- With the synthetic room and all eight channels at full scale with the worst possible signs, the output could
+  reach +28 dB; with the measured one +26 dB, without a room +21 dB (level as the downmix at a gain of
+  0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB. Headroom is for M9.
+
+**F-109 Time of a render callback of the convolver** (`vspk-convolver-bench`: 8 channels, responses of 0.3 s,
+512 frames per callback at the pace of an output, realtime scheduling, 9 s per rate, two runs). Processor time
+in percent of the buffer's duration, mean and 99.9th percentile:
+
+| Rate | Block | Mac, mean | Mac, 99.9 % | VM, mean | VM, 99.9 % |
+|---|---|---|---|---|---|
+| 44.1 kHz | 256 | 5.0 | 6.0-7.5 | 7 | 13-15 |
+| 48 kHz | 256 | 5.7 | 14.3-14.6 | 8 | 15-17 |
+| 88.2 kHz | 512 | 15 | 17-26 | 20 | 33-36 |
+| 96 kHz | 512 | 17 | 20-21 | 22 | 37-43 |
+| 176.4 kHz | 1024 | 37 | 44 | 44 | 88 |
+| 192 kHz | 1024 | 41-42 | 49-56 | 45 | 96-97 |
+
+- In these runs no callback took longer than its buffer, but on the VM the slowest ones at 192 kHz come close.
+- The convolver itself is not the reason for that: called without pauses, the same code on the VM needs 2 % at
+  44.1 kHz and 18 % at 192 kHz (Mac: 3 and 40 %), with a 99.9th percentile of 25 % (Mac 45 %). Between
+  callbacks the processor slows down and forgets, and the VM shares its processors with the host.
+- Block size, Mac: at 192 kHz, 256 frames take 96 % in the mean, 512 take 45 %, 1024 take 41 % and spread
+  less. At 96 kHz, 256 take 21 %, 512 take 17 %, 1024 take 19 %.
+- Without realtime scheduling the means are the same, but the 99.9th percentile was up to twice as high (Mac).
+- The tests of `dsp/` pass on macOS 12 on the Mac too, including the sandbox of F-106.
 
 ## Microphone permission
 
@@ -695,7 +752,6 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 
 - Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
 - Developer ID and notarized signing.
-- Whether the Mac falls asleep by itself while Screen Sharing is turned on and nobody is connected.
 - Listening on outputs other than the USB DAC, and multichannel films or games: only test files with 6 and 8 channels.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.

@@ -12,9 +12,12 @@ const char kUsage[] =
     "       vspk set [options]                change the settings of the daemon\n"
     "       vspk daemon                       started by launchd: plays in the background\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
+    "       vspk import-hrtf < IN.sofa > OUT  convert an HRTF (--room: room responses)\n"
 #if VSPK_DEV_COMMANDS
     "       vspk run --device UID [options]   run the router until it is interrupted\n"
     "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
+    "       vspk render --hrtf FILE [options] IN.wav OUT.wav   what binaural rendering makes of a\n"
+    "                                         file; \"vspk render\" alone lists the options\n"
     "Options of run:\n"
     "  --mode MODE          when the output runs: on-demand (default; while something plays;\n"
     "                       cuts off the beginning of a sound), always, or apps (always while\n"
@@ -99,7 +102,20 @@ public:
             options_.set = *set;
             return options_;
         }
+        if (command == "import-hrtf") {
+            options_.command = Options::Command::kImportHrtf;
+            while (next_ < arguments_.size()) {
+                if (arguments_[next_++] != "--room") return unexpected();
+                options_.room = true;
+            }
+            return options_;
+        }
 #if VSPK_DEV_COMMANDS
+        if (command == "render") {
+            options_.command = Options::Command::kRender;
+            options_.arguments.assign(arguments_.begin() + 1, arguments_.end());
+            return options_;
+        }
         if (command == "dump") return parse_dump();
         if (command == "run") return parse_run();
 #endif

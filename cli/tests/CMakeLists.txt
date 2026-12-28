@@ -24,9 +24,11 @@ add_test(NAME cli.wav_reader COMMAND /usr/bin/python3 "${CMAKE_CURRENT_SOURCE_DI
   "${CMAKE_SOURCE_DIR}/tests" "${wav_directory}")
 set_tests_properties(cli.wav_reader PROPERTIES FIXTURES_REQUIRED wav_files)
 
+vspk_cli_test(wav_reader_test wav_reader.cpp "${CMAKE_CURRENT_BINARY_DIR}/wav_reader")
+
 function(vspk_cli_command_test name target variant)
   add_test(NAME cli.${name} COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.sh"
-    "$<TARGET_FILE:${target}>" ${variant})
+    "$<TARGET_FILE:${target}>" ${variant} "${CMAKE_SOURCE_DIR}/dsp/data")
   set_tests_properties(cli.${name} PROPERTIES TIMEOUT 180)
 endfunction()
 if(VSPK_DEV_COMMANDS)

@@ -112,7 +112,7 @@ no menu bar app (FINDINGS R-10, R-11).
 
 | | Milestone | Status |
 |---|---|---|
-| M7 | DSP: convolver, IR builder, HRTF import | open |
+| M7 | DSP: convolver, IR builder, HRTF import | done 2026-12-28 |
 | M8 | Daemon, control protocol, one executable | open |
 | M9 | Voicing: HRTF, room, LFE, level | open |
 | M10 | App | open |

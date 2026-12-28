@@ -18,9 +18,10 @@ Phase 1 delivers:
 - the router library,
 - the router CLI, mainly for automated tests.
 
-Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M7-M11)**:
+Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M8-M11)**:
 
-- binaural rendering, so that the channels sound like speakers around the listener (5.9),
+- binaural rendering, so that the channels sound like speakers around the listener (5.9; the signal processing
+  exists, but the router does not use it yet),
 - a daemon in the user's session that runs the router, in the same executable as the CLI (11, 12),
 - an app to choose the output, the mode and the rendering (13).
 
@@ -58,7 +59,7 @@ Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
 | Protocol header | C17 and C++20 | Memory layout, messages, ring functions; shared by all |
 
 Build: CMake with CTest. The only third-party code is libmysofa, vendored at a fixed version and run only in
-the process that imports SOFA files (5.9) (planned, M7); the only third-party data are the HRTFs. Swift is compiled by
+the process that imports SOFA files (5.9); the only third-party data are the HRTFs. Swift is compiled by
 calling `swiftc` once per architecture and joining the results with `lipo`, since CMake's Makefile generator
 does not support
 Swift. Standard library features that need a
@@ -92,7 +93,7 @@ newer system than the deployment target are not used; availability warnings are 
 | `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTFs in `Contents/Resources` (planned, M10; until then the bundle holds only `vspk`, as its main executable) |
 | `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon |
 | `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon; `settings.plist.damaged` is one that could not be read |
-| `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M7) |
+| `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M9) |
 
 A second virtual device, if it is ever added, gets its own suffix next to `speakers`.
 
@@ -553,49 +554,81 @@ of running callbacks, because the audio system does not promise it.
 - Release signatures do not carry `com.apple.security.get-task-allow`; with it, other processes
   of the user could read the router's memory, and so the audio.
 
-### 5.9 Binaural rendering (planned, M7; voicing M9)
+### 5.9 Binaural rendering (in the router and voicing: planned, M9)
 
 At run time this is only a convolution: 8 channels in, 2 out, with one impulse response per channel and ear.
 Everything that needs judgement lies in the **IR builder**, which computes these responses outside the render
 thread. Another room or another HRTF changes the responses, not the realtime code.
 
-**Convolver.** The first part of each response is applied directly in the time domain, the rest in blocks with
-FFTs (uniform partitions, Accelerate), so that the convolution adds no latency of its own. The work per
-callback is even: no callback computes much more than another of the same size. It accepts any number of
-frames per call, treats samples that are not numbers as 0, and follows the realtime rules. FFT setups and
-buffers are allocated in `prepare`.
+**Convolver** (`dsp/src/convolver.h`). With a block of B frames, the first 2B samples of each response are
+applied directly in the time domain, the rest in partitions of B samples with FFTs of 2B (Accelerate), so that
+the convolution adds no latency of its own. B is 256 up to 48 kHz, 512 up to 96 kHz and
+1024 above (F-109). The work for the FFT
+part is spread over the block that follows, so callbacks of the same size do the same work. It accepts any
+number of frames per call, treats samples that are not numbers as 0, limits input to ±1e6, replaces tiny
+values by 0 (they would slow the processor down), and follows the realtime rules. FFT setups and buffers are
+allocated in `prepare`. Responses belong to one rate; prepared for another, the convolver renders silence.
 
-**IR builder.** Input: an HRTF, the rate, the settings. Steps:
+**IR builder** (`dsp/src/ir_builder.h`). Input: an HRTF, room responses if the room is measured, the rate, the
+settings. The same input gives the same result. Steps:
 
-1. Choose the HRIRs for the speakers' directions, interpolated if the HRTF has none there: L/R ±30°, C 0°,
-   Ls/Rs ±90 to 110°, Rls/Rrs ±135 to 150°, elevation 0° (exact angles: M9).
-2. Remove the delay common to all of them. What remains before the first ear is the processor's declared latency.
-3. Equalize for the diffuse field, so that the dummy head and the measuring loudspeaker do not color the sound.
-4. Convert to the output's rate. All rates of 3.4 up to 192 kHz are supported; above that the router falls
+1. Choose the HRIRs for the speakers' directions: L/R ±30°, C 0°, Ls/Rs ±90 to 110°, Rls/Rrs ±135 to 150°,
+   elevation 0° (exact angles: M9; 100° and 145° until then). If the HRTF has none within 0.5°, it is
+   interpolated from the three directions around it, after moving their responses to a common arrival time at
+   each ear.
+2. Equalize for the diffuse field, so that the dummy head and the measuring loudspeaker do not color the
+   sound: the mean power over all directions and both ears, each direction weighted with the area around it,
+   smoothed, limited to ±12 dB, constant below 60 Hz and above 18 kHz, as a minimum-phase filter.
+3. Add the room (below).
+4. Remove the delay common to all channels. A sound arrives with the first sample that reaches half the
+   response's peak (F-108). The earliest of all speakers arrives after the processor's declared latency,
+   0.5 ms, and the ringing of the measurement before it is kept.
+5. Set the level, so that independent signals on L and R are as loud (K-weighted, pink spectrum) as with the
+   downmix.
+6. Convert to the output's rate. All rates of 3.4 from 8 to 192 kHz are supported; above that the router falls
    back to the downmix.
-5. Add the room (below) and set the level, so that a stereo sound is about as loud as with the downmix.
 
-The LFE channel goes to both ears through a low-pass, without an HRIR. Its gain and the headroom are decided in M9.
+The LFE channel goes to both ears through a low-pass (Linkwitz-Riley, 24 dB per octave, 120 Hz), without an
+HRIR, and starts after the declared latency. Its gain and the headroom are decided in M9.
+
+Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room), so the responses for a new rate or setting have to be built before the
+renderer needs them.
+
+Everything that is a matter of taste is a number with a name, a range and a default in
+`dsp/src/render_settings.h`. The defaults are provisional until M9.
 
 **Room.** Without any reflections the sound tends to stay inside the head. Two candidates are compared by
-listening in M9, rendered offline to files: *synthetic* (early reflections, each through the HRIR of its
-direction, then decaying noise with the correlation between the ears that a diffuse field has), and *measured*
-(the room responses of SADIE II, F-104). The result has one setting for the amount, 0 to 1.
+listening in M9, rendered offline to files. The result has one setting for the amount, 0 to 1.
+
+- *Synthetic*: a box with the listener in it. Early reflections up to the second order (image sources), each
+  through the HRIR nearest to its direction, darker and weaker with every wall; then decaying noise, in octave
+  bands with their own decay times, with the spectrum of a diffuse field and the correlation between the ears
+  that this HRTF gives it. The noise has a fixed seed per channel.
+- *Measured*: the room responses of SADIE II (F-104, F-108), without the direct sound (the first 3 ms), at the
+  level that the direct sound of the same measurement gives, for the measured direction nearest to the speaker.
 
 **HRTFs.**
 
 - One is shipped, from a dummy head of SADIE II (Apache 2.0, F-104): D1 (KU100) or D2 (KEMAR), decided in M9.
-  It is converted once by a tool of this repository and tracked in the internal format with its license.
-- The user can import SOFA files with free-field HRIRs. SOFA is a complex format from unknown sources, and the
-  daemon has the right to the audio. So the file is **never parsed in the daemon**: the daemon starts `vspk
-  import-hrtf` as a process of its own, gives it the opened file, and ends it after 10 s. That process alone
-  calls libmysofa and returns the internal format.
-- The internal format is flat: a header with magic, version, rate, counts and lengths, then directions and
-  samples as little-endian float32. The daemon checks it like any foreign data: sizes against limits before
-  anything is allocated, all values finite. An HRTF that does not pass is refused with a message, and the
-  router goes on with the one it has.
+  Both are tracked in the internal format in `dsp/data`, with a part of the measured directions, together with
+  the room responses for eight directions. `dsp/tools/convert_sadie.cpp` made them, itself through the import
+  process below.
+- The user can import SOFA files with free-field HRIRs (`SimpleFreeFieldHRIR`). SOFA is a complex format from
+  unknown sources, and the daemon has the right to the audio. So the file is **never parsed in the daemon**:
+  the daemon starts `vspk import-hrtf` as a process of its own (`dsp/src/import_process.h`), gives it the
+  opened file, and ends it after 10 s. That process alone calls libmysofa and returns the internal format. It
+  has the file, the pipe for the result and one for messages, no other descriptor and no environment. It first
+  puts itself into a sandbox that denies everything (F-106), and reads at most 256 MiB.
+- A crash of that process is an error of the import and nothing more. It does happen (F-107).
+- The internal format is flat, little-endian: `VSPKHRTF`; as uint32 the version 1, the kind (0 free field, 1
+  room), the rate, the numbers of directions and of samples per response, and 0; azimuth and elevation of each
+  direction in degrees as float32 (azimuth 90 is left); the samples as float32, by direction, ear and time.
+  Nothing follows. The reader checks it like any foreign data: rate 8 to 384 kHz, at most 32768
+  directions, 16 to 8192 samples per response (262144 in a room), 64 MiB of samples in all, before anything is
+  allocated; all values finite, no sample beyond ±1e6, and not silent. An HRTF that does not pass is refused
+  with a message, and the router goes on with the one it has.
 - If the chosen HRTF is missing or damaged at the start, the shipped one is used, and if that fails too, the
-  downmix. The daemon reports either as an error; there is always sound.
+  downmix. The daemon reports either as an error; there is always sound (planned, M9).
 
 ## 6. Broker
 
@@ -631,10 +664,12 @@ vspk dump --seconds S OUT.wav              record the ring (8 channels), also wh
 vspk unconfigure                           hide Virtual Speakers; refused while a router runs
 vspk set [options]                         change the daemon's settings (11)
 vspk daemon                                the daemon; only launchd can start it
+vspk import-hrtf [--room] < IN > OUT       convert SOFA to the internal format (5.9)
+vspk render --hrtf FILE [options] IN.wav OUT.wav   render a file offline (7.1)
 ```
 
-Planned, M7: `vspk import-hrtf` (5.9), started by the daemon, and a development command that renders a WAV
-file with 8 channels to 2 offline.
+`import-hrtf` reads the file it is given as standard input and takes no path. `--room` expects room responses
+(`SingleRoomSRIR`, `MultiSpeakerBRIR`); the daemon does not use it.
 
 `set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
 `--rendering binaural|downmix`, `--hrtf`, `--room`, with the meanings below and in 5.9. What is not named
@@ -653,13 +688,19 @@ The broker trusts `vspk` with the audio. Any program of the user can start `vspk
 others play with `dump` or `run --record`, without the permission macOS asks for otherwise. These commands are
 therefore **not part of a release**:
 
-- The CMake option `VSPK_DEV_COMMANDS` (on by default) decides whether `run`, `dump` and the offline rendering
+- The CMake option `VSPK_DEV_COMMANDS` (on by default) decides whether `run`, `dump` and `render`
   are compiled. Off, their code is not in the executable; a setting at run time would not be enough.
 - `daemon`, `set`, `status`, `devices`, `unconfigure` and `import-hrtf` are always there. None of them returns
   audio or takes a path for a recording.
 - The CMake preset `release` turns the option off. An ordinary build also contains the variant without these
   commands (`vspk-cli-release`), and CTest checks that their code, their texts and the library's function that
   reads the ring are not in it.
+
+`render` turns a WAV file of 1 to 8 channels into two, at the file's rate, without a broker or audio. It takes
+`--room none`, `synthetic` (default) or a file of room responses in the internal format, `--set NAME=VALUE` for
+every number of the IR builder (`vspk render` alone lists them), and `--downmix` for the plain downmix with
+the same latency, to compare with. It prints the latency, the room's level relative to the direct sound, the
+largest possible output and the peak.
 
 Options of `run`:
 
@@ -732,8 +773,8 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
-| Time of a render callback with binaural processing, test Mac, 512 frames (planned, M7) | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz; to be confirmed by measuring |
-| Latency added by binaural processing (planned, M7) | below 1 ms, and part of the reported latency |
+| Time of a render callback with binaural processing, test Mac, 512 frames | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz, in the mean; met (F-109). At 192 kHz single callbacks reach 56 % |
+| Latency added by binaural processing | below 1 ms (0.5 ms), and part of the reported latency |
 | Recovery after any event in section 8 | without user action, within 5 s of the cause ending; a sleep ends when the system has woken its drivers (F-85) |
 
 The second value for the latency at a start is needed for USB outputs. Their time stamps swing around the

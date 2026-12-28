@@ -128,4 +128,6 @@ the mode while the router runs. Programs can use the router through the C API in
 ## License
 
 [Boost Software License 1.0](LICENSE). The driver is derived from Apple's NullAudio sample, whose
-[MIT license](LICENSES/NullAudio.txt) also applies to it.
+[MIT license](LICENSES/NullAudio.txt) also applies to it. `vspk` contains libmysofa
+([BSD licenses](LICENSES/libmysofa.txt)). The HRTFs in `dsp/data` are from the SADIE II database of the
+University of York ([Apache License 2.0](LICENSES/SADIE-II.txt)).

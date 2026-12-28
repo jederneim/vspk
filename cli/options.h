@@ -37,19 +37,23 @@ struct Options {
         kUnconfigure,
         kDaemon,
         kSet,
+        kImportHrtf,
 #if VSPK_DEV_COMMANDS
         kRun,
         kDump,
+        kRender,
 #endif
         kHelp
     };
     Command command = Command::kHelp;
     bool json = false;
     SetOptions set;
+    bool room = false;  // of import-hrtf
 #if VSPK_DEV_COMMANDS
     RunOptions run;
     double seconds = 0;
     std::string file;
+    std::vector<std::string> arguments;  // of render, which reads them itself
 #endif
 };
 

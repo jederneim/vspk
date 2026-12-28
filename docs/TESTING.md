@@ -250,6 +250,26 @@ After each part the script shows from the system log which processes skipped IO 
 were missed and several processes skipped in the same millisecond, the machine had paused (F-86, F-98). The
 part fails all the same.
 
+Binaural rendering (`dsp/tests`) needs neither audio nor an installation. Every test runs twice, the second
+time with all libraries, libmysofa included, under AddressSanitizer and UndefinedBehaviorSanitizer (`-asan`).
+
+- `convolver_test` compares the convolver with a direct computation for fixed and random callback sizes at
+  8 to 192 kHz, and checks that it does the same work in each callback and allocates nothing.
+- `hrtf_test` and `sofa_test` give the readers of the internal format and of SOFA files valid, damaged and
+  random data. A crash of the import process is a pass, one of the caller is not. `sofa_test` makes its own
+  SOFA files; with file names it does the same to real ones, a longer run:
+  `build/dsp/tests/sofa_test-asan FILE.sofa ...` (F-107 names the collections that were used).
+- `ir_builder_test` uses heads whose right answers are known, and the shipped ones. It is the slowest, 1 min
+  under the sanitizers.
+- `cli/tests/cli_test.sh` renders files with `vspk render` and checks arrival, sides and tail.
+
+`vspk-convolver-bench` is no test: it measures the time of render callbacks (F-109) at the pace of a real
+output. It is one file, which can be copied to a machine without anything else. Measure while nothing else runs.
+
+```
+build/dsp/tests/vspk-convolver-bench --seconds 9
+```
+
 The live tests build and copy what they need under a lock and then use the copy, so that they can run
 side by side and the build directory can change meanwhile.
 
@@ -268,8 +288,6 @@ machine is not the cause.
 
 Phase 2 adds (planned):
 
-- M7: the convolver against a direct computation, the IR builder, the import of SOFA files including damaged
-  ones, and the time a render callback takes, on both architectures at 44.1 to 192 kHz.
 - M10: the app against a stand-in for the daemon, that it contains every file of `LICENSES/`, and a visit of
   the app on both machines (section 3.1).
 
