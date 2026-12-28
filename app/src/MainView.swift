@@ -470,13 +470,13 @@ private struct HoldField: View {
         .onAppear { text = HoldTime.text(seconds) }
         .onChange(of: seconds) { text = HoldTime.text($0) }
         .onChange(of: editing) { if !$0 { commit() } }
-        // The window does not leave the field when the app loses it.
-        .onDisappear(perform: commit)
     }
 
     private func commit() {
-        guard !text.isEmpty, text != HoldTime.text(seconds) else { return }
-        if !model.setHold(text) { text = HoldTime.text(seconds) }
+        guard text != HoldTime.text(seconds) else { return }
+        // Left empty, it goes back without a message. "5.0" becomes "5".
+        if text.isEmpty || !model.setHold(text) { return text = HoldTime.text(seconds) }
+        text = HoldTime.text(model.settings.hold)
     }
 }
 
