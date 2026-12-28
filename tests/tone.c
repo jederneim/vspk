@@ -21,6 +21,7 @@
 static const char usage_text[] =
     "usage: vspk-tone [--device UID] [--channels N | --layout NAME] [--gain G] [--seconds S]\n"
     "                 [--buffer FRAMES]        IO buffer of this program, default as it is\n"
+    "                 [--only K]               a tone on client channel K alone\n"
     "       vspk-tone [--device UID] --show | --wait-present S | --wait-absent S\n"
     "       vspk-tone [--device UID] --set-rate HZ | --set-volume V | --set-mute 0|1\n"
     "       vspk-tone --default              print the UID of the default output\n"
@@ -239,7 +240,7 @@ static void unwrap(const char *uid, AudioObjectID device) {
 // ---- Tones
 
 static struct {
-    UInt32 channels;
+    UInt32 channels, only;  // only: the one channel with a tone, from 1; 0 = all
     double phase[MAX_CHANNELS], step[MAX_CHANNELS];
     float gain;
     atomic_ulong frames;
@@ -251,7 +252,8 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
     for (UInt32 c = 0; c < buffers->mNumberBuffers && c < tones.channels; c++) {
         float *samples = buffers->mBuffers[c].mData;
         for (UInt32 f = 0; f < frames; f++) {
-            samples[f] = tones.gain * (float)sin(tones.phase[c]);
+            samples[f] = tones.only == 0 || tones.only == c + 1
+                             ? tones.gain * (float)sin(tones.phase[c]) : 0;
             tones.phase[c] = fmod(tones.phase[c] + tones.step[c], 2 * M_PI);
         }
     }
@@ -347,6 +349,7 @@ int main(int argc, char **argv) {
         if (!strcmp(*a, "--device")) uid = *++a;
         else if (!strcmp(*a, "--channels")) tones.channels = (UInt32)number(*++a, 1, MAX_CHANNELS);
         else if (!strcmp(*a, "--layout")) layout = *++a;
+        else if (!strcmp(*a, "--only")) tones.only = (UInt32)number(*++a, 1, MAX_CHANNELS);
         else if (!strcmp(*a, "--gain")) tones.gain = (float)number(*++a, 0, 1);
         else if (!strcmp(*a, "--seconds")) seconds = number(*++a, 0, 3600);
         else if (!strcmp(*a, "--buffer")) buffer = (UInt32)number(*++a, 1, 65536);

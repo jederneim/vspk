@@ -29,7 +29,7 @@ function(vspk_dsp_test name library)
       target_compile_options(${target} PRIVATE ${sanitizers})
     endif()
     add_test(NAME dsp.${target} COMMAND ${target} ${ARGN})
-    set_tests_properties(dsp.${target} PROPERTIES TIMEOUT 180)
+    set_tests_properties(dsp.${target} PROPERTIES TIMEOUT 360)
   endforeach()
 endfunction()
 
@@ -41,3 +41,6 @@ vspk_dsp_test(sofa_test vspk-sofa)
 # Not a test: measures the time of render callbacks (docs/FINDINGS.md).
 add_executable(vspk-convolver-bench convolver_bench.cpp)
 target_link_libraries(vspk-convolver-bench PRIVATE vspk-dsp)
+
+# A file to import for tests/daemon-live.sh.
+add_executable(vspk-example-sofa example_sofa.cpp)

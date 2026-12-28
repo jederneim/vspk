@@ -184,49 +184,4 @@ EarSignals synthetic_room(const Head &head, const RenderSettings &settings, cons
     return h;
 }
 
-EarSignals measured_room(const Head &head, const Hrtf &room, const RenderSettings &settings,
-                         const Direction &speaker, std::size_t direct) {
-    std::size_t closest = 0;
-    for (std::size_t i = 1; i < room.directions.size(); i++)
-        if (angle_between(speaker, room.directions[i]) <
-            angle_between(speaker, room.directions[closest]))
-            closest = i;
-    const double rate = head.rate(), step = room.rate / rate;
-    EarSignals h;
-    for (std::size_t e = 0; e < kEars; e++) {
-        const float *from = room.response(closest, e);
-        const Signal x(from, from + room.taps);
-        h[e] = step == 1 ? x
-                         : sample_at(x, 0, step,
-                                     static_cast<std::size_t>(static_cast<double>(x.size()) / step));
-        if (step != 1)
-            for (double &v : h[e]) v *= step;
-        h[e] = convolve(h[e], head.equalizer());
-    }
-
-    // As loud as the free-field responses: compare the direct sound of both.
-    const std::size_t first = onset(h);
-    const auto start = static_cast<std::size_t>(settings.measured_start_ms / 1000 * rate);
-    const double fade = settings.measured_fade_ms / 1000 * rate;
-    const EarSignals reference = head.toward(room.directions[closest]);
-    double wanted = 0, found = 0;
-    for (std::size_t e = 0; e < kEars; e++) {
-        Signal before = h[e];
-        before.resize(std::min(before.size(), first + start));
-        found += weighted_power(before, rate);
-        wanted += weighted_power(reference[e], rate);
-    }
-    const double gain = found > 0 ? from_db(settings.measured_db) * std::sqrt(wanted / found) : 0;
-
-    EarSignals result;
-    for (std::size_t e = 0; e < kEars; e++) {
-        result[e].resize(direct + room_samples(settings, rate));
-        for (std::size_t i = start; first + i < h[e].size() && direct + i < result[e].size(); i++)
-            result[e][direct + i] =
-                gain * ramp((static_cast<double>(i - start) + 0.5) / fade) * h[e][first + i];
-    }
-    fade_end(result);
-    return result;
-}
-
 }  // namespace vspk

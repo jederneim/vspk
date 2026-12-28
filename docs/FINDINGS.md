@@ -697,7 +697,7 @@ and room responses of SADIE II; `fail-issue-72`, `-77` and `-79` are refused wit
   synthetic room with its default settings has 11 to 14 dB less.
 - With the synthetic room and all eight channels at full scale with the worst possible signs, the output could
   reach +28 dB; with the measured one +26 dB, without a room +21 dB (level as the downmix at a gain of
-  0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB. Headroom is for M9.
+  0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB (see F-118).
 
 **F-109 Time of a render callback of the convolver** (`vspk-convolver-bench`: 8 channels, responses of 0.3 s,
 512 frames per callback at the pace of an output, realtime scheduling, 9 s per rate, two runs). Processor time
@@ -754,6 +754,71 @@ To find out whether M8 was the cause, the part `buffers` (9 min) ran with both r
 So this is F-86 and F-98 again, and there is no sign that M8 made it worse; so few runs would not show a small difference. Three plain
 players without the router, two of them on this output, skipped nothing in 9 min.
 
+## Listening
+
+F-114 to F-117 are the judgments of one listener, the user, on 28 December 2026, with headphones on the test Mac's
+USB DAC. The versions were rendered offline (`vspk render`), made equally loud (BS.1770) and played in
+random order under names that said nothing. The material was made for this (`dsp/tools/listening.sh`): a voice
+that goes around the listener, music, a film scene with voices, rain, footsteps and an explosion, and stereo music.
+Except in F-115, the head is the KU100.
+
+**F-114 The calculated room at an amount of 0.5 has the best balance.**
+
+| Material | Versions | Judgment |
+|---|---|---|
+| Voice | none, calculated 0.5, measured 0.5 | Calculated: the most spacious. All sound natural |
+| Music | the same | Measured: the most natural. In all, a melody on the left seems close to the ear |
+| Film | the same | Measured: front and rear differ most. The explosion, the same signal in four channels, has no distance or direction in any |
+| Music | calculated 0.25, calculated 0.5, measured 0.5 | Calculated 0.5: the best balance. Measured: open, but perhaps tiring in the long run |
+
+The user chose the calculated room at 0.5.
+
+**F-115 The KU100 was chosen over the KEMAR**, both with the calculated room.
+
+| Material | Judgment |
+|---|---|
+| Stereo music | KU100: more distance, a little blurred. KEMAR: clear, but closer to the ear; slightly preferred |
+| Film | KU100 "by far". KEMAR: too close, tiring |
+
+A voice from each of the seven directions, once each in random order, the whole played twice, angles 30°, 100° and
+145°: with either head 5 of 7 were named correctly, and front left and side left were confused.
+
+**F-116 Speakers at 22°, 100° and 150°.** For the voice these were preferred to 30/100/145° and 30/90/135°. For
+stereo music, 22° was preferred to 30° ("clearly in front, but narrower"; 30° "close to the ear") and to 26°, though not
+strongly. In the test with seven directions nothing was named wrongly with these angles, but with little confidence:
+left and right were clear, the rear ones were taken for rear and the front ones "perhaps" for front, and front and
+side were hard to tell apart; the listener said nothing about the center. The user accepts this as the default. The
+heads are not the listener's own; another HRTF can be imported (SPEC 5.9).
+
+**F-117 LFE at 0 dB.** Of the explosion without the LFE channel, with it at 0 dB and at +6 dB, the last was a little unnatural, as
+the bass stood out. The first two were equally good. The user chose 0 dB, so that nothing is lost that is only in this
+channel.
+
+**F-118 Ordinary material does not clip with the final defaults** (48 kHz, gain 0.5). Peaks of the output:
+
+| Material | As made, peaks at -3.1 dB | Raised to full scale | 9 dB more, input clipped at full scale |
+|---|---|---|---|
+| Film | -4.5 dB | -1.4 dB | +4.9 dB, 2670 samples clipped |
+| Music, 8 channels | -7.4 dB | -4.3 dB | +2.0 dB, 74 samples |
+| Stereo music | -8.3 dB | -5.2 dB | +0.7 dB, 26 samples |
+| Voice | -11.4 dB | -8.3 dB | -1.6 dB |
+
+The largest possible output is +28.4 dB, for eight full-scale signals with the worst signs. The user kept the gain, with
+which stereo is as loud as in the downmix.
+
+**F-119 Binaural rendering in the installed daemon** (`tests/daemon-live.sh`, both).
+
+- A tone on L alone is in both ears, with the downmix only in the left one. Changing the rendering, the amount of room
+  and the HRTF during a sound lost no frame and delayed none, and neither did a client's import of a SOFA file.
+- With a damaged file for the chosen HRTF the daemon played within 5 s of its start, with the shipped one, and
+  said so. After a change of the output's rate during a sound (44.1 and 48 kHz; on the VM 48 and 96 kHz) it played
+  again, binaurally, within 8 s.
+- It takes 4 to 6 % of a processor with a sound on one channel (downmix: 0.4 to 0.6 %, as in F-112), 5 to 7 % with
+  sounds on all eight.
+- The live tests of recovery and of the modes, whose routers use the downmix, still pass on both.
+- Not tested live: a damaged shipped HRTF, which needs a broken app bundle, and the binaural rendering in the 30 min run
+  and under load (M11). The unit tests cover the first.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
@@ -780,6 +845,7 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 | R-10 | DSP as plug-ins (Audio Units or an interface of our own) | Few Audio Units take 8 channels and return 2; the open source SPARTA suite lists builds as VST, VST3 and LV2 only. Foreign code would run with the router's right to the audio, needs library validation turned off, and cannot be held to the realtime rules. Their windows would force the router to be a GUI app. Data serves the purpose: SOFA files for the HRTF, and `vspk_processor` for programs that embed the library. |
 | R-11 | The router as a menu bar app | Only plug-in windows would have needed it (R-10). As a LaunchAgent the router runs without the app, restarts by itself after a crash, and is its own responsible process (F-41). |
 | R-12 | `SMAppService` to register the daemon | Needs macOS 13. The driver and the broker need an installation by root in any case, which can place the agent's job too; Apple's engineers also advise to keep installer packages and `launchctl` for that. |
+| R-13 | A measured room | The room responses of SADIE II were compared with the calculated room (F-114). They would have needed 0.9 MB more of data and fit one head only, not HRTFs that the user imports. |
 
 ## Not tested
 

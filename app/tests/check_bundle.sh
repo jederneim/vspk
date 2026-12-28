@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSL-1.0
 #
-# Checks what is in the app's bundle: every license, the icon, vspk, and no code that nobody expects.
+# Checks what is in the app's bundle: every license, the shipped HRTF, the icon, vspk, and no code that nobody expects.
 #
 #   check_bundle.sh BUNDLE SOURCE_DIR
 set -uo pipefail
@@ -30,6 +30,7 @@ icon_of() { xcrun assetutil --info "$bundle/Contents/Resources/Assets.car" | gre
 resources=$bundle/Contents/Resources
 check "the project's license" cmp "$source/LICENSE" "$resources/LICENSE"
 check "all other licenses, and no more" diff -r "$source/LICENSES" "$resources/LICENSES"
+check "the shipped HRTF" cmp "$source/dsp/data/KU100.vhrtf" "$resources/hrtf/KU100.vhrtf"
 check "name" value_is CFBundleName "Virtual Speakers"
 check "identifier" value_is CFBundleIdentifier io.github.jederneim.vspk.app
 check "no microphone text" missing NSMicrophoneUsageDescription

@@ -59,7 +59,7 @@ void trim(Signal &h, double rate) {
 
 }  // namespace
 
-std::optional<ImpulseResponses> build_impulse_responses(const Hrtf &hrtf, const Hrtf *room,
+std::optional<ImpulseResponses> build_impulse_responses(const Hrtf &hrtf,
                                                         const RenderSettings &settings, double rate,
                                                         std::string *error, BuildInfo *info) {
     const auto fail = [error](const std::string &why) {
@@ -69,9 +69,6 @@ std::optional<ImpulseResponses> build_impulse_responses(const Hrtf &hrtf, const 
     if (!(rate >= kBuilderMinRate && rate <= kBuilderMaxRate)) return fail("unsupported rate");
     std::string why = settings_problem(settings);
     if (!why.empty()) return fail(why);
-    if (hrtf.kind != Hrtf::Kind::kFreeField) return fail("the HRTF is not from a free field");
-    const bool measured = settings.room == RoomKind::kMeasured && settings.room_amount > 0;
-    if (measured && (!room || room->kind != Hrtf::Kind::kRoom)) return fail("no room responses");
 
     const Head head(hrtf, settings);
     const auto place = [&](double azimuth) {
@@ -97,12 +94,10 @@ std::optional<ImpulseResponses> build_impulse_responses(const Hrtf &hrtf, const 
     }
 
     for (std::size_t c = 0; c < VSPK_CHANNELS; c++) {
-        if (c == kLfe || settings.room == RoomKind::kNone || settings.room_amount <= 0) continue;
+        if (c == kLfe || settings.room_amount <= 0) continue;
         const std::size_t direct = onset(h[c]);
         EarSignals more =
-            measured ? measured_room(head, *room, settings, speakers[c], direct)
-                     : synthetic_room(head, settings, speakers[c], static_cast<std::uint32_t>(c + 1),
-                                      direct);
+            synthetic_room(head, settings, speakers[c], static_cast<std::uint32_t>(c + 1), direct);
         for (Signal &ear : more)
             for (double &x : ear) x *= settings.room_amount;
         if (info) info->room_db[c] = 10 * std::log10(energy(more) / energy(h[c]) + 1e-20);

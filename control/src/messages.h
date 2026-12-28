@@ -92,7 +92,7 @@ struct Changes {
     void apply(Settings *settings) const;  // without the name of the output
 };
 
-struct Hrtf {
+struct HrtfInfo {
     std::string name;
     bool shipped = false;
 };
@@ -104,7 +104,7 @@ struct State {
     vspk_rendering rendering_used = VSPK_RENDERING_DOWNMIX;
     std::string error;  // empty = none
     double error_time = 0;
-    std::vector<Hrtf> hrtfs;
+    std::vector<HrtfInfo> hrtfs;
 };
 
 struct OutputInfo {
@@ -135,7 +135,7 @@ void with_c_state(const State &s, Take take) {
     std::vector<const char *> apps;
     for (const std::string &app : s.settings.apps) apps.push_back(app.c_str());
     std::vector<vspk_hrtf> hrtfs;
-    for (const Hrtf &h : s.hrtfs) hrtfs.push_back({h.name.c_str(), h.shipped});
+    for (const HrtfInfo &h : s.hrtfs) hrtfs.push_back({h.name.c_str(), h.shipped});
     vspk_settings settings{};
     settings.size = sizeof settings;
     settings.output = s.settings.output.empty() ? nullptr : s.settings.output.c_str();

@@ -2,25 +2,28 @@
 # SPDX-License-Identifier: BSL-1.0
 #
 # Checks the installed daemon (SPEC 11 and 12) on one output of this machine, with quiet tones and
-# silence: settings, clients, and that it plays again without anybody's help after a crash, a new start of
-# its job as at a login, a start without the output, a killed broker and another router. Needs
+# silence: settings, clients, binaural rendering and imported HRTFs, and that it plays again without
+# anybody's help after a crash, a new start of its job as at a login, a start without the output, a
+# killed broker and another router. Needs
 # devctl, the staging directory and somebody logged in at the console. The user's settings and clock
 # offsets are set aside and come back at the end. Prints one line per check, exits nonzero if one fails.
 # Run by tests/daemon-live.sh.
 #
-#   daemon-checks.sh TOOLS [--rate HZ] [--output UID] [--only NAME,...]
+#   daemon-checks.sh TOOLS [--rate HZ] [--other HZ] [--output UID] [--only NAME,...]
 #
-# --rate and --output are as for router-checks.sh. --only selects from: settings clients crash login
-# missing broker busy apps off.
+# --rate and --output are as for router-checks.sh. --other is another rate of the output to change to;
+# without it that is left out. --only selects from: settings clients binaural crash login missing
+# broker busy apps off.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-rate=48000 output= only=settings,clients,crash,login,missing,broker,busy,apps,off
+rate=48000 output= other= only=settings,clients,binaural,crash,login,missing,broker,busy,apps,off
 while [ $# -gt 1 ]; do
     case $1 in
     --rate) rate=$2 ;;
+    --other) other=$2 ;;
     --output) output=$2 ;;
     --only) only=$2 ;;
     *) usage ;;
@@ -68,8 +71,6 @@ check_settings() {
     check "  the settings are saved" run /usr/libexec/PlistBuddy -c "Print :OutputName" "$file"
     sed 's/^/     /' "$TEMP/out"
     check "  with the rate of the output" look "rate=$rate"
-    : > "$TEMP/some.sofa"
-    check "an import: not available yet" exits 1 vspk set --hrtf "$TEMP/some.sofa"
     check "a second router: exit 4" exits 4 vspk run --device "$output" --duration 1
     begin_sound 4
     check "a sound starts the output" eventually 5 plays
@@ -131,6 +132,84 @@ check_clients() {
 }
 cpu_time() { ps -o time= -p "$(daemon_pid)" | awk -F: '{ print $(NF - 1) * 60 + $NF }'; }
 percent() { bc <<< "scale=1; ($2 - $1) * 100 / $3"; }
+
+# What the rendering in use makes of a tone on L alone: the downmix leaves the right ear silent.
+output_levels() {
+    run "$TOOLS/vspk-watch" 1.5 levels
+    awk '$1 == "levels" { print $10, $11 }' "$TEMP/out"
+}
+both_ears() { output_levels | awk '{ exit !(NF == 2 && $1 > 0 && $2 > 0) }'; }
+left_ear() { output_levels | awk '{ exit !(NF == 2 && $1 > 0 && $2 == 0) }'; }
+renders() {  # renders RENDERING HRTF
+    status_is "daemon.rendering_used=\"$1\"" "daemon.hrtf=\"$2\"" "daemon.error=null"
+}
+
+check_binaural() {
+    local name="$BASE test" before after
+    local file=$USER_FILES/hrtf/$name.vhrtf
+    [ ! -e "$file" ] || rm "$file"  # of a test that was killed
+    : > "$TEMP/empty.sofa"
+    cp "$TOOLS/example.sofa" "$TEMP/$name.sofa"
+    vspk set --rendering binaural --hrtf default || fail "binaural rendering"
+    start sound "$TONE" --seconds 60 --channels 2 --only 1 --gain 0.02
+    sound=$last
+    check "a sound on L alone, binaural" eventually 5 plays
+    check "  with the shipped HRTF" renders binaural default
+    check "  is in both ears" both_ears
+    before=$(cpu_time)
+    sleep 5
+    after=$(cpu_time)
+    echo "     CPU time of the daemon: $(percent "$before" "$after" 5) %"
+    check "the downmix during the sound" exits 0 vspk set --rendering downmix
+    check "  is in use" eventually 5 renders downmix default
+    sleep 0.3
+    check "  and only on the left" left_ear
+    before=$(cpu_time)
+    sleep 5
+    after=$(cpu_time)
+    echo "     CPU time of the daemon: $(percent "$before" "$after" 5) %"
+    check "binaural again" exits 0 vspk set --rendering binaural
+    check "  is in use" eventually 5 renders binaural default
+    check "  in both ears" both_ears
+    check "another amount of the room" exits 0 vspk set --room 0
+    check "an empty SOFA file: refused" exits 1 vspk set --hrtf "$TEMP/empty.sofa"
+    sed 's/^/     /' "$TEMP/out"
+    check "  the shipped HRTF stays" renders binaural default
+    check "a SOFA file is imported and chosen" exits 0 vspk set --hrtf "$TEMP/$name.sofa"
+    check "  it is in use" eventually 5 renders binaural "$name"
+    check "  in both ears" both_ears
+    check "none of this loses a frame" clean_counters
+    end_sound
+    stop_daemon || fail "the job ends"
+    echo damaged > "$file"
+    begin_sound 15
+    start_daemon || fail "the job starts"
+    check "the file is damaged at a start: plays within 5 s" eventually 5 plays
+    check "  with the shipped HRTF" status_is "daemon.rendering_used=\"binaural\""
+    check "  and says so" grep -q "^daemon.error=.*the HRTF $name cannot be used" "$TEMP/out"
+    end_sound
+    vspk set --hrtf default --room 0.5 || fail "choose the shipped HRTF"
+    check "the damaged one cannot be chosen" exits 1 vspk set --hrtf "$name"
+    check "it is imported again" exits 0 vspk set --hrtf "$TEMP/$name.sofa"
+    check "  and in use" eventually 5 renders binaural "$name"
+    check "deleted while it is chosen" exits 0 run "$TOOLS/vspk-watch" --delete "$name"
+    check "  the shipped HRTF is in use" eventually 5 renders binaural default
+    check "  the file is gone" [ ! -e "$file" ]
+    check "the shipped one cannot be deleted" exits 1 run "$TOOLS/vspk-watch" --delete KU100
+    if [ -n "$other" ]; then
+        begin_sound 25
+        eventually 5 plays || fail "a sound"
+        run "$TONE" --device "$output" --set-rate "$other" || fail "set the rate"
+        check "the output changes to $other Hz during a sound: plays within 8 s" \
+            eventually 8 plays_at "$other"
+        check "  binaural" renders binaural default
+        run "$TONE" --device "$output" --set-rate "$rate" || fail "set the rate back"
+        check "  and back" eventually 8 plays_at "$rate"
+        check "  binaural" renders binaural default
+        end_sound
+    fi
+}
+plays_at() { plays && shows "rate=$1"; }
 
 check_crash() {
     local before after
@@ -287,6 +366,9 @@ clean_up() {
     pkill -x -f ".*/MacOS/$BASE.test.daemon"
     stop_daemon
     unwrap_output
+    [ -z "$other" ] || run "$TONE" --device "$real" --set-rate "$rate"
+    rm -f "$USER_FILES/hrtf/$BASE test.vhrtf"
+    rmdir "$USER_FILES/hrtf" 2> /dev/null
     "$VSPK" unconfigure 2> /dev/null
     bring_back
     mkdir -p "$TOOLS/results"

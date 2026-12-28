@@ -40,7 +40,8 @@ typedef struct {
     uint32_t buffer_frames;        // 14 to 16384, or 0 = as it is
     uint32_t margin_frames;        // 0 to 16384
     vspk_rendering rendering;
-    const char *hrtf;              // a name from vspk_control_state; "" = the one that is shipped
+    const char *hrtf;              // a name from vspk_control_state; "" = the one that is shipped, also if it
+                                   // was set by its name
     double room;                   // amount, 0 to 1
 } vspk_settings;
 
@@ -119,10 +120,12 @@ typedef enum {
 vspk_result vspk_control_set(vspk_control *control, const vspk_settings *settings, uint32_t which,
                              char *why, size_t why_size);
 
-// Imports a SOFA file under a name. The caller opens the file, for reading, and closes it. At present
-// always VSPK_ERROR_UNSUPPORTED.
+// Imports a SOFA file under a name, for vspk_settings.hrtf, and replaces an HRTF that has it already.
+// Does not choose it. The caller opens the file, for reading, and closes it. Takes about a second, at
+// most 10.
 vspk_result vspk_control_import_hrtf(vspk_control *control, const char *name, int file, char *why,
                                      size_t why_size);
+// If it is the chosen one, the shipped one is used from now on.
 vspk_result vspk_control_delete_hrtf(vspk_control *control, const char *name, char *why,
                                      size_t why_size);
 

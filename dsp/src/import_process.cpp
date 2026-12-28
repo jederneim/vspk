@@ -32,10 +32,9 @@ struct Pipe {
     }
 };
 
-int start(const std::string &program, Hrtf::Kind kind, int in, int out, int messages, pid_t *child) {
-    std::string path = program, command = "import-hrtf", room = "--room";
-    char *arguments[] = {path.data(), command.data(),
-                         kind == Hrtf::Kind::kRoom ? room.data() : nullptr, nullptr};
+int start(const std::string &program, int in, int out, int messages, pid_t *child) {
+    std::string path = program, command = "import-hrtf";
+    char *arguments[] = {path.data(), command.data(), nullptr};
     char *environment[] = {nullptr};
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
@@ -80,11 +79,11 @@ std::string message_of(int descriptor) {
 }  // namespace
 
 std::optional<Hrtf> import_hrtf(const std::string &program, int sofa_file, std::string *error,
-                                double seconds, Hrtf::Kind kind) {
+                                double seconds) {
     Pipe result, messages;
     pid_t child = 0;
     int code = result.open() && messages.open() ? 0 : errno;
-    if (!code) code = start(program, kind, sofa_file, result.ends[1], messages.ends[1], &child);
+    if (!code) code = start(program, sofa_file, result.ends[1], messages.ends[1], &child);
     if (code) {
         *error = std::string("cannot start the import: ") + std::strerror(code);
         return std::nullopt;
@@ -98,10 +97,6 @@ std::optional<Hrtf> import_hrtf(const std::string &program, int sofa_file, std::
     kill(child, SIGKILL);
     int status = 0;
     while (waitpid(child, &status, 0) < 0 && errno == EINTR) continue;
-    if (hrtf && hrtf->kind != kind) {
-        hrtf.reset();
-        why = "wrong kind";
-    }
     if (hrtf) return hrtf;
     const std::string said = message_of(messages.ends[0]);
     if (WIFEXITED(status) && !said.empty()) *error = said;

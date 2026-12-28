@@ -109,11 +109,10 @@ expect 1 render --hrtf "$in" "$in" "$out"
 expect 1 render --hrtf "$head" "$work/missing" "$out"
 expect 1 render --hrtf "$head" "$work/nine.wav" "$out"
 expect 1 render --hrtf "$head" "$work/slow.wav" "$out"
-expect 1 render --hrtf "$head" --room "$head" "$in" "$out"
 [[ ! -e $out ]] || fail "a failed render leaves a file"
-expect 0 render --hrtf "$head" --room none "$in" "$work/none.wav"
+expect 0 render --hrtf "$head" --set room_amount=0 "$in" "$work/none.wav"
 expect 0 render --hrtf "$head" "$in" "$work/synthetic.wav"
-expect 0 render --hrtf "$head" --room "$data/KU100-room.vhrtf" "$work/fast.wav" "$work/measured.wav"
+expect 0 render --hrtf "$head" "$work/fast.wav" "$work/fastest.wav"
 expect 0 render --downmix "$in" "$work/downmix.wav"
 /usr/bin/python3 - "$work" <<'PYTHON' || fail "render writes something wrong"
 import array, struct, sys
@@ -125,7 +124,7 @@ def read(name):
     return rate, a[0::2], a[1::2]
 def energy(x): return sum(v * v for v in x)
 def start(x): return next(i for i, v in enumerate(x) if abs(v) > 0.5 * max(map(abs, x)))
-for name, rate in (("none", 44100), ("synthetic", 44100), ("measured", 192000)):
+for name, rate in (("none", 44100), ("synthetic", 44100), ("fastest", 192000)):
     r, left, right = read(name)
     assert r == rate, (name, r)
     left, right = left[:500], right[:500]

@@ -296,7 +296,7 @@ XpcRef encode(const State &s) {
     xpc_dictionary_set_int64(to.get(), "rendering-used", s.rendering_used);
     xpc_dictionary_set_string(to.get(), "error", s.error.c_str());
     xpc_dictionary_set_double(to.get(), "error-time", s.error_time);
-    set_list(to.get(), "hrtfs", s.hrtfs, [](const Hrtf &h) {
+    set_list(to.get(), "hrtfs", s.hrtfs, [](const HrtfInfo &h) {
         const XpcRef item = new_dictionary();
         xpc_dictionary_set_string(item.get(), "name", h.name.c_str());
         xpc_dictionary_set_bool(item.get(), "shipped", h.shipped);
@@ -335,7 +335,7 @@ bool decode(xpc_object_t from, State *out) {
            read(at(from, "rendering-used"), VSPK_RENDERING_DOWNMIX, &out->rendering_used) &&
            read(at(from, "error"), kMaxText, &out->error) &&
            read(at(from, "error-time"), &out->error_time) &&
-           read_list(at(from, "hrtfs"), kMaxList, &out->hrtfs, [](xpc_object_t item, Hrtf *h) {
+           read_list(at(from, "hrtfs"), kMaxList, &out->hrtfs, [](xpc_object_t item, HrtfInfo *h) {
                return is(item, XPC_TYPE_DICTIONARY) &&
                       read(at(item, "name"), kMaxHrtfName, &h->name) &&
                       read(at(item, "shipped"), &h->shipped);

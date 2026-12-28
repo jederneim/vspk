@@ -177,3 +177,30 @@ private:
         put(file, 0, 4);
     }
 };
+
+// Free-field responses for four directions.
+inline SofaFile example_sofa() {
+    SofaFile f;
+    f.M = 4;
+    f.N = 20;
+    f.attributes = {{"Conventions", "SOFA"},
+                    {"SOFAConventions", "SimpleFreeFieldHRIR"},
+                    {"DataType", "FIR"},
+                    {"RoomType", "free field"}};
+    f.array("ListenerPosition") = {"ListenerPosition", {0, 0, 0}, {{"DIMENSION_LIST", "I,C"}}};
+    f.array("ListenerView") = {
+        "ListenerView", {1, 0, 0}, {{"DIMENSION_LIST", "I,C"}, {"Type", "cartesian"}}};
+    f.array("ReceiverPosition") = {"ReceiverPosition",
+                                   {0, 0.09, 0, 0, -0.09, 0},
+                                   {{"DIMENSION_LIST", "R,C,I"}, {"Type", "cartesian"}}};
+    f.array("EmitterPosition") = {"EmitterPosition", {0, 0, 0}, {{"DIMENSION_LIST", "E,C,I"}}};
+    f.array("SourcePosition") = {"SourcePosition",
+                                 {0, 0, 1.2, 30, 0, 1.2, -30, 0, 1.2, 180, 45, 1.2},
+                                 {{"DIMENSION_LIST", "M,C"}, {"Type", "spherical"}}};
+    f.array("Data.SamplingRate") = {"Data.SamplingRate", {48000}, {{"DIMENSION_LIST", "I"}}};
+    f.array("Data.Delay") = {"Data.Delay", {0, 0}, {{"DIMENSION_LIST", "I,R"}}};
+    std::vector<double> samples;
+    for (unsigned i = 0; i < f.M * f.R * f.N; i++) samples.push_back(i / 1000.0);
+    f.array("Data.IR") = {"Data.IR", samples, {{"DIMENSION_LIST", "M,R,N"}}};
+    return f;
+}

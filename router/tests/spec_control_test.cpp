@@ -649,6 +649,32 @@ void test_downmix() {
 // ------------------------------------------------------------------------------------------------
 // Volume and limiter (SPEC 5.5)
 
+// The delay is the same for any callback sizes, and forgotten by prepare().
+void test_delayed_downmix() {
+    for (const double rate : {44100.0, 48000.0, 192000.0}) {
+        Downmix plain, delayed(kDefaultDownmixGain, 0.0005);
+        CHECK(plain.latency_frames() == 0);
+        delayed.prepare(rate, 512);
+        const auto delay = static_cast<std::size_t>(std::lround(0.0005 * rate));
+        CHECK(delayed.latency_frames() == delay);
+        std::vector<float> in(3000 * VSPK_CHANNELS), a(2 * 3000), b(2 * 3000);
+        for (std::size_t i = 0; i < in.size(); i++) in[i] = static_cast<float>(i % 1009) / 1009;
+        plain.process(in.data(), a.data(), 3000);
+        for (int run = 0; run < 2; run++) {
+            std::size_t done = 0;
+            for (std::uint32_t n = 1; done < 3000; n = n * 3 % 257 + 1) {
+                n = std::min(n, static_cast<std::uint32_t>(3000 - done));
+                delayed.process(in.data() + done * VSPK_CHANNELS, b.data() + 2 * done, n);
+                done += n;
+            }
+            for (std::size_t f = 0; f < 3000; f++)
+                for (std::size_t c = 0; c < 2; c++)
+                    CHECK(b[2 * f + c] == (f < delay ? 0 : a[2 * (f - delay) + c]));
+            delayed.prepare(rate, 512);
+        }
+    }
+}
+
 void test_limiter() {
     OutputStage stage;
     stage.configure(48000);
@@ -763,6 +789,7 @@ int main() {
     test_offset_of_an_earlier_device();
     test_latency_mean_and_placement();
     test_downmix();
+    test_delayed_downmix();
     test_limiter();
     test_gain_ramp();
     return 0;

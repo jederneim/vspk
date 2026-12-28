@@ -72,6 +72,8 @@ final class FakeControl: Control, @unchecked Sendable {
         await wait()
         if let refusal = importRefusal { return refusal }
         imported.append(name)
+        // One of the same name is replaced.
+        state.hrtfs.removeAll { $0 == HRTF(name: name, shipped: false) }
         state.hrtfs.append(HRTF(name: name, shipped: false))
         sendState()
         return nil
@@ -84,6 +86,7 @@ final class FakeControl: Control, @unchecked Sendable {
         }
         deleted.append(name)
         state.hrtfs.removeAll { $0.name == name }
+        if state.settings.hrtf == name { state.settings.hrtf = "" }
         sendState()
         return nil
     }

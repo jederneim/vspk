@@ -33,36 +33,10 @@ using vspk::Hrtf;
 
 std::string program;
 
-SofaFile example() {
-    SofaFile f;
-    f.M = 4;
-    f.N = 20;
-    f.attributes = {{"Conventions", "SOFA"},
-                    {"SOFAConventions", "SimpleFreeFieldHRIR"},
-                    {"DataType", "FIR"},
-                    {"RoomType", "free field"}};
-    f.array("ListenerPosition") = {"ListenerPosition", {0, 0, 0}, {{"DIMENSION_LIST", "I,C"}}};
-    f.array("ListenerView") = {
-        "ListenerView", {1, 0, 0}, {{"DIMENSION_LIST", "I,C"}, {"Type", "cartesian"}}};
-    f.array("ReceiverPosition") = {"ReceiverPosition",
-                                   {0, 0.09, 0, 0, -0.09, 0},
-                                   {{"DIMENSION_LIST", "R,C,I"}, {"Type", "cartesian"}}};
-    f.array("EmitterPosition") = {"EmitterPosition", {0, 0, 0}, {{"DIMENSION_LIST", "E,C,I"}}};
-    f.array("SourcePosition") = {"SourcePosition",
-                                 {0, 0, 1.2, 30, 0, 1.2, -30, 0, 1.2, 180, 45, 1.2},
-                                 {{"DIMENSION_LIST", "M,C"}, {"Type", "spherical"}}};
-    f.array("Data.SamplingRate") = {"Data.SamplingRate", {48000}, {{"DIMENSION_LIST", "I"}}};
-    f.array("Data.Delay") = {"Data.Delay", {0, 0}, {{"DIMENSION_LIST", "I,R"}}};
-    std::vector<double> samples;
-    for (unsigned i = 0; i < f.M * f.R * f.N; i++) samples.push_back(i / 1000.0);
-    f.array("Data.IR") = {"Data.IR", samples, {{"DIMENSION_LIST", "M,R,N"}}};
-    return f;
-}
-
-std::optional<Hrtf> read_file(const SofaFile &f, Hrtf::Kind kind = Hrtf::Kind::kFreeField) {
+std::optional<Hrtf> read_file(const SofaFile &f) {
     const std::string data = f.bytes();
     std::string error;
-    auto hrtf = vspk::read_sofa(data.data(), data.size(), kind, &error);
+    auto hrtf = vspk::read_sofa(data.data(), data.size(), &error);
     CHECK(hrtf.has_value() == error.empty());
     return hrtf;
 }
@@ -70,14 +44,14 @@ std::optional<Hrtf> read_file(const SofaFile &f, Hrtf::Kind kind = Hrtf::Kind::k
 bool near(float a, double b) { return std::fabs(static_cast<double>(a) - b) < 1e-4; }
 
 void conversion() {
-    auto hrtf = read_file(example());
+    auto hrtf = read_file(example_sofa());
     CHECK(hrtf && hrtf->rate == 48000 && hrtf->taps == 20 && hrtf->directions.size() == 4);
     CHECK(near(hrtf->directions[1].azimuth, 30) && near(hrtf->directions[2].azimuth, 330));
     CHECK(near(hrtf->directions[3].elevation, 45));
     for (std::size_t i = 0; i < hrtf->samples.size(); i++)
         CHECK(near(hrtf->samples[i], static_cast<double>(i) / 1000));
 
-    SofaFile f = example();
+    SofaFile f = example_sofa();
     f.array("SourcePosition").values = {2, 0, 0, 0, 2, 0, 0, -2, 0, 0, 0, 2};
     f.array("SourcePosition").attributes = {{"DIMENSION_LIST", "M,C"}, {"Type", "cartesian"}};
     hrtf = read_file(f);
@@ -85,7 +59,7 @@ void conversion() {
           near(hrtf->directions[2].azimuth, 270) && near(hrtf->directions[3].elevation, 90));
 
     // Delays outside the responses, per ear or per direction and ear.
-    f = example();
+    f = example_sofa();
     f.array("Data.Delay").values = {3, 5};
     hrtf = read_file(f);
     CHECK(hrtf && hrtf->taps == 22);
@@ -96,23 +70,20 @@ void conversion() {
     CHECK(hrtf && hrtf->taps == 27 && near(hrtf->response(3, 1)[7], 0.140));
 
     // The farther one of two distances.
-    f = example();
+    f = example_sofa();
     f.array("SourcePosition").values = {30, 0, 1, 30, 0, 3, 0, 0, 3, 0, 0, 1};
     hrtf = read_file(f);
     CHECK(hrtf && hrtf->directions.size() == 2);
     CHECK(near(hrtf->response(0, 0)[0], 0.040) && near(hrtf->response(1, 0)[0], 0.080));
 
-    f = example();
+    f = example_sofa();
     f.attributes[1].second = "SingleRoomSRIR";
     CHECK(!read_file(f));
-    CHECK(!read_file(example(), Hrtf::Kind::kRoom));
-    hrtf = read_file(f, Hrtf::Kind::kRoom);
-    CHECK(hrtf && hrtf->kind == Hrtf::Kind::kRoom);
 }
 
 void refused() {
     const auto changed = [](const char *name, auto change) {
-        SofaFile f = example();
+        SofaFile f = example_sofa();
         change(f.array(name).values);
         return !read_file(f);
     };
@@ -131,7 +102,7 @@ void refused() {
     CHECK(changed("Data.Delay", [](Values &v) { v.push_back(0); }));
     CHECK(changed("Data.Delay", [](Values &v) { v[1] = 1e9; }));
     CHECK(changed("Data.Delay", [](Values &v) { v[1] = NAN; }));
-    SofaFile f = example();
+    SofaFile f = example_sofa();
     f.N = 1000000;
     f.M = 1000000;
     CHECK(!read_file(f));
@@ -165,10 +136,10 @@ void misbehave() {
     if (got <= 0) return;
     const std::string text(word);
     const std::vector<unsigned char> good = [] {
-        const std::string data = example().bytes();
+        const std::string data = example_sofa().bytes();
         std::string error;
         return vspk::encode_hrtf(
-            *vspk::read_sofa(data.data(), data.size(), Hrtf::Kind::kFreeField, &error));
+            *vspk::read_sofa(data.data(), data.size(), &error));
     }();
     const auto send = [](const void *data, std::size_t size) {
         if (write(STDOUT_FILENO, data, size) < 0) _exit(1);
@@ -214,7 +185,7 @@ void misbehave() {
 
 void process() {
     std::string error;
-    const auto hrtf = import(example().bytes(), &error);
+    const auto hrtf = import(example_sofa().bytes(), &error);
     if (!hrtf) std::fprintf(stderr, "%s\n", error.c_str());
     CHECK(hrtf && hrtf->directions.size() == 4);
     CHECK(!import("", &error));
@@ -311,7 +282,7 @@ void damaged_files(const std::vector<std::string> &seeds, int count) {
 int main(int argc, char **argv) {
     if (argc == 2 && std::strcmp(argv[1], "import-hrtf") == 0) {
         misbehave();
-        return vspk::import_hrtf_main(Hrtf::Kind::kFreeField);
+        return vspk::import_hrtf_main();
     }
     signal(SIGPIPE, SIG_IGN);
     program = argv[0];
@@ -319,7 +290,7 @@ int main(int argc, char **argv) {
     refused();
     sandbox();
     process();
-    std::vector<std::string> seeds = {example().bytes()};
+    std::vector<std::string> seeds = {example_sofa().bytes()};
     for (int i = 1; i < argc; i++) {
         std::FILE *file = std::fopen(argv[i], "rb");
         CHECK(file != nullptr);

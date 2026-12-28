@@ -74,20 +74,29 @@ CfRef<CFDictionaryRef> read_plist(const std::string &path, bool *damaged) {
     return CfRef<CFDictionaryRef>(static_cast<CFDictionaryRef>(list));
 }
 
-bool write_plist(const std::string &path, CFDictionaryRef dictionary) {
-    const CfRef<CFDataRef> data(CFPropertyListCreateData(
-        nullptr, dictionary, kCFPropertyListXMLFormat_v1_0, 0, nullptr));
-    if (!data) return false;
+bool replace_file(const std::string &path, const void *data, std::size_t size) {
     make_directories(path);
     std::string temporary = path + ".XXXXXX";
     const int file = mkstemp(temporary.data());
     if (file < 0) return false;
-    const auto size = static_cast<std::size_t>(CFDataGetLength(data.get()));
-    const bool written =
-        write(file, CFDataGetBytePtr(data.get()), size) == static_cast<ssize_t>(size);
-    if (close(file) == 0 && written && rename(temporary.c_str(), path.c_str()) == 0) return true;
+    const auto *bytes = static_cast<const char *>(data);
+    while (size > 0) {
+        const ssize_t written = write(file, bytes, size);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        bytes += written;
+        size -= static_cast<std::size_t>(written);
+    }
+    if (close(file) == 0 && size == 0 && rename(temporary.c_str(), path.c_str()) == 0) return true;
     unlink(temporary.c_str());
     return false;
+}
+
+bool write_plist(const std::string &path, CFDictionaryRef dictionary) {
+    const CfRef<CFDataRef> data(CFPropertyListCreateData(
+        nullptr, dictionary, kCFPropertyListXMLFormat_v1_0, 0, nullptr));
+    return data && replace_file(path, CFDataGetBytePtr(data.get()),
+                                static_cast<std::size_t>(CFDataGetLength(data.get())));
 }
 
 }  // namespace vspk

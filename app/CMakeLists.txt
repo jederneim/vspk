@@ -57,8 +57,9 @@ add_custom_command(OUTPUT "${icon_dir}/Assets.car"
   COMMENT "Compiling the icon"
   VERBATIM)
 
-# Files for Contents/Resources. The shipped HRTF joins them with M9 (docs/ROADMAP.md).
+# Files for Contents/Resources, and for hrtf in it, where the daemon looks (daemon/src/daemon.cpp).
 set(app_resources "${icon_dir}/Assets.car" "${icon}.icns" "${PROJECT_SOURCE_DIR}/LICENSE")
+set(shipped_hrtfs "${PROJECT_SOURCE_DIR}/dsp/data/KU100.vhrtf")
 file(GLOB licenses CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/LICENSES/*")
 
 # ---- Bundles
@@ -75,16 +76,17 @@ function(vspk_app_bundle target app_name app_identifier executable)
   add_custom_command(OUTPUT "${target}.stamp"
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${bundle}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle}/Contents/MacOS"
-      "${bundle}/Contents/Resources/LICENSES"
+      "${bundle}/Contents/Resources/LICENSES" "${bundle}/Contents/Resources/hrtf"
     COMMAND ${CMAKE_COMMAND} -E copy "${target}.plist" "${bundle}/Contents/Info.plist"
     COMMAND ${CMAKE_COMMAND} -E copy "${executable}" "${bundle}/Contents/MacOS/${app_name}"
     ${copy_code}
     COMMAND ${CMAKE_COMMAND} -E copy ${app_resources} "${bundle}/Contents/Resources"
     COMMAND ${CMAKE_COMMAND} -E copy ${licenses} "${bundle}/Contents/Resources/LICENSES"
+    COMMAND ${CMAKE_COMMAND} -E copy ${shipped_hrtfs} "${bundle}/Contents/Resources/hrtf"
     COMMAND /usr/bin/codesign --force --sign - --options runtime --timestamp=none
       --identifier "${app_identifier}" "${bundle}"
     COMMAND ${CMAKE_COMMAND} -E touch "${target}.stamp"
-    DEPENDS "${executable}" ${ARGN} ${app_resources} ${licenses}
+    DEPENDS "${executable}" ${ARGN} ${app_resources} ${licenses} ${shipped_hrtfs}
       "${CMAKE_CURRENT_BINARY_DIR}/${target}.plist"
     COMMENT "Building ${app_name}.app"
     VERBATIM)

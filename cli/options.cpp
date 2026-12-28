@@ -12,7 +12,7 @@ const char kUsage[] =
     "       vspk set [options]                change the settings of the daemon\n"
     "       vspk daemon                       started by launchd: plays in the background\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
-    "       vspk import-hrtf < IN.sofa > OUT  convert an HRTF (--room: room responses)\n"
+    "       vspk import-hrtf < IN.sofa > OUT  convert an HRTF\n"
 #if VSPK_DEV_COMMANDS
     "       vspk run --device UID [options]   run the router until it is interrupted\n"
     "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
@@ -104,10 +104,7 @@ public:
         }
         if (command == "import-hrtf") {
             options_.command = Options::Command::kImportHrtf;
-            while (next_ < arguments_.size()) {
-                if (arguments_[next_++] != "--room") return unexpected();
-                options_.room = true;
-            }
+            if (next_++ < arguments_.size()) return unexpected();
             return options_;
         }
 #if VSPK_DEV_COMMANDS

@@ -48,7 +48,6 @@ struct Options {
     Command command = Command::kHelp;
     bool json = false;
     SetOptions set;
-    bool room = false;  // of import-hrtf
 #if VSPK_DEV_COMMANDS
     RunOptions run;
     double seconds = 0;

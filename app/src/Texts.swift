@@ -94,7 +94,9 @@ enum Texts {
         "the audio system does not answer": "The audio system of macOS does not answer.",
         "the audio system does not let the Mac sleep":
             "The Mac may stay awake while the output is on.",
-        "importing HRTFs is not available yet": "This version cannot import HRTFs yet.",
+        "the file does not contain free-field HRIRs (SimpleFreeFieldHRIR)":
+            "This SOFA file does not contain an HRTF that can be used.",
+        "there are too many HRTFs": "There are too many HRTFs. Remove one first.",
         "there is no such HRTF": "This HRTF is not there any more.",
         "no answer from the daemon": "The background service did not answer. Try again.",
         "the daemon has another version":

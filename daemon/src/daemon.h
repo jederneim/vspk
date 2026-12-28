@@ -7,10 +7,14 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "hrtf.h"
+#include "hrtf_store.h"
 #include "messages.h"
+#include "rendering.h"
 #include "settings.h"
 #include "vspk/router.h"
 
@@ -23,11 +27,14 @@ struct DaemonSystem {
     std::function<vspk_result(std::vector<OutputInfo> *)> list_outputs;
     // Calls the function whenever the list may have changed; null = no more, and none is running.
     std::function<void(std::function<void()>)> watch_outputs;
-    // Gives a router that is not started yet, or runs, what the settings ask for. Returns what it now
-    // plays with, and says in *error why that is less. May take long.
-    std::function<vspk_rendering(vspk_router *, const Settings &, std::string *error)> render;
+    // Gives a router that is not started yet, or runs, the processor that the settings ask for, as
+    // Rendering::apply. May take long.
+    std::function<void(vspk_router *, const Settings &, RenderingUsed)> render;
+    // Reads a SOFA file in another process. May take long, but not for ever.
+    std::function<std::optional<Hrtf>(int file, std::string *error)> import_hrtf;
     std::function<void(bool error, const std::string &message)> log;
     std::string settings_path;
+    std::string hrtf_directory;  // of the imported ones
     std::string version;
 };
 DaemonSystem real_daemon_system();
@@ -53,16 +60,22 @@ public:
     // `done` comes on the daemon's queue.
     using Done = std::function<void(vspk_result, std::string why)>;
     void set(Changes changes, Done done);
+    // If it is the chosen one, the shipped one is chosen from now on.
     void delete_hrtf(std::string name, Done done);
-    void import_hrtf(std::string name, int file, Done done);  // closes the file
+    // Replaces one with the same name. Closes the file.
+    void import_hrtf(std::string name, int file, Done done);
 
 private:
     vspk_result change(const Changes &changes, std::string *why);
     vspk_result apply(const Settings &from, const Settings &to, std::string *why);
+    vspk_result keep_hrtf(const std::string &name, const Hrtf &hrtf, std::string *why);
+    vspk_result drop_hrtf(const std::string &name, std::string *why);
+    void list_hrtfs();
+    bool has_hrtf(const std::string &name) const;
+    void render(vspk_router *router, const Settings &settings);
     vspk_result build(const Settings &settings, std::string *why);
     void drop_router();
     void hide();
-    void keep(const Settings &settings);
     void retry_later();
     void look_at_outputs();
     void on_event(const vspk_event &event);
@@ -72,7 +85,9 @@ private:
     const std::function<void(unsigned)> changed_;
     const dispatch_queue_t work_;     // the settings and the life of the router
     const dispatch_queue_t listing_;  // the list of outputs
+    const dispatch_queue_t imports_;  // waits for the processes that read SOFA files
     SettingsFile file_;               // work_
+    const HrtfStore store_;           // work_, for changes
 
     std::mutex router_lock_;  // for the pointer: nobody else may use the router while it goes
     vspk_router *router_ = nullptr;
@@ -87,6 +102,8 @@ private:
     std::string error_, settings_error_, render_error_;
     double error_time_ = 0, settings_error_time_ = 0, render_error_time_ = 0;
     std::vector<OutputInfo> outputs_;
+    std::vector<std::string> hrtfs_;  // the imported ones; only work_ changes them
+    std::uint64_t renders_ = 0;       // so that nobody listens to a processor that has been replaced
     vspk_state last_state_ = VSPK_STATE_STOPPED;
     bool last_attached_ = false;
 };

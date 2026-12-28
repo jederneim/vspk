@@ -25,4 +25,9 @@ target_link_libraries(vspk-sofa PUBLIC vspk-dsp PRIVATE mysofa)
 add_executable(vspk-convert-sadie tools/convert_sadie.cpp)
 target_link_libraries(vspk-convert-sadie PRIVATE vspk-dsp)
 
+# Material for listening tests, see listening.sh next to it. Not part of the product.
+add_executable(vspk-listening tools/listening.cpp "${CMAKE_SOURCE_DIR}/cli/wav.cpp"
+  "${CMAKE_SOURCE_DIR}/cli/wav_reader.cpp")
+target_include_directories(vspk-listening PRIVATE "${CMAKE_SOURCE_DIR}/cli")
+
 add_subdirectory(tests)

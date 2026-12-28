@@ -17,11 +17,8 @@ struct Direction {
     float elevation = 0;
 };
 
-// Responses at both ears for sound from many directions, in a free field (HRIR) or in a room (BRIR).
+// Responses at both ears for sound from many directions in a free field (HRIR).
 struct Hrtf {
-    enum class Kind : std::uint32_t { kFreeField = 0, kRoom = 1 };
-
-    Kind kind = Kind::kFreeField;
     std::uint32_t rate = 0;
     std::uint32_t taps = 0;
     std::vector<Direction> directions;
@@ -38,7 +35,7 @@ struct Hrtf {
 // The internal file format (docs/SPEC.md 5.9), little-endian:
 //
 //   char[8]  "VSPKHRTF"
-//   uint32   version, kind, rate, directions, taps, 0
+//   uint32   version, 0, rate, directions, taps, 0
 //   float32  azimuth, elevation of each direction
 //   float32  samples, [direction][ear][tap]
 //
@@ -48,8 +45,7 @@ inline constexpr std::size_t kHrtfHeaderSize = 32;
 inline constexpr std::uint32_t kHrtfMinRate = 8000, kHrtfMaxRate = 384000;
 inline constexpr std::uint32_t kHrtfMaxDirections = 32768;
 inline constexpr std::uint32_t kHrtfMinTaps = 16;
-inline constexpr std::uint32_t kHrtfMaxTaps = 8192;       // free field
-inline constexpr std::uint32_t kHrtfMaxRoomTaps = 262144;
+inline constexpr std::uint32_t kHrtfMaxTaps = 8192;
 inline constexpr std::size_t kHrtfMaxSamples = std::size_t{1} << 24;  // 64 MiB
 inline constexpr float kHrtfMaxSample = 1e6f;
 

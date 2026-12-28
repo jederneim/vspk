@@ -246,9 +246,9 @@ func hrtfs() async {
     f.control.state.hrtfs = []
     f.control.sendState()
     equal(f.model.hrtfRows.map(\.title), ["Included"])
-    f.control.importRefusal = Refusal(result: VSPK_ERROR_UNSUPPORTED, why: "importing HRTFs is not available yet")
+    f.control.importRefusal = Refusal(result: VSPK_ERROR_ARGUMENT, why: "there are too many HRTFs")
     await f.model.importHRTF(from: URL(fileURLWithPath: "/x/a.sofa"))
-    equal(f.model.messages[.rendering], "“a.sofa” was not imported. This version cannot import HRTFs yet.")
+    equal(f.model.messages[.rendering], "“a.sofa” was not imported. There are too many HRTFs. Remove one first.")
     check(!f.model.importing)
     // One that is chosen but gone
     f.control.state.settings.hrtf = "lost"
@@ -422,7 +422,7 @@ func texts() {
     // The daemon's texts may change, and nobody would notice here.
     let source = URL(fileURLWithPath: CommandLine.arguments[1])
     var code = ""
-    for folder in ["router/src", "daemon/src", "control/src"] {
+    for folder in ["router/src", "daemon/src", "control/src", "dsp/src"] {
         let directory = source.appendingPathComponent(folder)
         for file in try! FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
             code += (try? String(contentsOf: file, encoding: .utf8)) ?? ""
