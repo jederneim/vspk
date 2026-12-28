@@ -106,6 +106,7 @@ the mode while the router runs. Programs can use the router through the C API in
 | `protocol/` | Memory layout and messages, shared by all parts |
 | `router/` | Router library `libvspkrouter` and its C API |
 | `cli/` | The command line router `vspk` |
+| `design/icons/` | The icon and its layered source |
 | `tests/`, `tools/` | Live tests, deployment |
 
 ## Documents
