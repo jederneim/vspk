@@ -8,6 +8,11 @@
 
 #include "vspk/router.h"
 
+#ifndef VSPK_DEV_COMMANDS
+#error "VSPK_DEV_COMMANDS must be 0 or 1 (docs/SPEC.md 7.1)"
+#endif
+
+#if VSPK_DEV_COMMANDS
 struct RunOptions {
     std::string device;
     vspk_mode mode = VSPK_MODE_ON_DEMAND;
@@ -22,14 +27,26 @@ struct RunOptions {
     std::optional<double> duration;
     bool check = false;
 };
+#endif
 
 struct Options {
-    enum class Command { kDevices, kRun, kStatus, kDump, kUnconfigure, kHelp };
+    enum class Command {
+        kDevices,
+        kStatus,
+        kUnconfigure,
+#if VSPK_DEV_COMMANDS
+        kRun,
+        kDump,
+#endif
+        kHelp
+    };
     Command command = Command::kHelp;
     bool json = false;
+#if VSPK_DEV_COMMANDS
     RunOptions run;
     double seconds = 0;
     std::string file;
+#endif
 };
 
 extern const char kUsage[];

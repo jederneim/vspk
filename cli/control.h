@@ -11,11 +11,12 @@
 #include "vspk/router.h"
 
 // Commands to a running router (docs/SPEC.md 7), one per line:
-//   mode always | mode on-demand | mode apps BUNDLE_ID... | hold SECONDS
+//   mode always | mode on-demand | mode apps BUNDLE_ID... | hold SECONDS | gain G
 struct ControlCommand {
     std::optional<vspk_mode> mode;
     std::vector<std::string> apps;
     std::optional<double> hold;
+    std::optional<float> gain;  // of the downmix
 };
 
 // Empty if the line is wrong.

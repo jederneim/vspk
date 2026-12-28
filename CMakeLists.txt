@@ -24,6 +24,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wshadow -Wconversion -Wundef -Wunguarded-availability -Werror)
 
+option(VSPK_DEV_COMMANDS
+  "Commands of vspk that return other programs' audio; off for a release (docs/SPEC.md 7.1)" ON)
+
 include(cmake/VspkSign.cmake)
 
 set(VSPK_BASE_ID "io.github.jederneim.vspk")

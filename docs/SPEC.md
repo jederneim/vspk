@@ -644,7 +644,7 @@ vspk status [--json]                       also shows the daemon's settings and 
 `--rendering binaural|downmix`, `--hrtf`, `--room`, with the meanings below and in 5.9. What is not named
 stays as it is. `--hrtf FILE.sofa` imports the file first.
 
-### 7.1 Development commands (planned, M8)
+### 7.1 Development commands
 
 The broker trusts `vspk` with the audio. Any program of the user can start `vspk`, and so could record what
 others play with `dump` or `run --record`, without the permission macOS asks for otherwise. These commands are
@@ -654,7 +654,9 @@ therefore **not part of a release**:
   are compiled. Off, their code is not in the executable; a setting at run time would not be enough.
 - `daemon`, `set`, `status`, `devices`, `unconfigure` and `import-hrtf` are always there. None of them returns
   audio or takes a path for a recording.
-- A CMake preset `release` turns the option off, and CTest builds and tests that variant too.
+- The CMake preset `release` turns the option off. An ordinary build also contains the variant without these
+  commands (`vspk-cli-release`), and CTest checks that their code, their texts and the library's function that
+  reads the ring are not in it.
 
 Options of `run`:
 
@@ -674,8 +676,8 @@ Options of `run`:
 
 `--mode apps` needs at least one `--app`, and the other modes accept none.
 
-A command is a line: `mode always`, `mode on-demand`, `mode apps BUNDLE_ID...` or `hold SECONDS`. The
-result, or that it is no command, goes to standard error. Several writers may use the pipe one after the
+A command is a line: `mode always`, `mode on-demand`, `mode apps BUNDLE_ID...`, `hold SECONDS`, or `gain G`,
+which replaces the processor by a downmix with that gain (5.5). The result, or that it is no command, goes to standard error. Several writers may use the pipe one after the
 other.
 
 Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is

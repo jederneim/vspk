@@ -8,9 +8,11 @@
 
 #include "exit_code.h"
 #include "options.h"
-#include "run.h"
 #include "stats.h"
 #include "vspk/router.h"
+#if VSPK_DEV_COMMANDS
+#include "run.h"
+#endif
 
 namespace {
 
@@ -114,9 +116,11 @@ int main(int argc, char **argv) {
     case Options::Command::kHelp: std::fputs(kUsage, stdout); return kExitOk;
     case Options::Command::kDevices: return devices(options->json);
     case Options::Command::kStatus: return status(options->json);
-    case Options::Command::kDump: return dump(options->seconds, options->file);
     case Options::Command::kUnconfigure: return unconfigure();
+#if VSPK_DEV_COMMANDS
+    case Options::Command::kDump: return dump(options->seconds, options->file);
     case Options::Command::kRun: return run_router(options->run);
+#endif
     }
     return kExitError;
 }

@@ -129,7 +129,7 @@ void test_control() {
     const auto parsed = [](const std::string &line) {
         const std::optional<ControlCommand> command = parse_control(line);
         CHECK(command);
-        CHECK(command->mode.has_value() != command->hold.has_value());
+        CHECK(command->mode.has_value() + command->hold.has_value() + command->gain.has_value() == 1);
         return *command;
     };
     CHECK(parsed("mode always").mode == VSPK_MODE_ALWAYS);
@@ -137,6 +137,9 @@ void test_control() {
     const ControlCommand apps = parsed("mode apps com.example.one two");
     CHECK(apps.mode == VSPK_MODE_APPS && (apps.apps == Arguments{"com.example.one", "two"}));
     CHECK(parsed("hold 2.5").hold == 2.5 && parsed("hold 0").hold == 0);
+    CHECK(parsed("gain 0.25").gain == 0.25f && !parsed("hold 1").gain);
+    for (const char *bad : {"gain", "gain x", "gain -1", "gain 17", "gain 1 2", "gain nan"})
+        CHECK(!parse_control(bad));
     for (const char *line : {"", " ", "mode", "mode apps", "mode always x", "mode sometimes", "hold",
                              "hold x", "hold -1", "hold nan", "hold 1 2", "hold 1e9", "stop now"})
         CHECK(!parse_control(line));

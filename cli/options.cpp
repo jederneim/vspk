@@ -8,10 +8,11 @@
 
 const char kUsage[] =
     "usage: vspk devices [--json]             list the outputs that a router can use\n"
-    "       vspk run --device UID [options]   run the router until it is interrupted\n"
     "       vspk status [--json]              what the driver and the router are doing\n"
-    "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
+#if VSPK_DEV_COMMANDS
+    "       vspk run --device UID [options]   run the router until it is interrupted\n"
+    "       vspk dump --seconds S OUT.wav     record what apps play, 8 channels\n"
     "Options of run:\n"
     "  --mode MODE          when the output runs: on-demand (default; while something plays;\n"
     "                       cuts off the beginning of a sound), always, or apps (always while\n"
@@ -19,7 +20,8 @@ const char kUsage[] =
     "  --app BUNDLE_ID      an app for --mode apps; repeatable\n"
     "  --hold SECONDS       how long the output goes on after a sound, default 10\n"
     "  --control PIPE       take commands from a named pipe (- = standard input), one per line:\n"
-    "                       mode always, mode on-demand, mode apps BUNDLE_ID..., hold SECONDS\n"
+    "                       mode always, mode on-demand, mode apps BUNDLE_ID..., hold SECONDS,\n"
+    "                       gain G\n"
     "  --margin FRAMES      latency margin, default 256\n"
     "  --buffer FRAMES      IO buffer of the output, 14 to 16384, default as it is (usually 512);\n"
     "                       twice this is part of the latency\n"
@@ -28,17 +30,24 @@ const char kUsage[] =
     "  --record FILE.wav    also write the final two channels to a file\n"
     "  --duration SECONDS   stop by itself\n"
     "  --check              fail on late or lost frames, output restarts or a wrong latency\n"
+#endif
     "Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is\n"
-    "running, 5 device not found, 6 --check failed.\n";
+    "running, 5 device not found"
+#if VSPK_DEV_COMMANDS
+    ", 6 --check failed"
+#endif
+    ".\n";
 
 namespace {
 
+#if VSPK_DEV_COMMANDS
 std::optional<double> number(const std::string &text, double low, double high) {
     char *end = nullptr;
     const double value = std::strtod(text.c_str(), &end);
     if (text.empty() || *end || !(value >= low && value <= high)) return std::nullopt;
     return value;
 }
+#endif
 
 class Parser {
 public:
@@ -63,8 +72,10 @@ public:
             if (next_++ < arguments_.size()) return unexpected();
             return options_;
         }
+#if VSPK_DEV_COMMANDS
         if (command == "dump") return parse_dump();
         if (command == "run") return parse_run();
+#endif
         return fail("unknown command: " + command);
     }
 
@@ -75,6 +86,7 @@ private:
     }
     std::nullopt_t unexpected() { return fail("unexpected: " + arguments_[next_ - 1]); }
 
+#if VSPK_DEV_COMMANDS
     // The value of the option just read. Without one it leaves an error.
     bool value(std::string *out) {
         if (next_ >= arguments_.size() || arguments_[next_].empty()) {
@@ -165,6 +177,7 @@ private:
             return fail("--app belongs to --mode apps");
         return options_;
     }
+#endif
 
     const std::vector<std::string> &arguments_;
     std::string *error_;

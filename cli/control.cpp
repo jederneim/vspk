@@ -40,11 +40,14 @@ std::optional<ControlCommand> parse_control(const std::string &line) {
             return std::nullopt;
         return command;
     }
-    if (name == "hold" && more.empty()) {
+    if ((name == "hold" || name == "gain") && more.empty()) {
+        const bool hold = name == "hold";
         char *end = nullptr;
-        const double seconds = std::strtod(value.c_str(), &end);
-        if (*end || !(seconds >= 0 && seconds <= VSPK_MAX_HOLD_SECONDS)) return std::nullopt;
-        command.hold = seconds;
+        const double number = std::strtod(value.c_str(), &end);
+        if (*end || !(number >= 0 && number <= (hold ? VSPK_MAX_HOLD_SECONDS : 16)))
+            return std::nullopt;
+        if (hold) command.hold = number;
+        else command.gain = static_cast<float>(number);
         return command;
     }
     return std::nullopt;

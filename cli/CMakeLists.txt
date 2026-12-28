@@ -1,7 +1,25 @@
 # SPDX-License-Identifier: BSL-1.0
-add_executable(vspk-cli control.cpp main.cpp options.cpp run.cpp stats.cpp wav.cpp)
+
+# The command with or without what must not be in a release (docs/SPEC.md 7.1).
+function(vspk_add_cli target dev_commands)
+  add_executable(${target} interrupt.cpp main.cpp options.cpp stats.cpp)
+  if(dev_commands)
+    target_sources(${target} PRIVATE control.cpp run.cpp wav.cpp)
+    target_compile_definitions(${target} PRIVATE VSPK_DEV_COMMANDS=1)
+  else()
+    target_compile_definitions(${target} PRIVATE VSPK_DEV_COMMANDS=0)
+  endif()
+  target_link_libraries(${target} PRIVATE vspk-router)
+  # Leaves out what no command calls, such as the monitor's access to the audio.
+  target_link_options(${target} PRIVATE -Wl,-dead_strip)
+  vspk_sign(${target} "${VSPK_BASE_ID}.cli")
+endfunction()
+
+vspk_add_cli(vspk-cli ${VSPK_DEV_COMMANDS})
 set_target_properties(vspk-cli PROPERTIES OUTPUT_NAME vspk)
-target_link_libraries(vspk-cli PRIVATE vspk-router)
-vspk_sign(vspk-cli "${VSPK_BASE_ID}.cli")
+if(VSPK_DEV_COMMANDS)
+  # So that every run of the tests also builds and tests what a release has.
+  vspk_add_cli(vspk-cli-release OFF)
+endif()
 
 add_subdirectory(tests)
