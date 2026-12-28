@@ -664,6 +664,38 @@ texts themselves have to be checked when the files are added).
 libmysofa has had vulnerabilities (CVE-2020-6860, "smaller security bug fixes" in 1.2), and its latest
 release, 1.3.5, hardens the parser against malformed input. SOFA files are HDF5 files, a complex format.
 
+**F-105 The licenses as delivered agree with F-104.** libmysofa 1.3.5: BSD 3-clause for the library, for the
+k-d tree (John Tsiombikas) and for the resampler (from Speex: Jean-Marc Valin and Thorvald Natvig; two headers
+name the Xiph.Org Foundation); one header is in the public domain. The k-d tree and the resampler are not
+compiled. SADIE II 2-2: the Apache License 2.0 as a file of its own, with no copyright notice filled in.
+
+**F-106 Of the sandboxes for `sandbox_init`, only a profile given as text works on macOS 27.3.** The named
+profiles (`pure-computation`, `no-write`, `no-internet`) get the calling process killed with SIGKILL;
+`kSBXProfilePureComputation` is gone from the SDK. `(version 1)(deny default)` works: descriptors that are
+already open stay usable, `open` fails.
+
+**F-107 libmysofa 1.3.5 still has memory errors on damaged files.** 3000 files, made by damaging eight real SOFA
+files at random, went through the import. Without sanitizers 396 were accepted, the others refused, and
+nothing crashed. With AddressSanitizer the import process ended three times with a memory error inside the
+library; the program that had started it was never affected. The eight are from the library's test files. As
+they are, the HRIRs from CIPIC, LISTEN, MIT (KEMAR), TH Köln and ARI (`hrtf_c_nh898`) are accepted, like the HRIRs
+and room responses of SADIE II; `fail-issue-72`, `-77` and `-79` are refused with a message.
+
+**F-108 The responses of SADIE II** (subjects D1 and D2, 48 kHz).
+
+- They ring before the sound, at about a tenth of the peak for up to 0.4 ms. On the horizontal plane, the
+  sample in which the louder ear first reaches a tenth of the peak varies irregularly between 72 and 98 from
+  direction to direction. That in which it first reaches half of it lies between 89 at the side and 101 in
+  front, as the way around the head demands; only within 15° of straight behind up to 110. Taking the tenth as
+  the arrival made the rendering up to 0.5 ms later than declared.
+- The room responses have 50 directions. Their 0.3 s are 14,400 samples; zeros follow.
+- The room, taken from 3 ms after the direct sound, has 7.6 to 14.5 dB less energy than the direct sound of the
+  speakers' directions, both ears together. At the default amount of 0.5 that is 13.7 to 20.5 dB; the
+  synthetic room with its default settings has 11 to 14 dB less.
+- With the synthetic room and all eight channels at full scale with the worst possible signs, the output could
+  reach +28 dB; with the measured one +26 dB, without a room +21 dB (level as the downmix at a gain of
+  0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB. Headroom is for M9.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
