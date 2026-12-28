@@ -15,7 +15,9 @@ using EarSignals = std::array<Signal, kEars>;
 // The angle between two directions, in degrees.
 double angle_between(const Direction &a, const Direction &b);
 
-// The first sample that reaches a tenth of the larger peak of both ears.
+// The first sample that reaches half the larger peak of both ears. A lower threshold would find the
+// ringing that filters of the measurement leave before the sound: in SADIE II a tenth of the peak,
+// up to 0.4 ms early.
 std::size_t onset(const EarSignals &h);
 
 // Free-field responses, equalized for the diffuse field, for any direction. Part of the IR builder.

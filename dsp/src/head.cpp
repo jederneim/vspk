@@ -77,7 +77,7 @@ std::size_t onset(const EarSignals &h) {
     std::size_t first = std::max(h[0].size(), h[1].size());
     for (const Signal &ear : h)
         for (std::size_t i = 0; i < std::min(first, ear.size()); i++)
-            if (std::fabs(ear[i]) >= 0.1 * peak) {
+            if (std::fabs(ear[i]) >= 0.5 * peak) {
                 first = i;
                 break;
             }
