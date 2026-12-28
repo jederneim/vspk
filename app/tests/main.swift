@@ -417,6 +417,12 @@ func texts() {
     equal(Texts.error("the output refuses 96000 Hz"), "The output refuses 96000 Hz.")
     equal(Texts.error("the settings could not be read; the defaults are used. The file is now /a/b"),
           "The saved settings could not be read, so everything is back to the defaults. The file is now /a/b.")
+    equal(Texts.error("not a readable SOFA file (10000)"), "This is not a SOFA file, or it is damaged.")
+    equal(Texts.error("the import crashed"), "The file is probably damaged.")
+    equal(Texts.error("the HRTF a cannot be used: file too short; the default one is used instead"),
+          "The HRTF a cannot be used: file too short. The included one is used instead.")
+    equal(Texts.error("the default HRTF cannot be used: wrong size; the downmix is used instead"),
+          "The included HRTF cannot be used: wrong size. Plain stereo is used instead.")
     equal(Texts.error(""), "")
     for code in 1...20 { check(Texts.refusal(Refusal(result: vspk_result(UInt32(code)))).hasSuffix(".")) }
     // The daemon's texts may change, and nobody would notice here.
@@ -428,7 +434,9 @@ func texts() {
             code += (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         }
     }
-    for message in Texts.plain.keys { check(code.contains("\"\(message)"), "nobody says: \(message)") }
+    for message in Array(Texts.plain.keys) + Texts.parts.keys {
+        check(code.contains("\"\(message)"), "nobody says: \(message)")
+    }
 
     let german = Locale(identifier: "de_DE"), english = Locale(identifier: "en_US")
     equal(HoldTime.parse("2,5", locale: german), 2.5)
