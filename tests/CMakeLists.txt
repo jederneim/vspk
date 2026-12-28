@@ -23,6 +23,16 @@ add_executable(vspk-watch watch.c)
 target_link_libraries(vspk-watch PRIVATE vspk-control)
 target_link_options(vspk-watch PRIVATE -lc++)
 
+# The daemon's router in the form of `vspk run --stats`, for endurance-live.sh and sleep-live.sh.
+add_executable(vspk-daemon-stats daemon_stats.cpp "${CMAKE_SOURCE_DIR}/cli/stats.cpp")
+target_include_directories(vspk-daemon-stats PRIVATE "${CMAKE_SOURCE_DIR}/cli")
+target_link_libraries(vspk-daemon-stats PRIVATE vspk-control)
+
+# Tells a machine that pauses from a router that does. Signed, so that it needs no permission as a job.
+add_executable(vspk-witness witness.c)
+target_link_libraries(vspk-witness PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+vspk_sign(vspk-witness "${VSPK_BASE_ID}.test.witness")
+
 # A broker of another protocol version, for recovery-live.sh. It passes for the real one with devctl.
 add_executable(vspk-broker-next "${CMAKE_SOURCE_DIR}/broker/main.c"
   "${CMAKE_SOURCE_DIR}/broker/checker.c" "${CMAKE_SOURCE_DIR}/broker/policy.c"
@@ -39,6 +49,9 @@ add_test(NAME analyze_wav COMMAND /usr/bin/python3
 
 add_test(NAME check_tone COMMAND /usr/bin/python3
   "${CMAKE_CURRENT_SOURCE_DIR}/check_tone_test.py")
+
+add_test(NAME router_stats COMMAND /usr/bin/python3
+  "${CMAKE_CURRENT_SOURCE_DIR}/router_stats_test.py")
 
 add_test(NAME check_fades COMMAND /usr/bin/python3
   "${CMAKE_CURRENT_SOURCE_DIR}/check_fades_test.py")

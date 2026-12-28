@@ -9,7 +9,8 @@
 #
 #   endurance-checks.sh TOOLS [--rate HZ] [--wander FRAMES] [--output UID] [--only NAME,...]
 #                   [--minutes M] [--load THREADS,...] [--load-seconds S] [--buffers FRAMES,...]
-#                   [--starts N] [--display-output UID]
+#                   [--starts N] [--display-output UID] [--with run|daemon]
+#                   [--router-buffer FRAMES]
 #
 # --rate, --wander and --output are as for router-checks.sh. --only selects from:
 #   long     one sound of --minutes (default 30) in the mode "always"
@@ -19,18 +20,27 @@
 #            64,128,256,1024,2048), without load and with the first of --load
 #   starts   --starts sounds (default 20) that start the output in the mode "on-demand", without load
 #            and with the last of --load
+#   rates    sounds at every rate the output offers up to 192 kHz, without load and with the first of
+#            --load; the output gets its rate back
 #   display  not run by default: the display goes to sleep and wakes up while --display-output runs,
 #            which should be the display's own
 #
+# --router-buffer is the IO buffer of the router in all parts but "buffers"; by default it is as it is.
+#
+# --with daemon (default run) uses the installed daemon with binaural rendering instead of `vspk run`, which
+# plays the downmix. The daemon cannot record what it plays, so the search for breaks is left out. The
+# user's settings and clock offsets are set aside and come back at the end.
+#
 # If the whole machine pauses, as virtual machines do (F-86), frames are missed that no router could
-# play. At the end of a part the script shows who skipped IO cycles when, but the part still fails.
+# play. vspk-witness looks for such pauses meanwhile. A check that fails for that reason alone begins with PAUSED, and
+# does not count as failed. At the end of a part the script shows who skipped IO cycles when.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
 rate=48000 wander=0 output= only=long,load,buffers,starts minutes=30 load=2,4 load_seconds=120
-buffers=64,128,256,1024,2048 starts=20 display_output=
+buffers=64,128,256,1024,2048 starts=20 display_output= with=run router_buffer=
 while [ $# -gt 1 ]; do
     case $1 in
     --rate) rate=$2 ;;
@@ -43,11 +53,13 @@ while [ $# -gt 1 ]; do
     --buffers) buffers=$2 ;;
     --starts) starts=$2 ;;
     --display-output) display_output=$2 ;;
+    --with) with=$2 ;;
+    --router-buffer) router_buffer=$2 ;;
     *) usage ;;
     esac
     shift 2
 done
-[ $# = 0 ] || usage
+[ $# = 0 ] && [[ $with = run || $with = daemon ]] || usage
 . "$TOOLS/checks-lib.sh"
 . "$TOOLS/router-lib.sh"
 
@@ -68,12 +80,41 @@ judge() {
     tail -n +$((marked + 1)) "$TEMP/$name.jsonl" > "$TEMP/part.stats"
     stats_say "$TEMP/part.stats" "$@"
 }
+# steady DESCRIPTION SECONDS: judges the last sound. If frames went wrong only while something that has nothing
+# to do with the router was stopped too, the machine had paused, which no router can help (F-127).
+steady() {
+    local status=0
+    judge endurance "$2" --witness "$TEMP/witness" --live "$TEMP/$name.jsonl" || status=$?
+    case $status in
+    0) ok "$1" ;;
+    3) echo "PAUSED $1" ;;
+    *) fail "$1" ;;
+    esac
+}
 state_is() { status_is "state=\"$1\""; }
 begin() {  # begin NAME ARGUMENT...
     name=$1
     shift
     marked=0
-    start_router "$name" "$@" || { fail "the router runs"; return 1; }
+    [ -z "$router_buffer" ] || [[ " $* " == *" --buffer "* ]] || set -- "$@" --buffer "$router_buffer"
+    if [ $with = daemon ]; then daemon_router "$name" "$@"; else start_router "$name" "$@"; fi ||
+        { fail "the router runs"; return 1; }
+}
+end_router() { if [ $with = daemon ]; then end_daemon_router; else stop_router; fi; }
+# ends_well [NAME]: --check at its end, or for the daemon that it had no error and never fell back to the downmix.
+ends_well() {
+    if [ $with = run ]; then
+        check "  SIGTERM ends the router, --check passes" router_exits 0 "$1"
+        return
+    fi
+    end_router
+    grep -vE '"rendering":"binaural","error":null}$' "$TEMP/$1.jsonl" | head -5 > "$TEMP/out"
+    check "  the daemon had no error, and rendered binaurally all the time" [ ! -s "$TEMP/out" ]
+}
+begin_cpu() { [ $with = run ] || cpu_before=$(cpu_time) cpu_since=$SECONDS; }
+end_cpu() {
+    [ $with = run ] ||
+        echo "     the daemon took $(percent "$cpu_before" "$(cpu_time)" $((SECONDS - cpu_since))) % of a processor"
 }
 measured() { grep -q '"offset_source":"measured"' "$TEMP/$name.jsonl"; }
 # The first router lets the output's rate be measured, and saves it for the others.
@@ -89,11 +130,13 @@ check_long() {
     local seconds=$((minutes * 60))
     begin long --mode always --check || return
     measure_rate || return
-    tone --seconds "$seconds" --gain 0 || fail "a sound"
+    begin_cpu
+    tone --seconds "$seconds" --channels 8 --gain 0 || fail "a sound"
+    end_cpu
     sleep 1.5
-    check "$minutes min: no frame late, lost, missed or skipped, no restart, latency within 1 ms" \
-        judge endurance $((seconds - 5))
-    check "SIGTERM ends the router, --check passes" router_exits 0 long
+    steady "$minutes min: no frame late, lost, missed or skipped, no restart, latency within 1 ms" \
+        $((seconds - 5))
+    ends_well long
 }
 
 check_load() {
@@ -103,13 +146,16 @@ check_load() {
         begin "load$threads" --mode always --record "$TEMP/load.wav" --check || return
         measure_rate || return
         begin_load "$threads" $((load_seconds + 30))
+        begin_cpu
         tone --seconds "$load_seconds" --gain 0.005 || fail "a sound"
+        end_cpu
         echo "     load average $(load_average)"
         end_load
         sleep 1.5
-        check "$threads busy threads, $load_seconds s: no frame late, lost, missed or skipped" \
-            judge endurance $((load_seconds - 5))
-        check "  SIGTERM ends the router, --check passes" router_exits 0 "load$threads"
+        steady "$threads busy threads, $load_seconds s: no frame late, lost, missed or skipped" \
+            $((load_seconds - 5))
+        ends_well "load$threads"
+        [ $with = run ] || continue
         check "  the tone comes out without a break" run_say /usr/bin/python3 \
             "$TOOLS/check_tone.py" "$TEMP/load.wav" --seconds $((load_seconds - 1))
         rm -f "$TEMP/load.wav"
@@ -130,26 +176,26 @@ sounds_with() {
     mark
     tone --seconds 12 --gain 0 "$@" || fail "a sound"
     sleep 1.5
-    check "  12 s" judge endurance 8
+    steady "  12 s" 8
     mark
     begin_load "${loads[0]}" 30
     tone --seconds 12 --gain 0 "$@" || fail "a sound"
     end_load
     sleep 1.5
-    check "  12 s with ${loads[0]} busy threads" judge endurance 8
+    steady "  12 s with ${loads[0]} busy threads" 8
 }
 check_buffers() {
     local size
     begin measure --mode always || return
     measure_rate || return
-    stop_router
+    end_router
     for size in ${buffers//,/ }; do
         begin "buffer$size" --mode always --buffer "$size" --check || return
         sleep 12
         check "the output's IO buffer has $size frames" \
             run grep -m 1 "\"buffer\":$size," "$TEMP/$name.jsonl"
         sounds_with
-        check "  SIGTERM ends the router, --check passes" router_exits 0 "buffer$size"
+        ends_well "buffer$size"
     done
     begin apps --mode always --check || return
     sleep 12
@@ -157,7 +203,35 @@ check_buffers() {
         ok "the app's IO buffer has $size frames"
         sounds_with --buffer "$size"
     done
-    check "SIGTERM ends the router, --check passes" router_exits 0 apps
+    ends_well apps
+}
+
+offered_rates() {
+    "$VSPK" devices --json | /usr/bin/python3 -c 'import json, sys
+print(*[int(r) for d in json.load(sys.stdin) if d["uid"] == sys.argv[1] for r in d["rates"] if r <= 192000])' \
+        "$output"
+}
+at_rate() { status_is "state=\"running\"" "rate=$1"; }
+check_rates() {
+    local hz
+    local wander=$wander at_first=$wander
+    # The wander is a time, so in frames it grows with the rate. At a new rate the output's clock is not yet
+    # measured, which allows half as much again (SPEC 9).
+    begin rates --mode always || return
+    measure_rate || return
+    for hz in $(offered_rates); do
+        run "$TONE" --device "$output" --set-rate "$hz" || fail "set the rate"
+        check "the output runs at $hz Hz: ready within 8 s" eventually 8 at_rate "$hz"
+        [ $with = run ] || check "  with binaural rendering" eventually 5 renders_binaural
+        sleep 12
+        wander=$((at_first * 3 * hz / rate / 2))
+        begin_cpu
+        sounds_with --channels 8
+        end_cpu
+    done
+    run "$TONE" --device "$output" --set-rate "$rate" || fail "set the rate back"
+    eventually 8 at_rate "$rate" || fail "the output is back at $rate Hz"
+    end_router
 }
 
 start_often() {  # start_often DESCRIPTION
@@ -179,14 +253,14 @@ check_starts() {
     # before its rate is known (F-93). That is a limit of its own, not one of starts.
     begin measure --mode always || return
     measure_rate || return
-    stop_router
+    end_router
     begin starts --hold 1 --check || return
     start_often "on-demand: $starts sounds that start the output have the right latency"
     begin_load "$threads" $((starts * 12))
     start_often "  and $starts with $threads busy threads"
     echo "     load average $(load_average)"
     end_load
-    check "SIGTERM ends the router, --check passes" router_exits 0 starts
+    ends_well starts
 }
 
 display_off() { [ "$(display_state)" -lt 4 ]; }
@@ -228,17 +302,20 @@ check_display() {
         tone --seconds 3 --gain 0 || fail "a sound"
         sleep 1.5
         check "  the next sound has the right latency" judge cut-off 1
-        stop_router
+        end_router
     done
     output=$real
 }
 
 clean_up() {
     end_load
-    stop_router
+    end_router
+    stop_witness
+    [ $with = run ] || { stop_daemon; bring_back; }
+    run "$TONE" --device "$output" --set-rate "$rate"
     "$VSPK" unconfigure 2> /dev/null
     mkdir -p "$TOOLS/results"
-    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TOOLS/results" 2> /dev/null
+    cp "$TEMP"/*.jsonl "$TEMP"/*.err "$TEMP/witness" "$TOOLS/results" 2> /dev/null
     clean_up_checks
 }
 
@@ -250,18 +327,23 @@ main() {
     [ -n "$output" ] && [ "$output" != "$VIRTUAL" ] || { fail "no output to test with"; exit 1; }
     now=$(output_rate "$output")
     [ "$now" = "$rate" ] || { fail "the output runs at $now Hz, not $rate"; exit 1; }
-    trap clean_up EXIT
     stop_daemon || exit 1
+    [ $with = run ] || set_aside || { fail "set the user's settings aside"; exit 1; }
+    trap clean_up EXIT
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
+    if [ $with = daemon ]; then
+        start_daemon && eventually 5 status_is "daemon.device=null" || { fail "the daemon answers"; exit 1; }
+    fi
+    start_witness || fail "the witness runs"
     for part in ${only//,/ }; do
         begun=$(date '+%Y-%m-%d %H:%M:%S')
         "check_$part"
         end_load
-        stop_router
+        end_router
         show_skips "$begun"
     done
-    check "unconfigure" exits 0 vspk unconfigure
+    if [ $with = run ]; then check "unconfigure" exits 0 vspk unconfigure; else no_new_crash; fi
     check "the output still runs at $rate Hz" [ "$(output_rate "$output")" = "$rate" ]
     exit $failed
 }

@@ -919,6 +919,32 @@ The sliders are drawn without an `NSView` of their own there, so a test in the p
 compare with. Asked about the change of the sound, clicks and breaks, and about the look and use of the app's part,
 they had no complaint. When they stopped, the angles were 22/100/145°, and no frame had been late or lost.
 
+## Acceptance of Phase 2
+
+From M11, 29 December 2026.
+
+**F-126 ThreadSanitizer and `mach_vm_deallocate`** (Xcode 27.3, VM). Its wrapper of `mach_vm_deallocate` really unmaps first and clears the
+sanitizer's own records of that memory after. If another thread allocates at the same address in between, the records of the new memory
+are damaged, and the test crashes in `__tsan::MetaMap`, then or later. The three crash reports of the test runs until then fit this. A small program
+without vspk, in which one thread maps and unmaps 1 MB while others allocate, crashed there in 4 of 4 runs of at most 10 s. The wrapper of
+`munmap` clears first and unmaps after: with it 3 of 3 runs went well, with about 135,000 maps each. So test builds for
+ThreadSanitizer unmap with `munmap` (`protocol/tests/tsan_map.c`); no report is suppressed. After that, with a load average of
+about 10, 15 of 15 runs of `daemon_test-tsan`, 15 of 15 of `modes_test-tsan`, and 30 of 30 of `daemon_test` passed. `daemon_test` had failed once
+before M11 with its output lost, and that has not come back or been explained.
+
+**F-127 The VM as a whole stops now and then, for up to 0.1 s.** `vspk-witness` has two threads with realtime scheduling that only sleep for 5 ms again and
+again, and a silent client of the output, in a process of its own that has nothing to do with vspk.
+
+- In 12 min with the daemon, binaural rendering and no other load, the output missed frames in three seconds: 4608, 1456 (and 323
+  frames were late) and 1104. In the same milliseconds both sleeping threads of the witness woke up to 78, 24 and 11 ms late, and its client
+  skipped 4096 and 1024 frames in the first two. In the first, the system log has the player, the daemon and the witness as skipping
+  within 1 ms.
+- Without vspk, two witnesses on two outputs woke up 7 and 5 ms late in the same millisecond, once in 10 min.
+
+A thread with realtime scheduling that does nothing cannot be held up by the router, so these stops come from below the guest system. The
+host's load cannot be seen from inside. The live tests use this: frames that went wrong in a second in which the witness was stopped
+too are reported as a pause, all others as a failure (`tests/router_stats.py`, TESTING 3).
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

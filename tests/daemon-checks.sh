@@ -35,12 +35,10 @@ done
 . "$TOOLS/router-lib.sh"
 
 WRAPPED=$BASE.test.wrapped
-USER_FILES="${HOME:?}/Library/Application Support/$BASE"
 HOLD=1.5
 
 wrap_output() { run "$TONE" --device "$real" --wrap "$WRAPPED"; }
 unwrap_output() { run "$TONE" --device "$WRAPPED" --unwrap 1; }
-daemon_pid() { daemon_job | sed -n 's/^.*[^a-z]pid = \([0-9]*\)$/\1/p' | head -1; }
 plays() { status_is "state=\"running\"" "io_running=true" "daemon.state=\"running\"" &&
     ! grep -qx "latency=null" "$TEMP/out"; }
 idles() { status_is "state=\"idle\"" "daemon.state=\"idle\""; }
@@ -130,8 +128,6 @@ check_clients() {
     finish "$last"
     check "a client sees what another one changes" grep -qE "^state [0-9]+ .* 3$" "$TEMP/watch"
 }
-cpu_time() { ps -o time= -p "$(daemon_pid)" | awk -F: '{ print $(NF - 1) * 60 + $NF }'; }
-percent() { bc <<< "scale=1; ($2 - $1) * 100 / $3"; }
 
 # Clients and signals that come in the first moments of the daemon (F-120, F-121).
 check_start() {
@@ -199,7 +195,6 @@ renders() {  # renders RENDERING HRTF
 angles_are() {  # angles_are FRONT,SIDE,REAR
     renders_binaural && shows "daemon.angles=[$(sed 's/,/.000,/g; s/$/.000/' <<< "$1")]"
 }
-renders_binaural() { status_is "daemon.rendering_used=\"binaural\"" "daemon.error=null"; }
 
 check_binaural() {
     local name="$BASE test" before after
@@ -407,29 +402,6 @@ check_off() {
         status_is "router_pid=0" "configured=false" "daemon.hold=1.500"
 }
 
-# ---- The user's own files
-
-NAMES="settings.plist rate-offsets.plist"
-set_aside() {
-    local name
-    mkdir "$TEMP/user" || return
-    for name in $NAMES; do
-        [ ! -e "$USER_FILES/$name" ] || cp -p "$USER_FILES/$name" "$TEMP/user/" || return
-    done
-    rm -f "${USER_FILES:?}/settings.plist"
-}
-bring_back() {
-    local name
-    for name in $NAMES; do
-        if [ -e "$TEMP/user/$name" ]; then
-            cp -p "$TEMP/user/$name" "$USER_FILES/"
-        else
-            rm -f "${USER_FILES:?}/${name:?}"
-        fi
-    done
-    rmdir "$USER_FILES" 2> /dev/null
-}
-
 clean_up() {
     stop_router
     pkill -x -f ".*/MacOS/$BASE.test.daemon"
@@ -458,7 +430,6 @@ main() {
     stop_daemon || exit 1
     set_aside || { fail "set the user's settings aside"; exit 1; }
     trap clean_up EXIT
-    crash_reports > "$TEMP/reports"
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     start_daemon || exit 1
@@ -470,11 +441,7 @@ main() {
     for part in ${only//,/ }; do
         "check_$part"
     done
-    # A crash at the end of the process shows nowhere else.
-    sleep 10
-    crash_reports | diff "$TEMP/reports" - > "$TEMP/out"
-    check "there is no new crash report of vspk" [ ! -s "$TEMP/out" ]
+    no_new_crash
     exit $failed
 }
-crash_reports() { find "$HOME/Library/Logs/DiagnosticReports" -name 'vspk-*' 2> /dev/null | sort; }
 main

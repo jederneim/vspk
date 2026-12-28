@@ -786,7 +786,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Quantity | Target |
 |---|---|
 | Late, lost and skipped frames, output running | 0 at starts and during 30 min |
-| Latency at a start | equal to the target, ±2 frames; on outputs whose time stamps wander, ± that wander (up to 20 frames seen; up to 30 until the output's rate is measured for the first time), and ±5 frames in the mean over many starts |
+| Latency at a start | equal to the target, ±2 frames; on outputs whose time stamps wander, ± that wander (up to 20 frames seen at 44.1 kHz, more in proportion at higher rates; up to 30 until the output's rate is measured for the first time), and ±5 frames in the mean over many starts |
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
