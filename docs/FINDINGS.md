@@ -697,7 +697,7 @@ and room responses of SADIE II; `fail-issue-72`, `-77` and `-79` are refused wit
   synthetic room with its default settings has 11 to 14 dB less.
 - With the synthetic room and all eight channels at full scale with the worst possible signs, the output could
   reach +28 dB; with the measured one +26 dB, without a room +21 dB (level as the downmix at a gain of
-  0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB. Headroom is for M9.
+  0.5). Real signals stay far below: an 8-channel test file peaked at -13 to -19 dB (see F-118).
 
 **F-109 Time of a render callback of the convolver** (`vspk-convolver-bench`: 8 channels, responses of 0.3 s,
 512 frames per callback at the pace of an output, realtime scheduling, 9 s per rate, two runs). Processor time
@@ -753,6 +753,58 @@ To find out whether M8 was the cause, the part `buffers` (9 min) ran with both r
 
 So this is F-86 and F-98 again, and there is no sign that M8 made it worse; so few runs would not show a small difference. Three plain
 players without the router, two of them on this output, skipped nothing in 9 min.
+
+## Listening
+
+F-114 to F-117 are the judgments of one listener, the user, on 28 December 2026, with headphones on the test Mac's
+USB DAC. The versions were rendered offline (`vspk render`), made equally loud (BS.1770) and played in
+random order under names that said nothing. The material was made for this (`dsp/tools/listening.sh`): a voice
+that goes around the listener, music, a film scene with voices, rain, footsteps and an explosion, and stereo music.
+Except in F-115, the head is the KU100.
+
+**F-114 The calculated room at an amount of 0.5 has the best balance.**
+
+| Material | Versions | Judgment |
+|---|---|---|
+| Voice | none, calculated 0.5, measured 0.5 | Calculated: the most spacious. All sound natural |
+| Music | the same | Measured: the most natural. In all, a melody on the left seems close to the ear |
+| Film | the same | Measured: front and rear differ most. The explosion, the same signal in four channels, has no distance or direction in any |
+| Music | calculated 0.25, calculated 0.5, measured 0.5 | Calculated 0.5: the best balance. Measured: open, but perhaps tiring in the long run |
+
+The user chose the calculated room at 0.5.
+
+**F-115 The KU100 was chosen over the KEMAR**, both with the calculated room.
+
+| Material | Judgment |
+|---|---|
+| Stereo music | KU100: more distance, a little blurred. KEMAR: clear, but closer to the ear; slightly preferred |
+| Film | KU100 "by far". KEMAR: too close, tiring |
+
+A voice from each of the seven directions, once each in random order, the whole played twice, angles 30°, 100° and
+145°: with either head 5 of 7 were named correctly, and front left and side left were confused.
+
+**F-116 Speakers at 22°, 100° and 150°.** For the voice these were preferred to 30/100/145° and 30/90/135°. For
+stereo music, 22° was preferred to 30° ("clearly in front, but narrower"; 30° "close to the ear") and to 26°, though not
+strongly. In the test with seven directions nothing was named wrongly with these angles, but with little confidence:
+left and right were clear, the rear ones were taken for rear and the front ones "perhaps" for front, and front and
+side were hard to tell apart; the listener said nothing about the center. The user accepts this as the default. The
+heads are not the listener's own; another HRTF can be imported (SPEC 5.9).
+
+**F-117 LFE at 0 dB.** Of the explosion without the LFE channel, with it at 0 dB and at +6 dB, the last was a little unnatural, as
+the bass stood out. The first two were equally good. The user chose 0 dB, so that nothing is lost that is only in this
+channel.
+
+**F-118 Ordinary material does not clip with the final defaults** (48 kHz, gain 0.5). Peaks of the output:
+
+| Material | As made, peaks at -3.1 dB | Raised to full scale | 9 dB more, input clipped at full scale |
+|---|---|---|---|
+| Film | -4.5 dB | -1.4 dB | +4.9 dB, 2670 samples clipped |
+| Music, 8 channels | -7.4 dB | -4.3 dB | +2.0 dB, 74 samples |
+| Stereo music | -8.3 dB | -5.2 dB | +0.7 dB, 26 samples |
+| Voice | -11.4 dB | -8.3 dB | -1.6 dB |
+
+The largest possible output is +28.4 dB, for eight full-scale signals with the worst signs. The user kept the gain, with
+which stereo is as loud as in the downmix.
 
 ## Microphone permission
 

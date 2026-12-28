@@ -20,8 +20,7 @@ Phase 1 delivers:
 
 Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M10-M11, except for the first two)**:
 
-- binaural rendering, so that the channels sound like speakers around the listener (5.9; its defaults are
-  provisional until the listening of M9),
+- binaural rendering, so that the channels sound like speakers around the listener (5.9),
 - a daemon in the user's session that runs the router, in the same executable as the CLI (11, 12),
 - an app to choose the output, the mode and the rendering (13).
 
@@ -571,8 +570,8 @@ allocated in `prepare`. Responses belong to one rate; prepared for another, the 
 
 **IR builder** (`dsp/src/ir_builder.h`). Input: an HRTF, the rate, the settings. The same input gives the same result. Steps:
 
-1. Choose the HRIRs for the speakers' directions: L/R ±30°, C 0°, Ls/Rs ±90 to 110°, Rls/Rrs ±135 to 150°,
-   elevation 0° (exact angles: M9; 100° and 145° until then). If the HRTF has none within 0.5°, it is
+1. Choose the HRIRs for the speakers' directions: L/R ±22°, C 0°, Ls/Rs ±100°, Rls/Rrs ±150°, elevation 0°
+   (F-116). If the HRTF has none within 0.5°, it is
    interpolated from the three directions around it, after moving their responses to a common arrival time at
    each ear.
 2. Equalize for the diffuse field, so that the dummy head and the measuring loudspeaker do not color the
@@ -588,13 +587,18 @@ allocated in `prepare`. Responses belong to one rate; prepared for another, the 
    back to the downmix.
 
 The LFE channel goes to both ears through a low-pass (Linkwitz-Riley, 24 dB per octave, 120 Hz), without an
-HRIR, and starts after the declared latency. Its gain and the headroom are decided in M9.
+HRIR, and starts after the declared latency. In each ear it is as loud as a front speaker is in
+the downmix (gain 0 dB, F-117).
+
+Step 5 also sets the headroom: a gain of 0.5, as in the downmix. Ordinary material does not clip, even at full
+scale; only an extreme signal does (F-118). The router clips after the volume (5.5), so turning Virtual Speakers
+down helps then.
 
 Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room). After a change of a setting the old
 processor plays on until the new responses are there; at a new rate there is silence meanwhile (5.5).
 
 Everything that is a matter of taste is a number with a name, a range and a default in
-`dsp/src/render_settings.h`. The defaults are provisional until M9.
+`dsp/src/render_settings.h`. The user chose the defaults above, and that of the room, by listening.
 
 **Room.** Without any reflections the sound tends to stay inside the head. So a box with the listener in
 it is calculated: early reflections up to the second order (image sources), each through the HRIR nearest to
@@ -838,7 +842,7 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `Margin` | 0 to 16384 frames; 256 |
   | `Rendering` | `binaural`, `downmix`; `binaural` |
   | `HRTF` | a name, or empty = the shipped one; empty |
-  | `Room` | 0 to 1; 0.5 (final value: M9) |
+  | `Room` | 0 to 1; 0.5 |
 
 - A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
   the output cannot be used, or if it cannot be saved, everything stays as it was and the client gets the
