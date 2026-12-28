@@ -1,6 +1,6 @@
 # Testing and deployment
 
-Sections 1 and 2 specify the tools that milestone M0 builds.
+Sections 1 and 2 describe the tools built in milestone M0, with version 3 of `devctl` as planned for M8.
 
 ## 1. Passwordless deployment
 
@@ -34,6 +34,10 @@ contains one.
 
 The saved power settings are in `devctl-power.txt` next to `router.req`. `uninstall` restores
 them if they are still there. A scheduled wake cannot be cancelled.
+
+Version 3 (planned, M8) also installs and removes the app and the daemon's job (SPEC 2.1): the staging
+directory then holds the app bundle, with the CLI inside, and the job as well. The job is loaded into and
+removed from the session of the user that was fixed at setup. `uninstall` leaves the user's settings alone.
 
 Rules for the wrapper:
 
@@ -238,6 +242,16 @@ On the VM a run of `tests/router-live.sh` sometimes fails because of missed fram
 machine has paused (F-86). Look for "overload" in the system log at that time. If it is not there, the
 machine is not the cause.
 
+Phase 2 adds (planned):
+
+- M7: the convolver against a direct computation, the IR builder, the import of SOFA files including damaged
+  ones, and the time a render callback takes, on both architectures at 44.1 to 192 kHz.
+- M8: the daemon and its control protocol against a real broker and a simulated output; a live test of the
+  installed daemon; the build without development commands (SPEC 7.1). The live tests of Phase 1 run the
+  router themselves, so they stop the daemon first and start it again at the end.
+- M10: the app against a stand-in for the daemon, that it contains every file of `LICENSES/`, and a visit of
+  the app on both machines (section 3.1).
+
 What each machine can show:
 
 | | VM | Test Mac |
@@ -246,6 +260,23 @@ What each machine can show:
 | Output with input stream, microphone prompt | yes | no |
 | Behavior of a current macOS (F-20) | yes | no |
 | Real sleep, dark wake and unplugging | no | yes |
+
+### 3.1 Looking at the app
+
+The test Mac is too old for the agent's own tools, so its screen is operated from the development machine
+through Screen Sharing (F-103). This is for what only the screen shows: layout, texts, whether a control does
+what it says. Everything else is checked over ssh, with `vspk status --json` and the settings file.
+
+1. Over ssh, `caffeinate -u -t 2`, then `caffeinate -d -i -t SECONDS` for the time of the visit. Without it
+   the display goes to sleep.
+2. Check that the screen is not locked: `ioreg -n Root -d1` shows `"IOConsoleLocked" = No`. If it is locked,
+   stop and ask the user. Agents never type a password, not even into a login window on the remote screen.
+3. Open `vnc://$VSPK_REMOTE`; the user has saved the login once. Click a window once to bring it to the front,
+   then use it. Send text as single key presses.
+4. Restore what was changed, close the connection, end `caffeinate`, and check that `pmset -g assertions`
+   names no `screensharingd`. No connection may be open during a sleep test.
+
+Do not use `screencapture` over ssh: it succeeds but shows no windows.
 
 ## 4. Rules for hardware tests
 
