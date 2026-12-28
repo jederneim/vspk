@@ -445,6 +445,7 @@ func texts() {
     equal(HoldTime.text(0.25, locale: german), "0,25")
 }
 
+@MainActor
 func licenses() {
     let source = URL(fileURLWithPath: CommandLine.arguments[1])
     let files = try! FileManager.default.contentsOfDirectory(
