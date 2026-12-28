@@ -57,6 +57,8 @@ check("missed, no witness", judge(MISSED, None), 1)
 check("missed, the witness saw nothing", judge(MISSED, []), 1)
 check("missed while the machine paused", judge(MISSED, [(9.5, "wake", 12)]), 3)
 check("the pause was at another time", judge(MISSED, [(12.0, "wake", 12), (8.5, "cycle", 512)]), 1)
+check("the pause was much shorter", judge({10: {"missed": 4096}}, [(9.5, "wake", 12), (9.501, "late", 13)]), 1)
+check("several pauses", judge({10: {"missed": 2048}}, [(9.2, "wake", 12), (9.5, "wake", 9)]), 3)
 check("one of two moments", judge({10: {"missed": 512}, 20: {"late": 40}}, [(9.5, "wake", 12)]), 1)
 check("both moments", judge({10: {"missed": 512}, 20: {"late": 40}},
                             [(9.5, "wake", 12), (19.7, "cycle", 512)]), 3)

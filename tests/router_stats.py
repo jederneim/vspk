@@ -35,7 +35,8 @@ means exceeded N / 4, though the 120 starts together were 0.6 frames off.
 
 With --witness FILE --live STATS, "endurance" looks at what tests/witness.c wrote meanwhile; STATS is the file the
 router still writes. If frames were missed, or were late or lost, only in seconds in which the witness, which has nothing
-to do with the router, was stopped too, the machine had paused: exits 3 instead of 1. The latency has to be right all the same.
+to do with the router, was stopped too, and for long enough, the machine had paused: exits 3 instead of 1. The latency has
+to be right all the same.
 
 Prints what it found and exits 1 if that is not good enough. Needs only the standard library.
 """
@@ -178,8 +179,18 @@ def troubles(witness):
     return found
 
 
+def stopped(beside, rate):
+    """For how many seconds the witness was stopped, whichever part of it."""
+    spans = sorted((at - (value / rate if what == "cycle" else value / 1000), at) for at, what, value in beside)
+    total, end = 0, 0
+    for start, stop in spans:
+        total += max(0, stop - max(start, end))
+        end = max(end, stop)
+    return total
+
+
 def explain(records, witness, live):
-    """Prints when frames went wrong and what the witness saw then. True if it saw something each time."""
+    """Prints when frames went wrong and what the witness saw then. True if it saw enough each time."""
     last = read(live)[-1]
     zero = os.stat(live).st_mtime - last["time"]
     seen = troubles(witness)
@@ -191,7 +202,10 @@ def explain(records, witness, live):
             continue
         beside = [t for t in seen
                   if zero + before["time"] - 0.3 <= t[0] <= zero + after["time"] + 0.1]
-        explained = explained and bool(beside)
+        frames = sum(max(0, after[name] - before[name]) for name in FRAME_COUNTERS)
+        # A short stop can cost a whole buffer, and a long one more than its own time.
+        enough = beside and frames <= 2 * stopped(beside, after["rate"]) * after["rate"] + after["buffer"]
+        explained = explained and bool(enough)
         print("%s: %s; the witness: %s" % (
             time.strftime("%H:%M:%S", time.localtime(zero + after["time"])), ", ".join(wrong),
             ", ".join("%s %s.%03d %g" % (what, time.strftime("%H:%M:%S", time.localtime(at)),

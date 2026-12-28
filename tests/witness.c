@@ -4,7 +4,11 @@
 // wake up when they should, and whether a silent client of a device is called without a gap. If they stop
 // too when the router misses frames, the machine had paused (docs/FINDINGS.md F-127).
 //
-//   vspk-witness SECONDS [UID]
+//   vspk-witness SECONDS [UID [FRAMES]]
+//
+// There is one thread for each processor, all waking up at the same time, because a virtual machine can lose a
+// single one of its processors for a while. FRAMES is the IO buffer of the client, by default as it is; a
+// small one notices more.
 //
 // Prints a line for each trouble, with the time of its end in seconds since 1970:
 //   TIME wake MS          a thread woke up so many ms late, at least 3
@@ -24,7 +28,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#define SLEEPERS  2
+#define SLEEPERS  32  // at the most
 #define PERIOD_MS 5.0
 #define LATE_MS   3.0
 #define SLOTS     1024u
@@ -42,7 +46,8 @@ typedef struct {
     uint32_t read;
 } queue;
 
-static queue queues[SLEEPERS + 1];
+static queue queues[SLEEPERS + 1];  // the last one is the client's
+static uint64_t first_wake;
 static double ticks_per_ms;
 static atomic_ulong callbacks;
 
@@ -81,7 +86,7 @@ static void *sleeper(void *own) {
     if (thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
                           (thread_policy_t)&policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT))
         fputs("no realtime scheduling\n", stderr);
-    uint64_t next = mach_absolute_time();
+    uint64_t next = first_wake;
     for (;;) {
         next += (uint64_t)(PERIOD_MS * ticks_per_ms);
         mach_wait_until(next);
@@ -89,7 +94,7 @@ static void *sleeper(void *own) {
         const double late = (double)(woke - next) / ticks_per_ms;
         if (late < LATE_MS) continue;
         put(own, "wake", woke, late);
-        next = woke;
+        while (next < woke) next += (uint64_t)(PERIOD_MS * ticks_per_ms);
     }
     return NULL;
 }
@@ -120,10 +125,17 @@ static OSStatus silent(AudioObjectID device, const AudioTimeStamp *now, const Au
     return noErr;
 }
 
+static int set_buffer(AudioObjectID device, UInt32 frames) {
+    const AudioObjectPropertyAddress address = {kAudioDevicePropertyBufferFrameSize,
+                                                kAudioObjectPropertyScopeGlobal,
+                                                kAudioObjectPropertyElementMain};
+    return !AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof frames, &frames);
+}
+
 int main(int argc, char **argv) {
     const double seconds = argc > 1 ? atof(argv[1]) : 0;
     if (seconds <= 0) {
-        fputs("usage: vspk-witness SECONDS [UID]\n", stderr);
+        fputs("usage: vspk-witness SECONDS [UID [FRAMES]]\n", stderr);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -140,6 +152,7 @@ int main(int argc, char **argv) {
         UInt32 size = sizeof device;
         if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof uid, &uid, &size,
                                        &device) || device == kAudioObjectUnknown ||
+            (argc > 3 && !set_buffer(device, (UInt32)atoi(argv[3]))) ||
             AudioDeviceCreateIOProcID(device, silent, &queues[SLEEPERS], &procedure) ||
             AudioDeviceStart(device, procedure)) {
             fputs("the device cannot be used\n", stderr);
@@ -147,7 +160,9 @@ int main(int argc, char **argv) {
         }
         CFRelease(uid);
     }
-    for (int i = 0; i < SLEEPERS; i++) {
+    first_wake = mach_absolute_time() + (uint64_t)(PERIOD_MS * ticks_per_ms);
+    const long processors = sysconf(_SC_NPROCESSORS_ONLN);
+    for (long i = 0; i < processors && i < SLEEPERS; i++) {
         pthread_t thread;
         if (pthread_create(&thread, NULL, sleeper, &queues[i])) return 1;
     }

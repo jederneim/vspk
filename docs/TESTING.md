@@ -258,9 +258,9 @@ tests/endurance-live.sh --remote -- --only display --display-output UID
 After each part the script shows from the system log which processes skipped IO cycles, and when.
 
 A virtual machine pauses now and then, and then the router misses frames like everything else on it (F-127). To tell
-that from a fault, `vspk-witness` runs beside the router in these tests: two threads with realtime scheduling that only
-have to wake up every 5 ms, and a silent client of the same output that has nothing to do with this project. If a sound has
-frames that are late, lost, missed or skipped, and in **each** second in which that happened the witness was stopped too,
+that from a fault, `vspk-witness` runs beside the router in these tests: a thread with realtime scheduling for each processor that only
+has to wake up every 5 ms, and a silent client of the same output that has nothing to do with this project. If a sound has
+frames that are late, lost, missed or skipped, and in **each** second in which that happened the witness was stopped too, and for long enough,
 the check begins with `PAUSED` instead of `FAIL`, and the acceptance run calls the part "paused". The checks print
 both sides with their times. Everything else still fails: another latency, a restart of the output, or one single second that
 the witness does not explain. A paused part shows less than a passed one; repeat it if it matters.

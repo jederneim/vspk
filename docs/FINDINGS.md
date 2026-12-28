@@ -932,18 +932,24 @@ ThreadSanitizer unmap with `munmap` (`protocol/tests/tsan_map.c`); no report is 
 about 10, 15 of 15 runs of `daemon_test-tsan`, 15 of 15 of `modes_test-tsan`, and 30 of 30 of `daemon_test` passed. `daemon_test` had failed once
 before M11 with its output lost, and that has not come back or been explained.
 
-**F-127 The VM as a whole stops now and then, for up to 0.1 s.** `vspk-witness` has two threads with realtime scheduling that only sleep for 5 ms again and
-again, and a silent client of the output, in a process of its own that has nothing to do with vspk.
+**F-127 The VM stops now and then, for up to 0.1 s, also without vspk.** `vspk-witness` has nothing to do with vspk. It has threads with
+realtime scheduling that only sleep for 5 ms again and again, and a silent client of an output.
 
-- In 12 min with the daemon, binaural rendering and no other load, the output missed frames in three seconds: 4608, 1456 (and 323
+- With the daemon, binaural rendering and no other load, the output missed frames in three seconds of 12 min: 4608, 1456 (and 323
   frames were late) and 1104. In the same milliseconds both sleeping threads of the witness woke up to 78, 24 and 11 ms late, and its client
   skipped 4096 and 1024 frames in the first two. In the first, the system log has the player, the daemon and the witness as skipping
   within 1 ms.
-- Without vspk, two witnesses on two outputs woke up 7 and 5 ms late in the same millisecond, once in 10 min.
+- Without vspk installed and with nothing else to do, a witness with IO buffers of 64 frames skipped cycles 12 times in 8 min on the output of the VM, and
+  another one on `NullAudioDevice_UID` 9 times, 7 of these in the same millisecond as the first. Each time it was 100 to 308 frames, that is
+  2 to 7 ms. With 512 frames such short stops go unnoticed: none in 10 min, though the threads woke up 7 ms late once.
+- Only once in these 8 min did a sleeping thread notice, too. With a single processor of the VM stopped, the others go on.
+  So a router with small buffers can miss frames while most of the machine runs; it did, 704 frames with buffers of 64 in one second in which a
+  witness with 512 frames saw nothing.
 
-A thread with realtime scheduling that does nothing cannot be held up by the router, so these stops come from below the guest system. The
-host's load cannot be seen from inside. The live tests use this: frames that went wrong in a second in which the witness was stopped
-too are reported as a pause, all others as a failure (`tests/router_stats.py`, TESTING 3).
+Neither a thread that does nothing nor a client of another device can be held up by the router, so these stops come from below the guest system. The
+host's load cannot be seen from inside. The live tests use this: with a witness of 64 frames beside the router, frames that went wrong
+in a second in which it was stopped too, and for long enough, are reported as a pause, all others as a failure
+(`tests/router_stats.py`, TESTING 3).
 
 ## Microphone permission
 

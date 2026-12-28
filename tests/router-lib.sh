@@ -181,7 +181,7 @@ start_witness() {
         printf '<key>StandardOutPath</key><string>%s</string>\n' "$TEMP/witness"
         printf '<key>StandardErrorPath</key><string>%s</string>\n' "$TEMP/witness.err"
         printf '<key>ProgramArguments</key><array>\n'
-        for argument in "$(cd "$TOOLS" && pwd)/vspk-witness" 20000 "$output"; do
+        for argument in "$(cd "$TOOLS" && pwd)/vspk-witness" 20000 "$output" 64; do
             printf '<string>%s</string>\n' "$argument"
         done
         printf '</array></dict></plist>\n'
