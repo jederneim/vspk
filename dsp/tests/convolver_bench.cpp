@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSL-1.0
 //
 // Times the convolver's callbacks, as the router would make them: one buffer after the other, each
-// at its time, so that the processor's clock and caches behave as they do in use.
+// at its time, so that the processor's clock and caches behave as they do in use. The times are those
+// of the thread on a processor, and in the last two columns the elapsed ones, which also count what
+// other programs take in between.
 //
 //   vspk-convolver-bench [--tail SECONDS] [--block FRAMES] [--buffer FRAMES] [--seconds S]
 //                        [--rate HZ] [--flat-out]
@@ -40,8 +42,8 @@ int main(int argc, char **argv) {
     }
     if (buffer == 0) return 2;
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    std::printf("%8s %6s %6s %6s | %8s %8s %8s %8s us | %6s %6s %% of the buffer\n", "rate", "taps",
-                "block", "buffer", "mean", "median", "99.9%", "max", "mean", "99.9%");
+    std::printf("%8s %6s %6s %6s | %8s %8s %8s us | %6s %6s %% of the buffer | %8s %8s us\n", "rate",
+                "taps", "block", "buffer", "mean", "99.9%", "max", "mean", "99.9%", "median", "max");
     for (const double rate : {44100., 48000., 88200., 96000., 176400., 192000.}) {
         if (only_rate != 0 && rate != only_rate) continue;
         std::mt19937 generator(1);
@@ -61,8 +63,9 @@ int main(int argc, char **argv) {
 
         const double period = buffer / rate;
         const auto count = static_cast<std::size_t>(seconds / period);
-        std::vector<double> times;
+        std::vector<double> times, elapsed;
         times.reserve(count);
+        elapsed.reserve(count);
         const std::uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         mach_timebase_info_data_t base;
         mach_timebase_info(&base);
@@ -72,17 +75,23 @@ int main(int argc, char **argv) {
                 mach_wait_until(due * base.denom / base.numer);
             }
             const std::uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            const std::uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
             convolver.process(in.data(), out.data(), buffer);
-            times.push_back(static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before) / 1e3);
+            times.push_back(
+                static_cast<double>(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e3);
+            elapsed.push_back(
+                static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before) / 1e3);
         }
+        if (count == 0) return 2;
         double sum = 0;
         for (const double t : times) sum += t;
         std::sort(times.begin(), times.end());
+        std::sort(elapsed.begin(), elapsed.end());
         const double mean = sum / static_cast<double>(count);
         const double high = times[std::min(count - 1, count * 999 / 1000)];
-        std::printf("%8.0f %6zu %6u %6u | %8.1f %8.1f %8.1f %8.1f    | %6.1f %6.1f\n", rate, taps,
-                    convolver.block_frames(), buffer, mean, times[count / 2], high, times.back(),
-                    mean / period / 1e4, high / period / 1e4);
+        std::printf("%8.0f %6zu %6u %6u | %8.1f %8.1f %8.1f    | %6.1f %6.1f                 | %8.1f %8.1f\n",
+                    rate, taps, convolver.block_frames(), buffer, mean, high, times.back(),
+                    mean / period / 1e4, high / period / 1e4, elapsed[count / 2], elapsed.back());
         std::fflush(stdout);
     }
     return 0;
