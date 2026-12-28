@@ -951,6 +951,16 @@ host's load cannot be seen from inside. The live tests use this: with a witness 
 in a second in which it was stopped too, and for long enough, are reported as a pause, all others as a failure
 (`tests/router_stats.py`, TESTING 3).
 
+**F-130 Channels and modes with real players** (Mac, VLC 3, recorded with `vspk dump` while a voice went from one channel to the next).
+
+- VLC with a FLAC file of 8 channels, and `afplay` with a WAV file of 8: each voice only on its own channel.
+- VLC plays the side channels of a 5.1 file (AAC) on the rear speakers (Rls and Rrs, 145°), not on the side ones (Ls and Rs, 100°). That is VLC's
+  choice; the other channels were right.
+- VLC mixes up the channels of MOV files with uncompressed sound of 6 or 8 channels, and of AAC files in Apple's 7.1 order. In the first case the
+  result is what comes out if the order in the file is taken for VLC's own, so this happens before the sound gets to the device.
+- In the mode `apps` with VLC on the list and the daemon, the output ran as soon as VLC was open, without a sound, and stopped within 5 s
+  of its end with a hold time of 2 s. Safari, which was not on the list, did not start it.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
