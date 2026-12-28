@@ -63,6 +63,9 @@ struct Settings {
     vspk_rendering rendering = VSPK_RENDERING_BINAURAL;
     std::string hrtf;  // empty = the one that is shipped
     double room = 0.5;
+    double front_angle = VSPK_FRONT_ANGLE_DEFAULT;
+    double side_angle = VSPK_SIDE_ANGLE_DEFAULT;
+    double rear_angle = VSPK_REAR_ANGLE_DEFAULT;
     friend bool operator==(const Settings &, const Settings &) = default;
 };
 
@@ -76,6 +79,9 @@ bool valid_margin(std::int64_t frames);
 bool valid_rendering(std::int64_t rendering);
 bool valid_hrtf(const std::string &name);  // a plain name, no path; or empty
 bool valid_room(double amount);
+bool valid_front_angle(double degrees);
+bool valid_side_angle(double degrees);
+bool valid_rear_angle(double degrees);
 bool valid_utf8(const std::string &text);
 
 // What a client wants to change. An output that is an empty string means none.
@@ -89,6 +95,9 @@ struct Changes {
     std::optional<vspk_rendering> rendering;
     std::optional<std::string> hrtf;
     std::optional<double> room;
+    std::optional<double> front_angle;
+    std::optional<double> side_angle;
+    std::optional<double> rear_angle;
     void apply(Settings *settings) const;  // without the name of the output
 };
 
@@ -151,6 +160,9 @@ void with_c_state(const State &s, Take take) {
     settings.rendering = s.settings.rendering;
     settings.hrtf = s.settings.hrtf.c_str();
     settings.room = s.settings.room;
+    settings.front_angle = s.settings.front_angle;
+    settings.side_angle = s.settings.side_angle;
+    settings.rear_angle = s.settings.rear_angle;
     vspk_control_state state{};
     state.size = sizeof state;
     state.version = s.version.c_str();

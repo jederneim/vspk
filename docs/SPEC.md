@@ -1,7 +1,6 @@
 # Specification
 
-Status: Phases 1 and 2 are implemented, except for what is marked **(planned, M10b)**, a milestone of the
-[ROADMAP](ROADMAP.md) that removes the mark; the acceptance of Phase 2 is open (M11).
+Status: Phases 1 and 2 are implemented; the acceptance of Phase 2 is open (M11, [ROADMAP](ROADMAP.md)).
 F- and R-numbers refer to [FINDINGS.md](FINDINGS.md).
 
 ## 1. Purpose and scope
@@ -570,8 +569,8 @@ allocated in `prepare`. Responses belong to one rate; prepared for another, the 
 
 **IR builder** (`dsp/src/ir_builder.h`). Input: an HRTF, the rate, the settings. The same input gives the same result. Steps:
 
-1. Choose the HRIRs for the speakers' directions: L/R ±22°, C 0°, Ls/Rs ±100°, Rls/Rrs ±150°, elevation 0°
-   (F-116). If the HRTF has none within 0.5°, it is
+1. Choose the HRIRs for the speakers' directions: L/R ±30°, C 0°, Ls/Rs ±100°, Rls/Rrs ±145°, elevation 0°,
+   unless the user has set other angles (below). If the HRTF has none within 0.5°, it is
    interpolated from the three directions around it, after moving their responses to a common arrival time at
    each ear.
 2. Equalize for the diffuse field, so that the dummy head and the measuring loudspeaker do not color the
@@ -598,9 +597,10 @@ Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room). After a cha
 processor plays on until the new responses are there; at a new rate there is silence meanwhile (5.5).
 
 Everything that is a matter of taste is a number with a name, a range and a default in
-`dsp/src/render_settings.h`. The user chose the defaults above, and that of the room, by listening.
+`dsp/src/render_settings.h`. The defaults of the LFE, the level and the room were chosen by listening (F-114, F-117,
+F-118).
 
-**Angles of the speakers (planned, M10b).** The user can set three angles, each for the left and the right speaker of a
+**Angles of the speakers.** The user can set three angles, each for the left and the right speaker of a
 pair alike. The center stays at 0°, and the elevation too. The ranges do not overlap, so the order of the speakers stays.
 
 | Pair | Range | Default |
@@ -688,7 +688,7 @@ vspk render --hrtf FILE [options] IN.wav OUT.wav   render a file offline (7.1)
 `import-hrtf` reads the file it is given as standard input and takes no path.
 
 `set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
-`--rendering binaural|downmix`, `--hrtf`, `--room`, and `--angles FRONT,SIDE,REAR` or `--angles default` (planned, M10b),
+`--rendering binaural|downmix`, `--hrtf`, `--room`, and `--angles FRONT,SIDE,REAR` or `--angles default`,
 with the meanings below and in 5.9. What is not named
 stays as it is, and either all of it is changed or nothing. Every `--app` belongs to the new list, which
 replaces the old one; `--app none` empties it. `--buffer 0` leaves the buffer as the output has it.
@@ -859,7 +859,7 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `Rendering` | `binaural`, `downmix`; `binaural` |
   | `HRTF` | a name, or empty = the shipped one; empty |
   | `Room` | 0 to 1; 0.5 |
-  | `FrontAngle`, `SideAngle`, `RearAngle` (planned, M10b) | degrees, ranges and defaults in 5.9 |
+  | `FrontAngle`, `SideAngle`, `RearAngle` | degrees, ranges and defaults in 5.9 |
 
 - A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
   the output cannot be used, or if it cannot be saved, everything stays as it was and the client gets the
@@ -923,8 +923,9 @@ affect the sound.
   If the router plays something else than was chosen, the app says so. An imported HRTF gets the name of its file,
   with a number if there is one of that name, and is chosen at once. Removing one asks first; if it was in use, the
   shipped one takes its place.
-- **Angles (planned, M10b)**, in the same tab and only for binaural: front, side and rear, each with a slider and a field
-  for the number, and one button that sets the three back to their defaults, and nothing else. It is off while they have them.
+- **Angles**, in the same tab and only for binaural: front, side and rear, each with a slider in whole degrees and a field
+  for the number, also with decimals, and one button that sets the three back to their defaults, and nothing else. It is
+  off while they have them. The reset is one change, and so are changes of several pairs that are under way together.
 - **State**: what the router does now, rate and latency, the last error in plain words, and a **level meter
   for each of the 8 channels**, so that one can see which speakers an app uses. They show the ring, before volume and
   rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for

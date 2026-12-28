@@ -19,6 +19,19 @@ std::optional<std::uint32_t> frames(const std::string &text, double low) {
     return static_cast<std::uint32_t>(*value);
 }
 
+// "FRONT,SIDE,REAR", or "default".
+std::optional<SetOptions::Angles> angles(const std::string &text) {
+    if (text == "default") return SetOptions::Angles();
+    const std::size_t first = text.find(','), second = text.find(',', first + 1);
+    if (first == std::string::npos || second == std::string::npos) return std::nullopt;
+    const auto front = number(text.substr(0, first), VSPK_FRONT_ANGLE_MIN, VSPK_FRONT_ANGLE_MAX);
+    const auto side = number(text.substr(first + 1, second - first - 1), VSPK_SIDE_ANGLE_MIN,
+                             VSPK_SIDE_ANGLE_MAX);
+    const auto rear = number(text.substr(second + 1), VSPK_REAR_ANGLE_MIN, VSPK_REAR_ANGLE_MAX);
+    if (!front || !side || !rear) return std::nullopt;
+    return SetOptions::Angles{*front, *side, *rear};
+}
+
 // "dir/Some name.sofa" gives "Some name"; empty if it is not such a file.
 std::string sofa_name(const std::string &path) {
     constexpr std::size_t kSuffix = 5;
@@ -56,6 +69,8 @@ bool take(SetOptions *o, const std::string &option, const std::string &v, bool *
         o->hrtf = !name.empty() ? name : v == "default" ? "" : v;
     } else if (option == "--room") {
         return bool(o->room = number(v, 0, 1));
+    } else if (option == "--angles") {
+        return bool(o->angles = angles(v));
     } else {
         *known = false;
     }

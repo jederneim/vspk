@@ -205,6 +205,38 @@ void directions() {
                    vspk::weighted_power(signal(r.h[4][0]), 48000), 1, 0.001);
 }
 
+// The ears hear a speaker from where the settings put it, and the others stay.
+void angles() {
+    const Hrtf head = simple_head(48000, 5);
+    const RenderSettings normal = plain();
+    CHECK(normal.front_angle == 30 && normal.side_angle == 100 && normal.rear_angle == 145);
+    const ImpulseResponses before = build(head, normal, 48000);
+    const auto later = [](const ImpulseResponses &r, std::size_t c) {
+        return lateness(signal(r.h[c][0]), signal(r.h[c][1]), 48000);
+    };
+    const struct {
+        double RenderSettings::*angle;
+        std::size_t left;
+    } pairs[] = {{&RenderSettings::front_angle, 0}, {&RenderSettings::side_angle, 4},
+                 {&RenderSettings::rear_angle, 6}};
+    for (const auto &pair : pairs) {
+        // Also between the directions of the head.
+        for (const double angle : {5., 22., 60., 97.5, 120., 175.}) {
+            RenderSettings s = normal;
+            s.*pair.angle = angle;
+            const ImpulseResponses r = build(head, s, 48000);
+            for (std::size_t c = 0; c < VSPK_CHANNELS; c++) {
+                if (c == 3) continue;
+                const double side = std::sin(angle * kPi / 180);
+                const double wanted = c == pair.left       ? 2 * kLateness * side
+                                      : c == pair.left + 1 ? -2 * kLateness * side
+                                                           : later(before, c);
+                CHECK_NEAR(later(r, c), wanted, 4e-6);
+            }
+        }
+    }
+}
+
 void interpolation() {
     // With 15 degrees between them, 22.5 has to be calculated.
     const Hrtf coarse = simple_head(48000, 15);
@@ -466,6 +498,17 @@ void shipped() {
     std::string error;
     const auto hrtf = vspk::read_hrtf_file(data + "/KU100.vhrtf", &error);
     CHECK(hrtf && hrtf->directions.size() == 314);
+    // A wider front speaker is heard more on its own side.
+    double last = 0;
+    for (const double angle : {5., 22., 30., 60.}) {
+        RenderSettings s = plain();
+        s.front_angle = angle;
+        const ImpulseResponses r = build(*hrtf, s, 48000);
+        const double difference = db(vspk::weighted_power(signal(r.h[0][0]), 48000)) -
+                                  db(vspk::weighted_power(signal(r.h[0][1]), 48000));
+        CHECK(difference > last + 0.5);
+        last = difference;
+    }
     for (const double amount : {0., 0.5}) {
         RenderSettings s;
         s.room_amount = amount;
@@ -499,6 +542,7 @@ int main(int argc, char **argv) {
     data = argv[1];
     tools();
     directions();
+    angles();
     interpolation();
     rates();
     equalization();

@@ -116,7 +116,7 @@ no menu bar app (FINDINGS R-10, R-11).
 | M8 | Daemon, control protocol, one executable | done 2026-12-28 |
 | M9 | Voicing: HRTF, room, LFE, level | done 2026-12-28 |
 | M10 | App | done 2026-12-28 |
-| M10b | Angles of the speakers | open |
+| M10b | Angles of the speakers | done 2026-12-28 |
 | M11 | Acceptance | open |
 
 ```

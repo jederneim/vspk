@@ -23,6 +23,12 @@ struct SetOptions {
     std::optional<std::string> hrtf;  // empty = the one that is shipped
     std::string sofa;                 // a file to import first; hrtf is then the name for it
     std::optional<double> room;
+    struct Angles {
+        double front = VSPK_FRONT_ANGLE_DEFAULT;
+        double side = VSPK_SIDE_ANGLE_DEFAULT;
+        double rear = VSPK_REAR_ANGLE_DEFAULT;
+    };
+    std::optional<Angles> angles;
 };
 
 // Empty if the arguments after `set` are wrong; *error says why.

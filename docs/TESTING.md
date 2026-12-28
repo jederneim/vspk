@@ -212,7 +212,8 @@ The daemon and its client library have two kinds of tests:
   `daemon/tests` tests the settings file, and the daemon with its server and real clients against a real broker
   and a simulated output, also under ThreadSanitizer.
 - `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, clients and
-  signals in the first moments of the daemon, its end with clients connected, binaural rendering with the shipped and an imported HRTF, during
+  signals in the first moments of the daemon, its end with clients connected, binaural rendering with the shipped and an
+  imported HRTF and with other angles, during
   a sound and at another rate (`--other`), a crash, a new start of the job, a start without the output, a killed
   broker, another router in its place, the `apps` mode, and no output at all. It sets the user's settings aside
   and restores them, and looks for new crash reports. It takes about seven minutes; `--only` selects parts.
@@ -297,8 +298,8 @@ machine is not the cause.
 The app has two kinds of tests, neither of which needs a daemon, and a visit on both machines (section 3.1):
 
 - `app.model` tests the logic against a stand-in for the daemon (`app/fake`): refused, late and overtaken answers, a
-  daemon that goes and comes back, names of imported files, meters, the values from and to C; and the arrow keys and
-  buttons in the real window, which is never shown. It also looks for every message that the app translates in
+  daemon that goes and comes back, names of imported files, meters, the values from and to C; and the arrow keys,
+  fields and buttons in the real window, which is never shown. It also looks for every message that the app translates in
   the sources of router and daemon, and for a name for every file in `LICENSES/`.
 - `app.bundle` compares the licenses in the bundle with `LICENSES/`, and checks icon, name and code in it.
 

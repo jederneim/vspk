@@ -55,6 +55,8 @@ void add_fields(void *context, const vspk_control_state *state) {
     add("rendering_used", rendering(state->rendering_used));
     add("hrtf", json_string(*s.hrtf ? s.hrtf : "default"));
     add("room", json_number(s.room, 3));
+    add("angles", "[" + json_number(s.front_angle, 3) + "," + json_number(s.side_angle, 3) + "," +
+                      json_number(s.rear_angle, 3) + "]");
     add("state", state->status ? json_string(state_name(state->status->state)) : "null");
     add("error", text(state->error));
     add("error_time", state->error ? json_number(state->error_time, 0) : "null");
@@ -92,6 +94,12 @@ int set_settings(const SetOptions &o) {
     if (o.rendering) which |= VSPK_SETTING_RENDERING, s.rendering = *o.rendering;
     if (o.hrtf) which |= VSPK_SETTING_HRTF, s.hrtf = o.hrtf->c_str();
     if (o.room) which |= VSPK_SETTING_ROOM, s.room = *o.room;
+    if (o.angles) {
+        which |= VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE | VSPK_SETTING_REAR_ANGLE;
+        s.front_angle = o.angles->front;
+        s.side_angle = o.angles->side;
+        s.rear_angle = o.angles->rear;
+    }
     const vspk_result result = vspk_control_set(control.get(), &s, which, why, sizeof why);
     if (result != VSPK_OK) return complain(result, why);
     // They are taken, but something else may be wrong.

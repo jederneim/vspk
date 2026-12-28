@@ -3,6 +3,7 @@
 // The arguments of the C API of the client.
 #include "vspk/control.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "check.h"
@@ -36,6 +37,16 @@ int main(void) {
           VSPK_ERROR_ARGUMENT);
     CHECK(strlen(why) == 4);
     CHECK(vspk_control_set(control, &settings, 1u << 20, NULL, 0) == VSPK_ERROR_ARGUMENT);
+    settings.front_angle = VSPK_FRONT_ANGLE_DEFAULT;
+    settings.side_angle = VSPK_SIDE_ANGLE_MAX + 1;
+    CHECK(vspk_control_set(control, &settings, VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE, why,
+                           sizeof why) == VSPK_ERROR_ARGUMENT);
+    CHECK(strstr(why, "side-angle"));
+    // From before there were angles
+    settings.size = offsetof(vspk_settings, front_angle);
+    CHECK(vspk_control_set(control, &settings, VSPK_SETTING_FRONT_ANGLE, why, sizeof why) ==
+          VSPK_ERROR_ARGUMENT);
+    settings.size = sizeof settings;
     settings.app_count = 1;
     CHECK(vspk_control_set(control, &settings, VSPK_SETTING_APPS, why, sizeof why) ==
           VSPK_ERROR_ARGUMENT);

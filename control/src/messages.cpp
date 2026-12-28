@@ -150,6 +150,9 @@ XpcRef encode(const Settings &s) {
     xpc_dictionary_set_int64(to.get(), "rendering", s.rendering);
     xpc_dictionary_set_string(to.get(), "hrtf", s.hrtf.c_str());
     xpc_dictionary_set_double(to.get(), "room", s.room);
+    xpc_dictionary_set_double(to.get(), "front-angle", s.front_angle);
+    xpc_dictionary_set_double(to.get(), "side-angle", s.side_angle);
+    xpc_dictionary_set_double(to.get(), "rear-angle", s.rear_angle);
     return to;
 }
 
@@ -205,6 +208,15 @@ bool valid_hrtf(const std::string &name) {
     return true;
 }
 bool valid_room(double amount) { return amount >= 0 && amount <= 1; }
+bool valid_front_angle(double degrees) {
+    return degrees >= VSPK_FRONT_ANGLE_MIN && degrees <= VSPK_FRONT_ANGLE_MAX;
+}
+bool valid_side_angle(double degrees) {
+    return degrees >= VSPK_SIDE_ANGLE_MIN && degrees <= VSPK_SIDE_ANGLE_MAX;
+}
+bool valid_rear_angle(double degrees) {
+    return degrees >= VSPK_REAR_ANGLE_MIN && degrees <= VSPK_REAR_ANGLE_MAX;
+}
 
 // ---- Changes
 
@@ -218,6 +230,9 @@ void Changes::apply(Settings *s) const {
     if (rendering) s->rendering = *rendering;
     if (hrtf) s->hrtf = *hrtf;
     if (room) s->room = *room;
+    if (front_angle) s->front_angle = *front_angle;
+    if (side_angle) s->side_angle = *side_angle;
+    if (rear_angle) s->rear_angle = *rear_angle;
 }
 
 XpcRef encode(const Changes &c) {
@@ -231,6 +246,9 @@ XpcRef encode(const Changes &c) {
     if (c.rendering) xpc_dictionary_set_int64(to.get(), "rendering", *c.rendering);
     if (c.hrtf) xpc_dictionary_set_string(to.get(), "hrtf", c.hrtf->c_str());
     if (c.room) xpc_dictionary_set_double(to.get(), "room", *c.room);
+    if (c.front_angle) xpc_dictionary_set_double(to.get(), "front-angle", *c.front_angle);
+    if (c.side_angle) xpc_dictionary_set_double(to.get(), "side-angle", *c.side_angle);
+    if (c.rear_angle) xpc_dictionary_set_double(to.get(), "rear-angle", *c.rear_angle);
     return to;
 }
 
@@ -270,6 +288,12 @@ bool decode(xpc_object_t from, Changes *out, std::string *why) {
           if ((good = read(value, kMaxHrtfName, &text) && valid_hrtf(text))) out->hrtf = text;
       } else if (name == "room") {
           if ((good = read(value, &real) && valid_room(real))) out->room = real;
+      } else if (name == "front-angle") {
+          if ((good = read(value, &real) && valid_front_angle(real))) out->front_angle = real;
+      } else if (name == "side-angle") {
+          if ((good = read(value, &real) && valid_side_angle(real))) out->side_angle = real;
+      } else if (name == "rear-angle") {
+          if ((good = read(value, &real) && valid_rear_angle(real))) out->rear_angle = real;
       } else {
           *why = "there is no such setting";
           good = false;
@@ -320,7 +344,10 @@ bool decode(xpc_object_t from, State *out) {
         read(at(settings, "margin"), &margin) && valid_margin(margin) &&
         read(at(settings, "rendering"), VSPK_RENDERING_DOWNMIX, &s.rendering) &&
         read(at(settings, "hrtf"), kMaxHrtfName, &s.hrtf) && valid_hrtf(s.hrtf) &&
-        read(at(settings, "room"), &s.room) && valid_room(s.room);
+        read(at(settings, "room"), &s.room) && valid_room(s.room) &&
+        read(at(settings, "front-angle"), &s.front_angle) && valid_front_angle(s.front_angle) &&
+        read(at(settings, "side-angle"), &s.side_angle) && valid_side_angle(s.side_angle) &&
+        read(at(settings, "rear-angle"), &s.rear_angle) && valid_rear_angle(s.rear_angle);
     if (!good) return false;
     s.buffer = static_cast<std::uint32_t>(buffer);
     s.margin = static_cast<std::uint32_t>(margin);

@@ -19,6 +19,21 @@ enum Texts {
         }
     }
 
+    // ---- The angles
+
+    static func name(_ pair: SpeakerPair) -> String {
+        switch pair {
+        case .front: return "Front"
+        case .side: return "Side"
+        case .rear: return "Rear"
+        }
+    }
+
+    static func angleRange(_ pair: SpeakerPair) -> String {
+        "Enter an angle from \(Int(pair.range.lowerBound)) to \(Int(pair.range.upperBound)) degrees for the "
+            + "\(name(pair).lowercased()) speakers."
+    }
+
     // ---- The router
 
     static func status(_ state: ServiceState) -> Status {

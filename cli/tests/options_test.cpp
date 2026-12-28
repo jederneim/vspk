@@ -71,7 +71,7 @@ void test_commands() {
     bad({"unconfigure", "--json"});
     bad({"unconfigure", "now"});
     CHECK(std::string(kUsage).find("vspk") != std::string::npos);
-    for (const char *word : {"devices", "run", "status", "set", "daemon", "--rendering", "--hrtf", "--room", "dump", "unconfigure", "--device", "--mode",
+    for (const char *word : {"devices", "run", "status", "set", "daemon", "--rendering", "--hrtf", "--room", "--angles", "dump", "unconfigure", "--device", "--mode",
                              "--app", "--hold", "--control", "--margin", "--gain", "--stats",
                              "--record", "--duration", "--check", "import-hrtf", "render"})
         CHECK(std::string(kUsage).find(word) != std::string::npos);
@@ -89,7 +89,7 @@ void test_set() {
     bad({"daemon", "--json"});
     const SetOptions one = set({"--hold", "0"});
     CHECK(one.hold == 0.0 && !one.device && !one.mode && !one.apps && !one.buffer && !one.margin);
-    CHECK(!one.rendering && !one.hrtf && !one.room && one.sofa.empty());
+    CHECK(!one.rendering && !one.hrtf && !one.room && !one.angles && one.sofa.empty());
     const SetOptions all =
         set({"--device", "a:b", "--mode", "apps", "--app", "one", "--app", "two", "--buffer", "64",
              "--margin", "0", "--rendering", "downmix", "--hrtf", "My ears", "--room", "0.25"});
@@ -115,6 +115,14 @@ void test_set() {
     bad({"set", "--margin", "x"});
     bad({"set", "--rendering", "stereo"});
     bad({"set", "--room", "1.1"});
+    const auto angles = [](const char *text) { return *set({"--angles", text}).angles; };
+    CHECK(angles("22,100,150").front == 22 && angles("22,100,150").side == 100);
+    CHECK(angles("5,60,120.5").rear == 120.5 && angles("60,120,175").rear == 175);
+    CHECK(angles("default").front == 30 && angles("default").side == 100 && angles("default").rear == 145);
+    for (const char *wrong : {"30", "30,100", "30,100,145,0", "30,100,", ",,", "4.9,100,145", "60.1,100,145",
+                              "30,59,145", "30,121,145", "30,100,119", "30,100,176", "nan,100,145", "a,b,c",
+                              "30;100;145", "30,100,145 x", "Default"})
+        bad({"set", "--angles", wrong});
     bad({"set", "--gain", "1"});
 }
 

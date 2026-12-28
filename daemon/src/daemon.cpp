@@ -49,7 +49,9 @@ bool needs_new_router(const Settings &from, const Settings &to) {
 }
 bool same_rendering(const Settings &a, const Settings &b) {
     return a.rendering == b.rendering &&
-           (a.rendering == VSPK_RENDERING_DOWNMIX || (a.hrtf == b.hrtf && a.room == b.room));
+           (a.rendering == VSPK_RENDERING_DOWNMIX ||
+            (a.hrtf == b.hrtf && a.room == b.room && a.front_angle == b.front_angle &&
+             a.side_angle == b.side_angle && a.rear_angle == b.rear_angle));
 }
 
 // Without links; empty if it is not known.

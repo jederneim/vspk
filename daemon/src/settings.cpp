@@ -97,6 +97,12 @@ Settings SettingsFile::load(std::string *problem) {
     name_at(d, CFSTR("Rendering"), kRenderings, &s.rendering);
     if (const auto name = text_at(d, CFSTR("HRTF")); name && valid_hrtf(*name)) s.hrtf = *name;
     if (const auto room = real_at(d, CFSTR("Room")); room && valid_room(*room)) s.room = *room;
+    if (const auto front = real_at(d, CFSTR("FrontAngle")); front && valid_front_angle(*front))
+        s.front_angle = *front;
+    if (const auto side = real_at(d, CFSTR("SideAngle")); side && valid_side_angle(*side))
+        s.side_angle = *side;
+    if (const auto rear = real_at(d, CFSTR("RearAngle")); rear && valid_rear_angle(*rear))
+        s.rear_angle = *rear;
     return s;
 }
 
@@ -121,6 +127,9 @@ bool SettingsFile::save(const Settings &s) {
     put(d, CFSTR("Rendering"), std::string(kRenderings[s.rendering]));
     put(d, CFSTR("HRTF"), s.hrtf);
     put(d, CFSTR("Room"), s.room);
+    put(d, CFSTR("FrontAngle"), s.front_angle);
+    put(d, CFSTR("SideAngle"), s.side_angle);
+    put(d, CFSTR("RearAngle"), s.rear_angle);
     return write_plist(path_, d);
 }
 
