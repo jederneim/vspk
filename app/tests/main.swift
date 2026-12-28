@@ -373,6 +373,20 @@ func keyboard() async {
     equal(named("First")?.state, .on)
 }
 
+/// Command-1 to 3, as the menu gets them.
+@MainActor
+func shortcuts() {
+    let delegate = AppDelegate(control: FakeControl())
+    let menu = delegate.makeMenu()
+    for (key, tab) in [("2", SettingsModel.Section.rendering), ("3", .mode), ("1", .output)] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                     windowNumber: 0, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)
+        check(menu.performKeyEquivalent(with: event!), "Command-\(key) does nothing")
+        equal(delegate.model.tab, tab)
+    }
+}
+
 func texts() {
     var state = ServiceState()
     equal(Texts.status(state).title, "No output chosen")
@@ -490,6 +504,7 @@ Task { @MainActor in
     await hrtfs()
     await meters()
     await keyboard()
+    shortcuts()
     print(failures == 0 ? "ok" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)
 }

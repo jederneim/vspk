@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showTab(_ sender: NSMenuItem) {
         model.tab = SettingsModel.Section.allCases[sender.tag]
-        showMainWindow(sender)
+        mainWindow?.makeKeyAndOrderFront(sender)
     }
 
     @objc func showLicenses(_ sender: Any?) {
@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // ---- The menu
 
-    private func makeMenu() -> NSMenu {
+    func makeMenu() -> NSMenu {
         let bar = NSMenu()
         func add(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let menu = NSMenu(title: title)
