@@ -7,6 +7,7 @@
 //     outputs COUNT
 //     levels IN*8 OUT*2        the highest of the whole time, at the end
 //     count STATES LEVELS      at the end
+//   vspk-watch --delete NAME   deletes an imported HRTF instead
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -52,6 +53,14 @@ int main(int argc, char **argv) {
                                               .on_outputs = on_outputs,
                                               .on_levels = on_levels};
     vspk_control *control = NULL;
+    if (argc == 3 && strcmp(argv[1], "--delete") == 0) {
+        char why[200];
+        if (vspk_control_open(NULL, &control) != VSPK_OK) return 1;
+        const vspk_result result = vspk_control_delete_hrtf(control, argv[2], why, sizeof why);
+        vspk_control_close(control);
+        printf("delete %d %s\n", (int)result, why);
+        return result == VSPK_OK ? 0 : 1;
+    }
     if (vspk_control_open(&callbacks, &control) != VSPK_OK) return 1;
     vspk_control_want_levels(control, argc > 2 && strcmp(argv[2], "levels") == 0);
     usleep((useconds_t)(atof(argv[1]) * 1e6));

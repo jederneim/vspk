@@ -211,9 +211,10 @@ The daemon and its client library have two kinds of tests:
 - `control/tests` tests the messages with damaged and foreign ones, and the C API from C and from Swift.
   `daemon/tests` tests the settings file, and the daemon with its server and real clients against a real broker
   and a simulated output, also under ThreadSanitizer.
-- `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, a crash, a
+- `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, binaural
+  rendering with the shipped and an imported HRTF, during a sound and at another rate (`--other`), a crash, a
   new start of the job, a start without the output, a killed broker, another router in its place, the `apps`
-  mode, and no output at all. It sets the user's settings aside and restores them. It takes about two minutes;
+  mode, and no output at all. It sets the user's settings aside and restores them. It takes about three minutes;
   `--only` selects parts.
 
 A new start of the job (`launchctl bootout` and `bootstrap`) does what launchd does at a login, but it is not a
@@ -223,8 +224,8 @@ The other live tests run routers of their own. They stop the daemon first and st
 (`stop_daemon` in `tests/checks-lib.sh`).
 
 ```
-tests/daemon-live.sh --local -- --output AVIODevice
-tests/daemon-live.sh --remote -- --rate 44100
+tests/daemon-live.sh --local -- --output AVIODevice --other 96000
+tests/daemon-live.sh --remote -- --rate 44100 --other 48000
 ```
 
 `daemon_test` also runs the daemon with the real binaural processors, and imports a SOFA file through `vspk`.

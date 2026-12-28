@@ -145,7 +145,7 @@ run_machine() {
     part router "$ROOT/tests/router-live.sh" "${live[@]}" -- "${common[@]}"
     part recovery "$ROOT/tests/recovery-live.sh" "${live[@]}" -- "${common[@]}" --other "$other"
     part modes "$ROOT/tests/modes-live.sh" "${live[@]}" -- "${common[@]}" --other "$other"
-    local daemon=(--rate "$rate")
+    local daemon=(--rate "$rate" --other "$other")
     [ -z "$output" ] || daemon+=(--output "$output")
     part daemon "$ROOT/tests/daemon-live.sh" "${live[@]}" -- "${daemon[@]}"
     part starts endurance --only starts
