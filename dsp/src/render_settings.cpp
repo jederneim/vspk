@@ -5,9 +5,9 @@
 
 namespace vspk {
 
-const std::vector<RenderParameter> &render_parameters() {
+std::span<const RenderParameter> render_parameters() {
     using S = RenderSettings;
-    static const std::vector<RenderParameter> all = {
+    static constexpr RenderParameter all[] = {
         {"front_angle", &S::front_angle, 0, 180},
         {"side_angle", &S::side_angle, 0, 180},
         {"rear_angle", &S::rear_angle, 0, 180},
