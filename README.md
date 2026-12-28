@@ -23,8 +23,8 @@ Phase 1 is complete: the driver, the broker, the router library with its C API, 
 router `vspk`. It is a development version:
 
 - The router makes a **plain stereo downmix**. Binaural rendering, which will make the channels sound
-  like speakers around you, is being built in Phase 2, as is an app for the settings. The background
-  service that runs the router exists. An installer comes after that.
+  like speakers around you, is being built in Phase 2. The background service that runs the router
+  and the app for its settings exist. An installer comes after that.
 - There are no signed releases. The only way to install it is the development setup below, which is
   meant for test machines.
 - It supports macOS 12 and later on Apple silicon and Intel, but has been tested on two machines
@@ -36,7 +36,7 @@ been tested.
 
 ## Build
 
-Needs Xcode and CMake 3.24 or later. There are no other dependencies.
+Needs Xcode 26 and CMake 3.24 or later. There are no other dependencies.
 
 ```bash
 cmake -S . -B build && cmake --build build
@@ -67,6 +67,9 @@ What remains are your settings and a small file with the measured clock offsets 
 `~/Library/Application Support/io.github.jederneim.vspk/`.
 
 ## Use
+
+Open **Virtual Speakers** in the Applications folder and choose an output. The app shows and changes everything
+below, and need not stay open. The same from the command line:
 
 ```bash
 vspk="/Applications/Virtual Speakers.app/Contents/MacOS/vspk"
@@ -114,7 +117,7 @@ the mode while the router runs. Programs can use the router through the C API in
 | `daemon/` | The daemon: settings, the life of the router, the server for its clients |
 | `control/` | Client library `libvspkcontrol` and the messages of the control protocol |
 | `cli/` | The executable `vspk`: command line and daemon |
-| `app/` | The app's bundle, so far with `vspk` only |
+| `app/` | The settings app in Swift, a demo of it that needs no installation, and the bundle that also holds `vspk` |
 | `design/icons/` | The icon and its layered source |
 | `tests/`, `tools/` | Live tests, deployment |
 

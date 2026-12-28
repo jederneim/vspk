@@ -165,8 +165,14 @@ restage; echo x >> "$STAGE/$BASE.broker"
 rejected "a changed broker" "bad signature"
 restage; echo x > "$STAGE/VirtualSpeakers.driver/Contents/extra"
 rejected "an unsealed file in the driver" "bad signature"
-restage; lipo "$CLI" -thin arm64 -output "$TEMP/thin"; mv "$TEMP/thin" "$CLI"
+restage; lipo "$STAGE/vspk-testclient" -thin arm64 -output "$TEMP/thin"; mv "$TEMP/thin" "$STAGE/vspk-testclient"
 rejected "a binary with one architecture" "not a universal binary"
+restage; lipo "$CLI" -thin arm64 -output "$TEMP/thin"; mv "$TEMP/thin" "$CLI"
+resign --identifier "$BASE.app" "$STAGE/Virtual Speakers.app"
+rejected "a vspk with one architecture" "vspk: not a universal binary"
+restage; resign --identifier other "$CLI"
+resign --identifier "$BASE.app" "$STAGE/Virtual Speakers.app"
+rejected "a vspk with a wrong identifier" "vspk (arm64): identifier is not"
 restage
 cat > "$TEMP/entitlements" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,7 +212,7 @@ restage; echo x > "$STAGE/Virtual Speakers.app/Contents/extra"
 rejected "an unsealed file in the app" "bad signature"
 restage; cp "$CLI" "$STAGE/Virtual Speakers.app/Contents/MacOS/other"
 resign --identifier other "$STAGE/Virtual Speakers.app/Contents/MacOS/other"
-resign --identifier "$BASE.cli" "$STAGE/Virtual Speakers.app"
+resign --identifier "$BASE.app" "$STAGE/Virtual Speakers.app"
 rejected "more code in the app" "unexpected code"
 restage; /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier other" \
     "$STAGE/Virtual Speakers.app/Contents/Info.plist"
@@ -233,10 +239,9 @@ restarted="killall -9 AirPlayXPCHelper killall -9 coreaudiod "
 run 0 install
 [ "$(tr '\n' ' ' < "$LOG")" = "load ${restarted}load-agent " ] || fail "install: $(cat "$LOG")"
 support="$SYSTEM/Library/Application Support/$BASE"
+# What the app holds besides its code is the business of app/tests/check_bundle.sh.
 want=$(cat << EOF
-./$APP/Contents/Info.plist
-./$APP/Contents/MacOS/vspk
-./$APP/Contents/_CodeSignature/CodeResources
+$(cd "$STAGE" && find "./Virtual Speakers.app" -type f | sed 's|^\./|./Applications/|' | sort)
 ./Library/Application Support/$BASE/router.req
 ./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/Info.plist
 ./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/MacOS/VirtualSpeakers
