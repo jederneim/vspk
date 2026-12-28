@@ -11,12 +11,20 @@ enum Texts {
         var detail: String
     }
 
+    static func name(_ tab: SettingsModel.Section) -> String {
+        switch tab {
+        case .output: return "Output"
+        case .rendering: return "Rendering"
+        case .mode: return "Operation"
+        }
+    }
+
     // ---- The router
 
     static func status(_ state: ServiceState) -> Status {
         guard state.settings.output != nil else {
             return Status(kind: .waiting, title: "No output chosen",
-                          detail: "Choose one below. Until then, Virtual Speakers is hidden from other apps.")
+                          detail: "Choose one under Output. Until then, Virtual Speakers is hidden from other apps.")
         }
         guard let router = state.router else {
             let why = state.error.map(error) ?? "The sound cannot be played at the moment."

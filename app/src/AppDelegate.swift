@@ -44,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showMainWindow(_ sender: Any?) { mainWindow.makeKeyAndOrderFront(nil) }
 
+    @objc func showTab(_ sender: NSMenuItem) {
+        model.tab = SettingsModel.Section.allCases[sender.tag]
+        showMainWindow(sender)
+    }
+
     @objc func showLicenses(_ sender: Any?) {
         if licensesWindow == nil {
             let licenses = Bundle.main.resourceURL.map(License.all) ?? []
@@ -119,6 +124,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ])
+        _ = add("View", SettingsModel.Section.allCases.enumerated().map { index, tab in
+            let entry = item(Texts.name(tab), #selector(showTab(_:)), "\(index + 1)", target: self)
+            entry.tag = index
+            return entry
+        })
         NSApp.windowsMenu = add("Window", [
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),

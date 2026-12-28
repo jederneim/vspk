@@ -7,7 +7,7 @@ struct MainView: View {
     @ObservedObject var model: SettingsModel
 
     static let minimum = CGSize(width: 440, height: 360)
-    static let ideal = CGSize(width: 580, height: 860)
+    static let ideal = CGSize(width: 580, height: 510)
 
     var body: some View {
         Group {
@@ -28,17 +28,43 @@ struct MainView: View {
     }
 
     private var settings: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let state = model.state { StateSection(state: state, levels: model.levels) }
-                OutputSection(model: model)
-                RenderingSection(model: model)
-                ModeSection(model: model)
+        VStack(spacing: 0) {
+            VStack(spacing: 14) {
+                if let state = model.state { StateView(state: state) }
+                tabs
             }
-            .padding(20)
+            .padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20))
             .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch model.tab {
+                    case .output:
+                        OutputSection(model: model)
+                        SettingsSection(title: "Levels") { MetersView(levels: model.levels) }
+                    case .rendering: RenderingSection(model: model)
+                    case .mode: ModeSection(model: model)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+            }
+            // Each tab starts at its top.
+            .id(model.tab)
         }
+    }
+
+    private var tabs: some View {
+        Picker("Settings", selection: $model.tab) {
+            ForEach(SettingsModel.Section.allCases, id: \.self) { tab in
+                // A message can come when another tab is shown already.
+                Text(Texts.name(tab) + (model.messages[tab] != nil && tab != model.tab ? " ⚠︎" : "")).tag(tab)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: 360)
     }
 }
 
@@ -82,13 +108,13 @@ struct SettingsSection<Content: View>: View {
 
 // ---- State
 
-private struct StateSection: View {
+/// Above the tabs, so that it can always be seen.
+private struct StateView: View {
     let state: ServiceState
-    let levels: LevelsModel
 
     var body: some View {
         let status = Texts.status(state)
-        SettingsSection(title: "Status") {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: symbol(status.kind)).foregroundColor(color(status.kind)).font(.title2)
                     .accessibilityHidden(true)
@@ -116,8 +142,6 @@ private struct StateSection: View {
                         .textSelection(.enabled)
                 }
             }
-            Divider()
-            MetersView(levels: levels)
         }
     }
 
@@ -200,7 +224,7 @@ private struct OutputSection: View {
     @StateObject private var group = RadioGroup()
 
     var body: some View {
-        SettingsSection(title: "Output", busy: model.slow.contains(.output),
+        SettingsSection(title: "Output device", busy: model.slow.contains(.output),
                         message: model.messages[.output],
                         dismiss: { model.dismissMessage(in: .output) }) {
             let rows = model.outputRows
@@ -229,7 +253,7 @@ private struct RenderingSection: View {
 
     var body: some View {
         let settings = model.settings
-        SettingsSection(title: "Rendering", busy: model.slow.contains(.rendering) || model.importing,
+        SettingsSection(title: "How the channels are played", busy: model.slow.contains(.rendering) || model.importing,
                         message: model.messages[.rendering],
                         dismiss: { model.dismissMessage(in: .rendering) }) {
             ForEach(Array(Rendering.allCases.enumerated()), id: \.element) { index, rendering in
@@ -470,6 +494,8 @@ private struct HoldField: View {
         .onAppear { text = HoldTime.text(seconds) }
         .onChange(of: seconds) { text = HoldTime.text($0) }
         .onChange(of: editing) { if !$0 { commit() } }
+        // To another tab in the middle of typing.
+        .onDisappear { if model.tab != .mode { commit() } }
     }
 
     private func commit() {

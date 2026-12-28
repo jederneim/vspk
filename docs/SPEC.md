@@ -891,6 +891,9 @@ An ordinary app with one main window, for macOS 12 and later, in English. It sho
 holds, and keeps no settings of its own about the sound. Closing the window or quitting the app does not
 affect the sound.
 
+- The window fits a small screen: what the router does now is always at the top, and the rest is in three **tabs**,
+  "Output" (with the level meters), "Rendering" and "Operation" (the operating mode). The menu View has them too, with
+  Command-1 to Command-3. A tab whose change was refused while another one is shown gets a warning sign.
 - **Output**: a list of the devices that can be used. A chosen device that is unplugged stays in the list,
   marked as such. The last entry is "None": nothing is played, and the virtual device is hidden (11).
 - **Operating mode**: the three modes of 5.6, each with a sentence that says when the output runs, what

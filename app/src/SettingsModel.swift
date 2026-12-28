@@ -13,8 +13,8 @@ final class SettingsModel: ObservableObject {
         case failed(Connection)
     }
 
-    /// The parts of the window that can have a message of their own.
-    enum Section { case output, mode, rendering }
+    /// The tabs of the window. Each can have a message of its own.
+    enum Section: CaseIterable { case output, rendering, mode }
 
     struct Delays {
         // A daemon that crashed is back within a second; that is not worth a message.
@@ -46,6 +46,7 @@ final class SettingsModel: ObservableObject {
         var accepted = false
     }
 
+    @Published var tab = Section.output
     @Published private(set) var phase = Phase.connecting
     @Published private(set) var state: ServiceState?
     @Published private(set) var outputs: [Output]?

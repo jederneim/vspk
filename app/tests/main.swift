@@ -334,7 +334,7 @@ func keyboard() async {
                                      keyCode: key == .downArrow ? 125 : 126)
         button?.keyDown(with: event!)
     }
-    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 3 + 2 + 3 }
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 3 }
     equal(named("First")?.state, .on)
     press(.downArrow, on: named("First"))
     await until { f.control.state.settings.output == "B" && named("Second")?.state == .on }
@@ -342,9 +342,29 @@ func keyboard() async {
     press(.upArrow, on: named("Second"))
     await until { f.control.state.settings.output == "A" }
     press(.upArrow, on: named("First"))   // nothing before it
+    f.model.tab = .mode
+    await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
+    equal(radios(view).count, 3)
+
+    // What was typed counts, also if the tab is left without return.
+    func field(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        return view.subviews.lazy.compactMap(field).first
+    }
+    window.makeFirstResponder(field(view))
+    (field(view)?.currentEditor() as? NSTextView)?.insertText("25", replacementRange: NSRange(location: 0, length: 2))
+    await wait(0.05)
+    f.model.tab = .rendering
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 2 }
+    await until { f.control.state.settings.hold == 25 }
+
+    f.model.tab = .mode
+    await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
     press(.downArrow, on: named("On demand"))
     await until { f.control.state.settings.mode == .always }
     equal(f.control.state.settings.output, "A")
+    f.model.tab = .output
+    await until { view.layoutSubtreeIfNeeded(); return named("Second") != nil }
 
     // A click that is refused does not leave two buttons on.
     f.control.refusal = Refusal(result: VSPK_ERROR_OUTPUT)
