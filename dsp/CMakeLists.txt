@@ -10,6 +10,7 @@ add_library(vspk-dsp STATIC
   src/offline.cpp
   src/render_settings.cpp
   src/room.cpp)
+target_compile_options(vspk-dsp PRIVATE ${VSPK_LIBRARY_OPTIONS})
 # processor.h and realtime.h are the router's.
 target_include_directories(vspk-dsp PUBLIC src "${CMAKE_SOURCE_DIR}/router/src")
 target_link_libraries(vspk-dsp PUBLIC vspk-protocol "-framework Accelerate")

@@ -16,6 +16,7 @@ function(vspk_cli_test name source)
 endfunction()
 
 vspk_cli_test(options_test options.cpp)
+vspk_cli_test(interrupt_test interrupt.cpp)
 vspk_cli_test(stats_test stats.cpp)
 set(wav_directory "${CMAKE_CURRENT_BINARY_DIR}/wav")
 vspk_cli_test(wav_test wav.cpp "${wav_directory}")

@@ -41,6 +41,8 @@ Server::Server(DaemonSystem system)
 
 Server::~Server() {
     dispatch_sync(queue_, ^{
+      // From here on nothing of a client gets to the daemon, also not what waits on this queue already.
+      *self_ = nullptr;
       if (listener_) xpc_connection_cancel(connection_of(listener_));
       listener_ = {};
       for (const PeerRef &peer : std::exchange(peers_, {}))
@@ -53,9 +55,8 @@ Server::~Server() {
     });
     dispatch_group_wait(working_, DISPATCH_TIME_FOREVER);
     daemon_.reset();
-    // Blocks that come later find out that this is not there any more.
+    // The answers above may not have returned yet.
     dispatch_sync(queue_, ^{
-      *self_ = nullptr;
     });
     dispatch_release(working_);
     dispatch_release(queue_);

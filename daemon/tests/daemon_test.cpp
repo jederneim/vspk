@@ -139,6 +139,7 @@ struct World2 {
             const std::string offsets = directory + "/offsets.plist";
             c.offsets_path = offsets.c_str();
             created++;
+            sleep_seconds(create_takes);
             return vspk::create_router(
                 &c, broker.service,
                 [this](std::uint32_t buffer) {
@@ -188,7 +189,7 @@ struct World2 {
             const std::lock_guard guard(endpoint_lock);
             endpoint = server->listen_anonymously();
         }
-        server->start();
+        if (at_once) at_once();
     }
     void stop() { server.reset(); }
 
@@ -297,9 +298,11 @@ struct World2 {
     std::unique_ptr<Driver> driver;
     std::atomic<int> created{0}, rendered{0};
     std::atomic<std::uint32_t> last_buffer{0};
+    std::atomic<double> create_takes{0};
     std::atomic<bool> show_refused{false}, binaural{true};
     std::mutex watch_lock, log_lock, endpoint_lock;
     std::function<void()> outputs_changed;
+    std::function<void()> at_once;  // as soon as clients can connect
     std::vector<std::string> log;
     XpcRef endpoint;
     std::unique_ptr<vspk::Server> server;
@@ -885,6 +888,41 @@ void foreign_messages() {
     }());
 }
 
+// A client that does not give the daemon any time to start.
+void at_once() {
+    World2 w;
+    w.shipped = hrtf_files;
+    w.driver->play(Driver::Signal::kNumbers);
+    w.world->use(true);
+    w.at_once = [&] {
+        CHECK(w.set([](vspk_settings *s) {
+            s->output = "a";
+            s->mode = VSPK_MODE_ALWAYS;
+        }, VSPK_SETTING_OUTPUT | VSPK_SETTING_MODE) == VSPK_OK);
+    };
+    // Without settings: the client chooses the first output.
+    w.start();
+    EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
+    sleep_seconds(0.3);
+    CHECK(w.created == 1);
+    CHECK(w.state().settings.output == "a");
+    w.stop();
+
+    // With settings, while the first router takes its time: the change comes after it.
+    w.created = 0;
+    w.create_takes = 0.3;
+    w.at_once = [&] {
+        CHECK(w.state().settings.output == "a");
+        CHECK(w.set([](vspk_settings *s) { s->hold_seconds = 3; }, VSPK_SETTING_HOLD) == VSPK_OK);
+        CHECK(w.created == 1);
+    };
+    w.start();
+    EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
+    sleep_seconds(0.5);
+    CHECK(w.created == 1);
+    CHECK(w.state().settings.hold == 3);
+}
+
 // It ends while everybody is at it.
 void end_under_load() {
     for (int round = 0; round < 3; round++) {
@@ -916,6 +954,36 @@ void end_under_load() {
     }
 }
 
+// It ends while clients take their updates and more news waits for them.
+void end_with_subscribers() {
+    World2 w;
+    w.driver->play(Driver::Signal::kNumbers);
+    w.world->use(true);
+    for (int round = 0; round < 40; round++) {
+        w.start();
+        CHECK(w.set_output("a") == VSPK_OK);
+        std::vector<std::unique_ptr<Seen>> seen;
+        std::vector<vspk_control *> clients;
+        for (int i = 0; i < 60; i++) {
+            seen.push_back(std::make_unique<Seen>());
+            clients.push_back(w.open(seen.back().get()));
+            vspk_control_want_levels(clients.back(), true);
+        }
+        for (const auto &one : seen) EVENTUALLY(one->state_count() > 0);
+        std::atomic<bool> quit{false};
+        std::thread setter([&] {
+            for (int i = 0; !quit; i++)
+                (void)w.set([i](vspk_settings *v) { v->hold_seconds = i % 5; }, VSPK_SETTING_HOLD);
+        });
+        sleep_seconds(0.03 + 0.001 * round);
+        w.stop();
+        quit = true;
+        setter.join();
+        for (vspk_control *client : clients) vspk_control_close(client);
+        for (const auto &one : seen) one->closed = true;
+    }
+}
+
 }  // namespace
 
 //   daemon_test TEST_BROKER VSPK DIRECTORY_OF_THE_HRTFS [SCENARIO]
@@ -937,5 +1005,6 @@ int main(int argc, char **argv) {
             {"", {{"busy", another_router}, {"hangs", audio_system_hangs}}},
             {"", {{"subscription", subscription}}},
             {"", {{"foreign", foreign_messages}, {"end", end_under_load}}},
+            {"", {{"at_once", at_once}, {"subscribers", end_with_subscribers}}},
         });
 }

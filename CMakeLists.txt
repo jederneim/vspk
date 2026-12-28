@@ -24,6 +24,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wshadow -Wconversion -Wundef -Wunguarded-availability -Werror)
 
+# For the libraries: at exit() their queues and threads may still run, so no static may be destroyed then.
+set(VSPK_LIBRARY_OPTIONS -Wexit-time-destructors)
+
 option(VSPK_DEV_COMMANDS
   "Commands of vspk that return other programs' audio; off for a release (docs/SPEC.md 7.1)" ON)
 

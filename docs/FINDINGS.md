@@ -754,6 +754,35 @@ To find out whether M8 was the cause, the part `buffers` (9 min) ran with both r
 So this is F-86 and F-98 again, and there is no sign that M8 made it worse; so few runs would not show a small difference. Three plain
 players without the router, two of them on this output, skipped nothing in 9 min.
 
+**F-120 A setting that came right after the start of the daemon crashed it** (macOS 27, the first version of the daemon). Clients could
+connect before the daemon had loaded its settings and queued its first router. If one chose an output then, the daemon built a
+router for it, and after that its first one: two routers, with one processor between them. AddressSanitizer shows the render callback of
+the one using the processor that was freed for the other. Installed, it crashed in 4 of 4 starts with `vspk set --mode always` right after
+the first answer, and in none with 0.05 s between them; on the Mac it never did. Now the daemon listens only when it has done
+both (SPEC 11). What a client sends before that waits at launchd: `vspk set` directly after `launchctl bootstrap` was
+accepted each time. With that, no crash in 20 starts of `tests/daemon-live.sh` on each machine, nor in 20 (VM) and 10 (Mac) on
+each of two outputs in a loop of its own.
+
+**F-121 A dispatch source for a signal only sees what comes after its registration**, which happens some time after
+`dispatch_resume` returns. With SIGTERM ignored from before that, 13 of 300 signals sent in the first moments of a process were lost (VM). In
+the daemon that meant that it went on after `launchctl bootout`; once it was still there after 2 min, and launchd had not
+killed it. With a handler that writes to a pipe none of 1500 was lost, and the job ended within 3 s in 20 of 20 tries, 0 to
+0.19 s after its start (both).
+
+On the VM two of three whole runs of `tests/daemon-live.sh` with these changes lost frames in one sound, each in another part. In the
+first the player and the daemon skipped a cycle in the same millisecond (F-86); for the second, with 512 late frames, the log
+shows no cause. The part that failed there ran 8 times each with the daemon before and after the changes, in turns: 1 failure
+before, none after. So nothing points to the changes, but so few runs would not show a small difference. On the Mac the one
+whole run passed.
+
+**F-122 The daemon could crash at its end while clients were connected**, first seen once in the unit tests (VM). What XPC delivers is
+put on the server's queue once more, so requests and the answers to updates could still wait there when the end had begun, and then
+looked for a daemon that was already going. With 60 subscribers and constant changes the test crashed in 10 of 12 runs, in both ways.
+Now nothing is handled any more from the first step of the end on: no crash in 40 runs, nor in 120 runs of the whole
+`daemon_test` under load and 24 with AddressSanitizer. Installed, the job was unloaded 20 times on each machine while 5 clients got
+levels: it ended within 3 s each time, without a crash report. The live tests now look for new crash reports, because launchd
+hides such a crash.
+
 ## Listening
 
 F-114 to F-117 are the judgments of one listener, the user, on 28 December 2026, with headphones on the test Mac's

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSL-1.0
 #pragma once
 
+#include <span>
 #include <string>
-#include <vector>
 
 namespace vspk {
 
@@ -57,7 +57,7 @@ struct RenderParameter {
     double RenderSettings::*value;
     double low, high;
 };
-const std::vector<RenderParameter> &render_parameters();
+std::span<const RenderParameter> render_parameters();
 
 // False, with a reason, if there is no such parameter or the value is out of its range.
 bool set_render_parameter(RenderSettings *settings, const std::string &name, double value,

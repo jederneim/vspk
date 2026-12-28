@@ -821,6 +821,8 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   names the app in `AssociatedBundleIdentifiers`, so that macOS can attribute it to the app in its list of
   background items. `SMAppService` is not used (R-12).
 - It runs the main run loop (5.6, `apps`).
+- It listens for clients only when it has loaded its settings, and handles changes only after the attempt to start the
+  first router. launchd keeps what clients send before that, so they get an answer and not an error (F-120).
 - Without a chosen output it runs no router and waits for a setting. The virtual device then stays hidden, as
   before the first use. `--device none` returns to this state and hides the device, unless another router
   uses it.

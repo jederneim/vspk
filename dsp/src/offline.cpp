@@ -21,7 +21,11 @@ void fft(Spectrum &x) {
         j ^= bit;
         if (i < j) std::swap(x[i], x[j]);
     }
-    thread_local Spectrum factors;  // kept for the next one, usually of the same size
+    // Kept for the next one, usually of the same size. Goes with its thread, which nobody else looks into.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wexit-time-destructors"
+    thread_local Spectrum factors;
+#pragma clang diagnostic pop
     if (factors.size() != n / 2) {
         factors.resize(n / 2);
         for (std::size_t i = 0; i < n / 2; i++)

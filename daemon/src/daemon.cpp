@@ -124,10 +124,35 @@ Daemon::Daemon(DaemonSystem system, std::function<void(unsigned)> changed)
       listing_(dispatch_queue_create("vspk.daemon.outputs", DISPATCH_QUEUE_SERIAL)),
       imports_(dispatch_queue_create("vspk.daemon.imports", DISPATCH_QUEUE_SERIAL)),
       file_(system_.settings_path),
-      store_(system_.hrtf_directory) {}
+      store_(system_.hrtf_directory) {
+    std::string problem;
+    // Nobody else is here yet.
+    settings_ = file_.load(&problem);
+    settings_error_ = problem;
+    settings_error_time_ = wall_time();
+    list_hrtfs();
+    system_.log(false, settings_.output.empty() ? "started; no output is chosen"
+                                                : "started with the output " + settings_.output);
+    if (!problem.empty()) system_.log(true, problem);
+    // The first on this queue, so that a change finds the router that it changes.
+    dispatch_async(work_, ^{
+      std::string why;
+      if (!settings_.output.empty() && build(settings_, &why) != VSPK_OK) {
+          set_error(why);
+          retry_later();
+      }
+    });
+    // The audio system may not answer, and clients should not wait for it.
+    dispatch_async(listing_, ^{
+      system_.watch_outputs([this] { look_at_outputs(); });
+    });
+    look_at_outputs();
+}
 
 Daemon::~Daemon() {
-    system_.watch_outputs(nullptr);
+    dispatch_sync(listing_, ^{
+      system_.watch_outputs(nullptr);
+    });
     dispatch_sync(imports_, ^{
     });
     dispatch_sync(work_, ^{
@@ -140,31 +165,6 @@ Daemon::~Daemon() {
     dispatch_release(work_);
     dispatch_release(listing_);
     dispatch_release(imports_);
-}
-
-void Daemon::start() {
-    // The settings can be asked for at once; the rest takes its time.
-    std::string problem;
-    Settings loaded = file_.load(&problem);
-    list_hrtfs();
-    {
-        const std::lock_guard guard(lock_);
-        settings_ = loaded;
-        settings_error_ = problem;
-        settings_error_time_ = wall_time();
-    }
-    system_.log(false, loaded.output.empty() ? "started; no output is chosen"
-                                             : "started with the output " + loaded.output);
-    if (!problem.empty()) system_.log(true, problem);
-    system_.watch_outputs([this] { look_at_outputs(); });
-    look_at_outputs();
-    dispatch_async(work_, ^{
-      std::string why;
-      if (!settings_.output.empty() && build(settings_, &why) != VSPK_OK) {
-          set_error(why);
-          retry_later();
-      }
-    });
 }
 
 // ---- What others ask for
@@ -395,7 +395,6 @@ vspk_result Daemon::apply(const Settings &from, const Settings &to, std::string 
     }
     if (!router_ || needs_new_router(from, to)) {
         const bool had_router = router_ != nullptr;
-        drop_router();
         const vspk_result result = build(to, why);
         if (result == VSPK_OK) return VSPK_OK;
         const bool asked = to.output != from.output || needs_new_router(from, to);
@@ -425,8 +424,10 @@ vspk_result Daemon::apply(const Settings &from, const Settings &to, std::string 
     return VSPK_OK;
 }
 
-// Makes and starts a router. There must be none.
+// Makes and starts a router, in place of the one there is: two would not get a place at the broker, and
+// render() takes the processor away from the first.
 vspk_result Daemon::build(const Settings &s, std::string *why) {
+    drop_router();
     vspk_router_config config;
     vspk_router_config_init(&config);
     const std::vector<const char *> apps = pointers(s.apps);

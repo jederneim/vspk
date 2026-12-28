@@ -44,11 +44,10 @@ DaemonSystem real_daemon_system();
 class Daemon {
 public:
     enum Part : unsigned { kStatePart = 1, kOutputsPart = 2 };
-    // `changed` comes on any queue and must not wait.
+    // Loads the settings. The first router is begun here too, so changes that are asked for later wait
+    // for it. `changed` comes on any queue and must not wait; it may come before this returns.
     Daemon(DaemonSystem system, std::function<void(unsigned parts)> changed);
     ~Daemon();  // stops the router; the virtual device stays
-
-    void start();
 
     State state();
     // The last list; list_outputs asks the audio system and may take long.
@@ -86,7 +85,7 @@ private:
     const dispatch_queue_t work_;     // the settings and the life of the router
     const dispatch_queue_t listing_;  // the list of outputs
     const dispatch_queue_t imports_;  // waits for the processes that read SOFA files
-    SettingsFile file_;               // work_
+    SettingsFile file_;               // work_, after the constructor
     const HrtfStore store_;           // work_, for changes
 
     std::mutex router_lock_;  // for the pointer: nobody else may use the router while it goes
