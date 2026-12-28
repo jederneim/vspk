@@ -33,7 +33,7 @@ struct Fixture {
         control.state.settings.outputName = output.map { _ in "First" }
         control.state.hrtfs = [HRTF(name: "KU100", shipped: true), ear]
         model = SettingsModel(control: control, delays: SettingsModel.Delays(
-            beforeFailure: 0.1, beforeForgetting: 0.2, beforeRoom: 0.05, beforeSlow: 0.05))
+            beforeFailure: 0.1, beforeForgetting: 0.2, beforeSlider: 0.05, beforeSlow: 0.05))
         if start { model.start() }
     }
     static func connected(output: String? = "A") async -> Fixture {
@@ -206,6 +206,68 @@ func slider() async {
 }
 
 @MainActor
+func angles() async {
+    let f = await Fixture.connected()
+    equal(f.model.settings.angles, Angles(front: 30, side: 100, rear: 145))
+    f.control.delay = 0.08
+    for i in 1...20 {
+        f.model.setAngle(.front, 30 - Double(i) * 0.4)
+        equal(f.model.settings.angles.front, (30 - Double(i) * 0.4).rounded())
+        await wait(0.005)
+    }
+    await until { f.control.state.settings.angles.front == 22 }
+    check(f.control.changes.count <= 4, "\(f.control.changes.count) changes for one movement")
+    equal(f.control.state.settings.angles, Angles(front: 22, side: 100, rear: 145))
+
+    // Two pairs shortly after each other: neither is lost, and the third is not touched.
+    f.model.setAngle(.side, 90)
+    f.model.setAngle(.rear, 999)
+    equal(f.model.settings.angles, Angles(front: 22, side: 90, rear: 175))
+    await until { f.control.state.settings.angles == Angles(front: 22, side: 90, rear: 175) }
+    if case .angles(let sent)? = f.control.changes.last { equal(sent[.front], nil) }
+    await wait(0.05)
+
+    // Typed, exactly
+    check(f.model.setAngle(.front, text: "25"))
+    await until { f.control.state.settings.angles.front == 25 }
+    await until { f.model.state?.settings.angles.front == 25 }
+    let before = f.control.changes.count
+    for text in ["", "4", "61", "x", "-30", "nan"] { check(!f.model.setAngle(.front, text: text), text) }
+    equal(f.model.messages[.rendering], "Enter an angle from 5 to 60 degrees for the front speakers.")
+    equal(f.control.changes.count, before)
+    equal(f.model.settings.angles.front, 25)
+
+    // Refused: back to what the daemon has.
+    f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
+    f.model.setAngle(.side, 70)
+    equal(f.model.messages[.rendering], nil)
+    equal(f.model.settings.angles.side, 70)
+    await until { f.model.messages[.rendering] != nil }
+    equal(f.model.settings.angles, Angles(front: 25, side: 90, rear: 175))
+    f.control.refusal = nil
+
+    // The reset is one change of the three and of nothing else, also while a slider still moves.
+    f.model.setRoom(0.25)
+    await until { f.control.state.settings.room == 0.25 }
+    f.model.setAngle(.front, 10)
+    f.model.resetAngles()
+    equal(f.model.settings.angles, Angles())
+    await until { f.control.state.settings.angles == Angles() }
+    equal(f.control.changes.last, .angles([.front: 30, .side: 100, .rear: 145]))
+    await wait(0.2)
+    equal(f.control.state.settings.angles, Angles())
+    equal(f.control.state.settings.room, 0.25)
+    let count = f.control.changes.count
+    f.model.resetAngles()
+    equal(f.control.changes.count, count)
+
+    // From elsewhere
+    f.control.state.settings.angles.rear = 150
+    f.control.sendState()
+    equal(f.model.settings.angles.rear, 150)
+}
+
+@MainActor
 func outputs() async {
     let f = await Fixture.connected()
     equal(f.model.outputRows.map(\.name), ["First", "Second"])
@@ -373,6 +435,57 @@ func keyboard() async {
     equal(named("First")?.state, .on)
 }
 
+/// The fields for the angles in the real window. SwiftUI draws the sliders without a view, so they are not here.
+@MainActor
+func angleFields() async {
+    let f = await Fixture.connected()
+    f.model.tab = .rendering
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
+                          backing: .buffered, defer: true)
+    let view = NSHostingView(rootView: MainView(model: f.model))
+    window.contentView = view
+    func all<T: NSView>(_ view: NSView, _ type: T.Type) -> [T] {
+        (view as? T).map { [$0] } ?? view.subviews.flatMap { all($0, type) }
+    }
+    func fields() -> [NSTextField] { all(view, NSTextField.self).filter(\.isEditable) }
+    func type(_ text: String, in index: Int) {
+        window.makeFirstResponder(fields()[index])
+        let editor = fields()[index].currentEditor() as? NSTextView
+        editor?.insertText(text, replacementRange: NSRange(location: 0, length: editor?.string.count ?? 0))
+    }
+    func texts() -> [String] { fields().map(\.stringValue) }
+    await until { view.layoutSubtreeIfNeeded(); return fields().count == 3 }
+    equal(texts(), ["30", "100", "145"])
+
+    // Going to the next field enters the number.
+    type("22", in: 0)
+    await wait(0.05)
+    type("90", in: 1)
+    await until { f.control.state.settings.angles.front == 22 }
+    window.makeFirstResponder(nil)
+    await until { f.control.state.settings.angles.side == 90 }
+    await until { texts() == ["22", "90", "145"] }
+
+    // What is not taken jumps back.
+    type("300", in: 2)
+    await wait(0.05)
+    window.makeFirstResponder(nil)
+    await until { f.model.messages[.rendering] != nil && texts() == ["22", "90", "145"] }
+    f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
+    type("150", in: 2)
+    await wait(0.05)
+    window.makeFirstResponder(nil)
+    await until { f.model.messages[.rendering]?.contains("saved") == true }
+    await until { texts() == ["22", "90", "145"] }
+    f.control.refusal = nil
+
+    f.model.resetAngles()
+    await until { texts() == ["30", "100", "145"] }
+    // Nothing of this is there for the downmix.
+    f.model.choose(rendering: .downmix)
+    await until { view.layoutSubtreeIfNeeded(); return fields().isEmpty }
+}
+
 /// Command-1 to 3, as the menu gets them.
 @MainActor
 func shortcuts() {
@@ -439,10 +552,16 @@ func texts() {
     }
 
     let german = Locale(identifier: "de_DE"), english = Locale(identifier: "en_US")
-    equal(HoldTime.parse("2,5", locale: german), 2.5)
-    equal(HoldTime.parse("0", locale: english), 0)
-    equal(HoldTime.text(86400, locale: english), "86400")
-    equal(HoldTime.text(0.25, locale: german), "0,25")
+    equal(NumberText.parse("2,5", in: 0...9, locale: german), 2.5)
+    equal(NumberText.parse("0", in: 0...9, locale: english), 0)
+    equal(NumberText.text(86400, locale: english), "86400")
+    equal(NumberText.text(0.25, locale: german), "0,25")
+    let front = SpeakerPair.front.range
+    equal(NumberText.parse(" 22,5 ", in: front, locale: german), 22.5)
+    equal(NumberText.parse("22.5", in: front, locale: english), 22.5)
+    equal(NumberText.parse("60,1", in: front, locale: german), nil)
+    equal(NumberText.parse("4.99", in: front, locale: english), nil)
+    equal(Texts.angleRange(.rear), "Enter an angle from 120 to 175 degrees for the rear speakers.")
 }
 
 @MainActor
@@ -478,9 +597,13 @@ func fromC() {
     // There and back
     var out = Settings()
     for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .rendering(.downmix),
-                    .hrtf("h"), .room(0.75), .apps([]), .output(nil)] {
+                    .hrtf("h"), .room(0.75), .angles([.side: 70]), .angles([.front: 10, .side: 80, .rear: 130]), .apps([]), .output(nil)] {
         withC(setting) { c, which in
-            check(which.rawValue != 0 && which.rawValue & (which.rawValue - 1) == 0)
+            if case .angles(let angles) = setting {
+                equal(which.rawValue.nonzeroBitCount, angles.count)
+            } else {
+                equal(which.rawValue.nonzeroBitCount, 1)
+            }
             var expected = Settings()
             setting.apply(to: &expected)
             out = Settings(c.pointee)
@@ -492,6 +615,9 @@ func fromC() {
             case .rendering: equal(out.rendering, expected.rendering)
             case .hrtf: equal(out.hrtf, expected.hrtf)
             case .room: equal(out.room, expected.room)
+            case .angles:
+                guard case .angles(let angles) = setting else { break }
+                for pair in angles.keys { equal(out.angles[pair], expected.angles[pair]) }
             }
         }
     }
@@ -513,10 +639,12 @@ Task { @MainActor in
     await refusals()
     await lateStates()
     await slider()
+    await angles()
     await outputs()
     await hrtfs()
     await meters()
     await keyboard()
+    await angleFields()
     shortcuts()
     print(failures == 0 ? "ok" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)

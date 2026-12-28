@@ -130,6 +130,21 @@ func withC<Result>(_ setting: Setting,
     case .room(let amount):
         settings.room = amount
         return body(&settings, VSPK_SETTING_ROOM)
+    case .angles(let angles):
+        var which: UInt32 = 0
+        if let front = angles[.front] {
+            settings.front_angle = front
+            which |= VSPK_SETTING_FRONT_ANGLE.rawValue
+        }
+        if let side = angles[.side] {
+            settings.side_angle = side
+            which |= VSPK_SETTING_SIDE_ANGLE.rawValue
+        }
+        if let rear = angles[.rear] {
+            settings.rear_angle = rear
+            which |= VSPK_SETTING_REAR_ANGLE.rawValue
+        }
+        return body(&settings, vspk_setting(which))
     }
 }
 
@@ -168,6 +183,7 @@ extension Settings {
         rendering = Rendering(rawValue: c.rendering.rawValue) ?? .binaural
         hrtf = text(c.hrtf) ?? ""
         room = c.room
+        angles = Angles(front: c.front_angle, side: c.side_angle, rear: c.rear_angle)
     }
 }
 

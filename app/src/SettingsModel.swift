@@ -22,7 +22,7 @@ final class SettingsModel: ObservableObject {
         // The daemon's new state follows its answer. This is only for a state that never comes.
         var beforeForgetting = 2.0
         // While a slider moves.
-        var beforeRoom = 0.15
+        var beforeSlider = 0.15
         var beforeSlow = 1.0
     }
 
@@ -67,7 +67,7 @@ final class SettingsModel: ObservableObject {
     private var count = 0
     private var connection: Connection?
     private var failure: Task<Void, Never>?
-    private var roomTask: Task<Void, Never>?
+    private var resting: [Setting.Kind: Task<Void, Never>] = [:]
 
     init(control: Control, delays: Delays = Delays()) {
         self.control = control
@@ -152,7 +152,7 @@ final class SettingsModel: ObservableObject {
     /// False if the text is not a hold time. Then the old one stays.
     @discardableResult
     func setHold(_ text: String) -> Bool {
-        guard let seconds = HoldTime.parse(text) else {
+        guard let seconds = NumberText.parse(text, in: 0...86400) else {
             show("Enter a number of seconds from 0 to 86400 (one day).", in: .mode)
             return false
         }
@@ -160,16 +160,39 @@ final class SettingsModel: ObservableObject {
         return true
     }
 
+    func setRoom(_ amount: Double) { slide(.room(min(max(amount, 0), 1))) }
+
+    /// From a slider: whole degrees are fine enough for the hand.
+    func setAngle(_ pair: SpeakerPair, _ degrees: Double) {
+        slide(.angles([pair: min(max(degrees.rounded(), pair.range.lowerBound), pair.range.upperBound)]))
+    }
+
+    /// False if the text is not an angle for this pair. Then the old one stays.
+    @discardableResult
+    func setAngle(_ pair: SpeakerPair, text: String) -> Bool {
+        guard let degrees = NumberText.parse(text, in: pair.range) else {
+            show(Texts.angleRange(pair), in: .rendering)
+            return false
+        }
+        change(.angles([pair: degrees]))
+        return true
+    }
+
+    /// One change, so that the daemon computes only once.
+    func resetAngles() {
+        let normal = Angles()
+        change(.angles(Dictionary(uniqueKeysWithValues: SpeakerPair.allCases.map { ($0, normal[$0]) })))
+    }
+
     /// Shown at once, sent when the slider rests for a moment: the daemon computes something for each.
-    func setRoom(_ amount: Double) {
-        let setting = Setting.room(min(max(amount, 0), 1))
+    private func slide(_ setting: Setting) {
         guard !setting.isIn(settings) else { return }
         let number = note(setting)
-        roomTask?.cancel()
-        roomTask = Task { [weak self, delays] in
-            await pause(delays.beforeRoom)
+        resting[setting.kind]?.cancel()
+        resting[setting.kind] = Task { [weak self, delays] in
+            await pause(delays.beforeSlider)
             guard !Task.isCancelled else { return }
-            self?.send(setting, number)
+            self?.send(setting.kind, number)
         }
     }
 
@@ -209,19 +232,24 @@ final class SettingsModel: ObservableObject {
 
     private func change(_ setting: Setting) {
         guard !setting.isIn(settings) else { return }
-        send(setting, note(setting))
+        send(setting.kind, note(setting))
     }
 
     private func note(_ setting: Setting) -> Int {
+        var setting = setting
+        // Those of another pair may still be under way.
+        if case .angles(let new) = setting, case .angles(let others)? = pending[.angles]?.setting {
+            setting = .angles(others.merging(new) { $1 })
+        }
         messages[setting.kind.section] = nil
         count += 1
         pending[setting.kind] = Pending(setting: setting, number: count)
         return count
     }
 
-    private func send(_ setting: Setting, _ number: Int) {
-        guard pending[setting.kind]?.number == number else { return }
-        if !queue.contains(setting.kind) { queue.append(setting.kind) }
+    private func send(_ kind: Setting.Kind, _ number: Int) {
+        guard pending[kind]?.number == number else { return }
+        if !queue.contains(kind) { queue.append(kind) }
         sendNext()
     }
 
@@ -315,30 +343,30 @@ extension Setting.Kind {
         switch self {
         case .output: return .output
         case .mode, .apps, .hold: return .mode
-        case .rendering, .hrtf, .room: return .rendering
+        case .rendering, .hrtf, .room, .angles: return .rendering
         }
     }
 }
 
-/// The hold time as text.
-enum HoldTime {
-    static func parse(_ text: String, locale: Locale = .current) -> Double? {
+/// Numbers as people type and read them.
+enum NumberText {
+    static func parse(_ text: String, in range: ClosedRange<Double>, locale: Locale = .current) -> Double? {
         let formatter = NumberFormatter()
         formatter.locale = locale
         formatter.numberStyle = .decimal
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard let seconds = formatter.number(from: trimmed)?.doubleValue ?? Double(trimmed),
-              seconds >= 0, seconds <= 86400 else { return nil }
-        return seconds
+        guard let number = formatter.number(from: trimmed)?.doubleValue ?? Double(trimmed),
+              range.contains(number) else { return nil }
+        return number
     }
 
-    static func text(_ seconds: Double, locale: Locale = .current) -> String {
+    static func text(_ number: Double, locale: Locale = .current) -> String {
         let formatter = NumberFormatter()
         formatter.locale = locale
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = false
         formatter.maximumFractionDigits = 3
-        return formatter.string(from: NSNumber(value: seconds)) ?? "\(seconds)"
+        return formatter.string(from: NSNumber(value: number)) ?? "\(number)"
     }
 }
 

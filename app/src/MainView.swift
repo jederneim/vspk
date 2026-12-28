@@ -7,7 +7,7 @@ struct MainView: View {
     @ObservedObject var model: SettingsModel
 
     static let minimum = CGSize(width: 440, height: 360)
-    static let ideal = CGSize(width: 580, height: 510)
+    static let ideal = CGSize(width: 580, height: 620)
 
     var body: some View {
         Group {
@@ -271,6 +271,8 @@ private struct RenderingSection: View {
                 hrtf
                 Divider()
                 room(settings.room)
+                Divider()
+                AnglesView(model: model, angles: settings.angles)
             }
         }
         .alert("Remove “\(removing ?? "")”?", isPresented: Binding(
@@ -340,6 +342,51 @@ private struct RenderingSection: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "sofa") ?? .data]
         present(panel) { urls in
             if let file = urls.first { Task { await model.importHRTF(from: file) } }
+        }
+    }
+}
+
+private struct AnglesView: View {
+    @ObservedObject var model: SettingsModel
+    let angles: Angles
+    @State private var resets = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Speaker angles").accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+                Button("Reset") {
+                    resets += 1
+                    model.resetAngles()
+                }
+                .disabled(angles == Angles())
+                .help("Set the three angles back to their defaults")
+                .accessibilityLabel("Reset speaker angles")
+            }
+            ForEach(SpeakerPair.allCases, id: \.self, content: row)
+            Explanation("Degrees from straight ahead, to the left and to the right alike. What sounds best differs "
+                + "from person to person.")
+        }
+    }
+
+    private func row(_ pair: SpeakerPair) -> some View {
+        let degrees = angles[pair]
+        let label = "Angle of the \(Texts.name(pair).lowercased()) speakers"
+        return HStack(spacing: 12) {
+            Text(Texts.name(pair)).frame(width: 40, alignment: .leading).accessibilityHidden(true)
+            Slider(value: Binding(get: { degrees }, set: { model.setAngle(pair, $0) }), in: pair.range) {
+                Text(label)
+            }
+            .labelsHidden()
+            .accessibilityValue("\(NumberText.text(degrees)) degrees")
+            .help("\(Int(pair.range.lowerBound)) to \(Int(pair.range.upperBound)) degrees")
+            HStack(spacing: 3) {
+                NumberField(title: "Degrees", label: label + " in degrees", value: degrees, width: 56,
+                            resets: resets, enter: { model.setAngle(pair, text: $0) },
+                            isLeft: { model.tab != .rendering || model.settings.rendering != .binaural })
+                Text("°").accessibilityHidden(true)
+            }
         }
     }
 }
@@ -471,38 +518,56 @@ private struct AppsList: View {
 private struct HoldField: View {
     @ObservedObject var model: SettingsModel
     let seconds: Double
-    @State private var text = ""
-    @FocusState private var editing: Bool
 
     var body: some View {
         HStack(spacing: 6) {
             Text("Keep the output on for").fixedSize()
-            TextField("Seconds", text: $text)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 64)
-                .focused($editing)
-                .onSubmit(commit)
-                .accessibilityLabel("Seconds that the output stays on after a sound")
-            Stepper("Seconds", value: Binding(get: { seconds }, set: {
-                model.setHold(HoldTime.text($0))
-                text = HoldTime.text($0)
-            }), in: 0...86400, step: 1)
+            NumberField(title: "Seconds", label: "Seconds that the output stays on after a sound",
+                        value: seconds, width: 64, enter: { model.setHold($0) },
+                        isLeft: { model.tab != .mode })
+            Stepper("Seconds", value: Binding(get: { seconds }, set: { model.setHold(NumberText.text($0)) }),
+                    in: 0...86400, step: 1)
                 .labelsHidden()
             Text("seconds after the last sound").lineLimit(2)
             Spacer(minLength: 0)
         }
-        .onAppear { text = HoldTime.text(seconds) }
-        .onChange(of: seconds) { text = HoldTime.text($0) }
-        .onChange(of: editing) { if !$0 { commit() } }
-        // To another tab in the middle of typing.
-        .onDisappear { if model.tab != .mode { commit() } }
+    }
+}
+
+/// A number that counts when it is entered, with return or by leaving the field.
+private struct NumberField: View {
+    let title: String
+    let label: String
+    let value: Double
+    let width: CGFloat
+    /// A change of this throws away what has been typed.
+    var resets = 0
+    /// False if the text is not taken.
+    let enter: (String) -> Bool
+    /// Whether the user has gone elsewhere when the field disappears. What was typed counts then.
+    let isLeft: () -> Bool
+    // Only while it differs from the value, so that a refused change needs nothing to jump back.
+    @State private var typed: String?
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        TextField(title, text: Binding(get: { typed ?? NumberText.text(value) }, set: { typed = $0 }))
+            .multilineTextAlignment(.trailing)
+            .frame(width: width)
+            .focused($editing)
+            .onSubmit(commit)
+            .accessibilityLabel(label)
+            .onChange(of: value) { _ in typed = nil }
+            .onChange(of: resets) { _ in typed = nil }
+            .onChange(of: editing) { if !$0 { commit() } }
+            .onDisappear { if isLeft() { commit() } }
     }
 
     private func commit() {
-        guard text != HoldTime.text(seconds) else { return }
+        guard let text = typed else { return }
+        typed = nil
         // Left empty, it goes back without a message. "5.0" becomes "5".
-        if text.isEmpty || !model.setHold(text) { return text = HoldTime.text(seconds) }
-        text = HoldTime.text(model.settings.hold)
+        if !text.isEmpty, text != NumberText.text(value) { _ = enter(text) }
     }
 }
 

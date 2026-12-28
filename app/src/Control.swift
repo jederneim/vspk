@@ -13,6 +13,43 @@ enum Rendering: UInt32, CaseIterable, Sendable {
     case binaural = 0, downmix
 }
 
+/// Two speakers with the same angle, one on each side.
+enum SpeakerPair: CaseIterable, Sendable {
+    case front, side, rear
+
+    /// In degrees.
+    var range: ClosedRange<Double> {
+        switch self {
+        case .front: return VSPK_FRONT_ANGLE_MIN...VSPK_FRONT_ANGLE_MAX
+        case .side: return VSPK_SIDE_ANGLE_MIN...VSPK_SIDE_ANGLE_MAX
+        case .rear: return VSPK_REAR_ANGLE_MIN...VSPK_REAR_ANGLE_MAX
+        }
+    }
+}
+
+struct Angles: Equatable, Sendable {
+    var front = VSPK_FRONT_ANGLE_DEFAULT
+    var side = VSPK_SIDE_ANGLE_DEFAULT
+    var rear = VSPK_REAR_ANGLE_DEFAULT
+
+    subscript(pair: SpeakerPair) -> Double {
+        get {
+            switch pair {
+            case .front: return front
+            case .side: return side
+            case .rear: return rear
+            }
+        }
+        set {
+            switch pair {
+            case .front: front = newValue
+            case .side: side = newValue
+            case .rear: rear = newValue
+            }
+        }
+    }
+}
+
 struct Settings: Equatable, Sendable {
     var output: String?
     var outputName: String?
@@ -22,14 +59,16 @@ struct Settings: Equatable, Sendable {
     var rendering = Rendering.binaural
     var hrtf = ""  // "" = the one that is shipped
     var room = 0.5
+    var angles = Angles()
 }
 
 /// One change of one setting.
 enum Setting: Equatable, Sendable {
     case output(String?), mode(Mode), apps([String]), hold(Double)
     case rendering(Rendering), hrtf(String), room(Double)
+    case angles([SpeakerPair: Double])  // of these pairs only
 
-    enum Kind: Sendable { case output, mode, apps, hold, rendering, hrtf, room }
+    enum Kind: Sendable { case output, mode, apps, hold, rendering, hrtf, room, angles }
 
     var kind: Kind {
         switch self {
@@ -40,6 +79,7 @@ enum Setting: Equatable, Sendable {
         case .rendering: return .rendering
         case .hrtf: return .hrtf
         case .room: return .room
+        case .angles: return .angles
         }
     }
 
@@ -52,6 +92,7 @@ enum Setting: Equatable, Sendable {
         case .rendering(let rendering): settings.rendering = rendering
         case .hrtf(let name): settings.hrtf = name
         case .room(let amount): settings.room = amount
+        case .angles(let angles): for (pair, degrees) in angles { settings.angles[pair] = degrees }
         }
     }
 
