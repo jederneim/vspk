@@ -13,6 +13,7 @@ public:
     explicit Downmix(float gain = kDefaultDownmixGain) : gain_(gain) {}
 
     void prepare(double, std::uint32_t) override {}
+    bool slow_to_prepare() const override { return false; }
     std::uint32_t latency_frames() const override { return 0; }
     void process(const float *in, float *out, std::uint32_t frames) VSPK_REALTIME override;
 

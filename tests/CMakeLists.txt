@@ -18,6 +18,11 @@ add_executable(vspk-load load.c)
 add_executable(vspk-testapp app.m)
 target_link_libraries(vspk-testapp PRIVATE "-framework AppKit")
 
+# A client of the daemon for daemon-live.sh.
+add_executable(vspk-watch watch.c)
+target_link_libraries(vspk-watch PRIVATE vspk-control)
+target_link_options(vspk-watch PRIVATE -lc++)
+
 # A broker of another protocol version, for recovery-live.sh. It passes for the real one with devctl.
 add_executable(vspk-broker-next "${CMAKE_SOURCE_DIR}/broker/main.c"
   "${CMAKE_SOURCE_DIR}/broker/checker.c" "${CMAKE_SOURCE_DIR}/broker/policy.c"
@@ -34,6 +39,9 @@ add_test(NAME analyze_wav COMMAND /usr/bin/python3
 
 add_test(NAME check_tone COMMAND /usr/bin/python3
   "${CMAKE_CURRENT_SOURCE_DIR}/check_tone_test.py")
+
+add_test(NAME check_fades COMMAND /usr/bin/python3
+  "${CMAKE_CURRENT_SOURCE_DIR}/check_fades_test.py")
 
 add_test(NAME devctl COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/devctl-test.sh"
   "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")

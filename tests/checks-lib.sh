@@ -66,6 +66,36 @@ stay_awake() {
     awake=$!
 }
 
+# The installed daemon has the only router's place as soon as an output is chosen in its settings. So it
+# must not run while the checks have routers of their own. clean_up_checks brings it back.
+DAEMON=$BASE.router
+SESSION=gui/$(id -u)
+daemon_job() { launchctl print "$SESSION/$DAEMON" 2> /dev/null; }
+daemon_loaded() { daemon_job > /dev/null; }
+daemon_stopped=
+stop_daemon() {
+    local i
+    daemon_loaded || return 0
+    daemon_stopped=1
+    launchctl bootout "$SESSION/$DAEMON" 2> /dev/null
+    for i in {1..100}; do
+        daemon_loaded || return 0
+        sleep 0.2
+    done
+    echo "     the daemon does not end"
+    return 1
+}
+start_daemon() {
+    local i
+    for i in {1..10}; do
+        daemon_loaded && return 0
+        launchctl bootstrap "$SESSION" "/Library/LaunchAgents/$DAEMON.plist" 2> /dev/null && return 0
+        sleep 0.5
+    done
+    echo "     the daemon cannot be started"
+    return 1
+}
+
 # Sets $default, which clean_up_checks restores.
 remember_default_output() { default=$(default_output); }
 clean_up_checks() {
@@ -76,5 +106,6 @@ clean_up_checks() {
         echo "     the default output became $now; restoring it"
         "$TONE" --device "$default" --set-default
     fi
+    [ -z "$daemon_stopped" ] || start_daemon
     rm -rf "$TEMP"
 }

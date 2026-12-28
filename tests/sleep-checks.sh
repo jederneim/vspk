@@ -151,6 +151,8 @@ check_idle() {
     marked=$(lines)
     kill "$awake"
     wait "$awake" 2> /dev/null
+    # The Mac stays awake while its display is on. An unlocked one leaves it on for as long as the settings say.
+    pmset displaysleepnow > /dev/null
     # This wait stands still while the Mac sleeps.
     check "  the Mac falls asleep by itself, and wakes up" eventually 400 awake_again
     caffeinate -u -t 2
@@ -188,6 +190,7 @@ main() {
     remember_default_output
     output=${output:-$default}
     trap clean_up EXIT
+    stop_daemon || exit 1
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     if pgrep -x smbd > /dev/null; then fail "File Sharing is on; it can prevent sleep"; exit 1; fi

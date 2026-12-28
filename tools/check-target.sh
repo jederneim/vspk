@@ -12,7 +12,10 @@ BASE=io.github.jederneim.vspk
 FILES=(/Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver
     "/Library/PrivilegedHelperTools/$BASE.broker"
     "/Library/LaunchDaemons/$BASE.broker.plist"
-    "/Library/Application Support/$BASE")
+    "/Library/Application Support/$BASE"
+    "/Applications/Virtual Speakers.app"
+    "/Library/LaunchAgents/$BASE.router.plist")
+VSPK="/Applications/Virtual Speakers.app/Contents/MacOS/vspk"
 failed=0
 
 check() {  # check DESCRIPTION COMMAND...
@@ -65,6 +68,10 @@ driver_attached() {
 }
 broker_process() { ps -axo command= | grep "^/Library/PrivilegedHelperTools/$BASE\.broker" > /dev/null; }
 broker_job() { launchctl print "system/$BASE.broker" > /dev/null 2>&1; }
+session() { launchctl print "gui/$(id -u)" > /dev/null 2>&1; }
+daemon_job() { launchctl print "gui/$(id -u)/$BASE.router" > /dev/null 2>&1; }
+daemon_process() { ps -axo command= | grep -F "$VSPK daemon" | grep -vF grep > /dev/null; }
+daemon_answers() { "$VSPK" status --json 2> /dev/null | grep -q '"daemon":{'; }
 owned_by_root() { [ -e "$1" ] && [ "$(stat -f %Su:%Sg "$1")" = root:wheel ]; }
 
 case ${1:-} in
@@ -76,10 +83,18 @@ installed)
     check "coreaudiod runs" eventually audio_runs
     check "driver process exists" eventually driver_process
     check "broker has granted the driver's attach" eventually driver_attached
+    if session; then
+        check "daemon's job is loaded" daemon_job
+        check "daemon answers" eventually daemon_answers
+    else
+        echo "skip the daemon: nobody is logged in"
+    fi
     check "coreaudiod and the driver process stay up" stable audio_and_driver_pids
     ;;
 clean)
     for file in "${FILES[@]}"; do check "no $file" absent present "$file"; done
+    check "no job of the daemon" absent daemon_job
+    check "no daemon process" eventually absent daemon_process
     check "no broker job" absent broker_job
     check "no broker process" eventually absent broker_process
     check "coreaudiod runs" eventually audio_runs

@@ -61,6 +61,7 @@ const char *state_name(vspk_state state) {
     case VSPK_STATE_RUNNING: return "running";
     case VSPK_STATE_MISSING: return "missing";
     case VSPK_STATE_IDLE: return "idle";
+    case VSPK_STATE_BUSY: return "busy";
     }
     return "?";
 }

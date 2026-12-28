@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSL-1.0
 #
-# Takes back what tools/devctl-setup.sh installed: uninstalls the driver and the broker, then
-# removes the sudo rule, the wrapper and the staging directory. Run it in a terminal; sudo asks
-# for the password.
+# Takes back what tools/devctl-setup.sh installed: uninstalls the driver, the broker, the app
+# and the daemon's job, then removes the sudo rule, the wrapper and the staging directory. The daemon's
+# settings stay. Run it in a terminal; sudo asks for the password.
 set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 

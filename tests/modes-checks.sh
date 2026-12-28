@@ -318,6 +318,7 @@ main() {
         exit 1
     }
     trap clean_up EXIT
+    stop_daemon || exit 1
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     for part in ${only//,/ }; do

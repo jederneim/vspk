@@ -21,9 +21,13 @@ constexpr double kSleepSeconds = 5;          // for closing the output before th
 constexpr double kRecordingSeconds = 4;
 constexpr double kRateChangeSeconds = 3;     // after which a rate that was asked for has come or never will
 constexpr double kTailSeconds = 0.1;         // more than the latency that a sound needs to end
+constexpr double kSoonSeconds = 0.3;         // after which the place of another router may be free
+constexpr int kPlaceSeconds = 3;             // from then on; each time the broker checks this program
+constexpr std::uint32_t kMaxFrames = 4096;   // that a processor gets at once
 constexpr double kSteadySeconds = 3;         // with the timing it was built for: an output has settled
 
 constexpr const char *kRateChanged = "the output's rate has changed";
+constexpr const char *kProcessorChanged = "another processor was chosen";
 constexpr const char *kTimingChanged = "the output's timing has changed";
 
 static_assert(static_cast<int>(VSPK_STATE_STOPPED) == VSPK_OUTPUT_STOPPED);
@@ -62,6 +66,7 @@ const char *state_name(vspk_state state) {
     case VSPK_STATE_RUNNING: return "running";
     case VSPK_STATE_MISSING: return "missing";
     case VSPK_STATE_IDLE: return "idle";
+    case VSPK_STATE_BUSY: return "busy";
     }
     return "?";
 }
@@ -96,9 +101,11 @@ Router::Router(Options options, std::unique_ptr<AudioSystem> audio,
       control_(new_queue("io.github.jederneim.vspk.control")),
       audio_queue_(new_queue("io.github.jederneim.vspk.audio")),
       events_(new_queue("io.github.jederneim.vspk.events")),
+      prepare_queue_(new_queue("io.github.jederneim.vspk.prepare")),
       link_(options_.service, control_, [this](bool gone) { on_broker_event(gone); }),
       output_uid_(options_.output_uid), mode_(options_.mode), hold_seconds_(options_.hold_seconds),
-      listed_apps_(options_.apps), downmix_(options_.gain),
+      listed_apps_(options_.apps),
+      processor_(std::make_shared<Downmix>(options_.gain)),
       clock_(host_ticks_per_second(), offsets_.get()) {
     dispatch_queue_set_specific(events_, this, this, nullptr);
     if (options_.on_audio)
@@ -130,6 +137,8 @@ Router::~Router() {
     dispatch_sync(audio_queue_, ^{
       audio_->watch(nullptr);
     });
+    dispatch_sync(prepare_queue_, ^{
+    });
     // Blocks that are on their way use this object. The stopped router starts no new job.
     for (int i = 0; i < 2; i++) {
         dispatch_sync(control_, ^{
@@ -146,6 +155,7 @@ Router::~Router() {
     dispatch_release(control_);
     dispatch_release(audio_queue_);
     dispatch_release(events_);
+    dispatch_release(prepare_queue_);
 }
 
 void Router::ask_audio(std::function<void()> work, std::function<void()> then) {
@@ -210,15 +220,16 @@ vspk_result Router::set_output(const std::string &uid) {
     return waiter->wait();
 }
 
-vspk_result Router::set_processor(std::unique_ptr<Processor> processor) {
-    __block vspk_result result = VSPK_OK;
-    Processor *const wanted = processor.release();
+void Router::set_processor(std::unique_ptr<Processor> processor) {
+    const std::lock_guard guard(set_processor_lock_);
+    std::shared_ptr<Processor> next = std::move(processor);
+    if (!next) next = std::make_shared<Downmix>(options_.gain);
+    auto *const given = &next;
+    const Waiter waiter = std::make_shared<Completion>();
     dispatch_sync(control_, ^{
-      std::unique_ptr<Processor> owned(wanted);
-      if (running_ || phase_ != Phase::kClosed) result = VSPK_ERROR_STATE;
-      else processor_ = std::move(owned);
+      begin_change(std::move(*given), waiter);
     });
-    return result;
+    (void)waiter->wait();
 }
 
 vspk_status Router::status() {
@@ -270,7 +281,9 @@ void Router::begin_start(const Waiter &waiter) {
             phase_ = Phase::kClosed;
             in_use_ = *used;
             if (!running_) step();
-            else if (*found == DeviceResult::kOk) attach_and_open();
+            else if (*found == DeviceResult::kOk ||
+                     (options_.wait && *found == DeviceResult::kNotFound))
+                attach_and_open();
             else
                 fail_start(*found == DeviceResult::kNotFound ? VSPK_ERROR_DEVICE_NOT_FOUND
                                                              : VSPK_ERROR_DEVICE_REFUSED);
@@ -278,7 +291,9 @@ void Router::begin_start(const Waiter &waiter) {
 }
 
 void Router::attach_and_open() {
-    if (const vspk_result result = attach(); result != VSPK_OK) {
+    const vspk_result result = attach();
+    const bool busy = options_.wait && result == VSPK_ERROR_BUSY;
+    if (result != VSPK_OK && !busy) {
         fail_start(result);
         return;
     }
@@ -289,6 +304,11 @@ void Router::attach_and_open() {
     });
     watch_apps();
     begin_demand();
+    if (busy) {
+        wait_for_place();
+        std::exchange(starting_, nullptr)->finish(VSPK_OK);
+        return;
+    }
     step();
 }
 
@@ -313,6 +333,7 @@ void Router::finish_stop() {
     renderer_.configure({});
     memory_.reset();
     link_.detach();
+    finish_when_ready_ = false;
     if (switching_) std::exchange(switching_, nullptr)->finish(VSPK_OK);
     if (starting_) std::exchange(starting_, nullptr)->finish(start_result_);
     for (const Waiter &waiter : std::exchange(stopping_, {})) waiter->finish(VSPK_OK);
@@ -385,12 +406,17 @@ void Router::on_broker_event(bool gone) {
 
 void Router::attach_again() {
     const vspk_result result = attach();
+    if (options_.wait && result == VSPK_ERROR_BUSY) {
+        wait_for_place();
+        return;
+    }
     if (result != VSPK_OK) {
         report_error(std::string("cannot attach again: ") + vspk_result_string(result));
         step();  // stops the output
         return;
     }
     last_error_.clear();
+    if (state_ == VSPK_STATE_BUSY) set_state(VSPK_STATE_STARTING);
     // Otherwise the new output's states say it.
     if (idle_ || state_ == VSPK_STATE_MISSING) {
         publish_status();
@@ -404,6 +430,16 @@ void Router::attach_again() {
     } else {
         renew("attached to the broker again");
     }
+}
+
+// Another router has the place. Soon once more, in case it is just leaving; then tick() goes on.
+void Router::wait_for_place() {
+    if (state_ != VSPK_STATE_BUSY)
+        later(kSoonSeconds, [this] {
+            if (running_ && !link_.shared()) attach_again();
+        });
+    set_state(VSPK_STATE_BUSY);
+    step();  // stops the output
 }
 
 // Passes a client's request on to the output (SPEC 5.4). If the output takes it, look() sees the new
@@ -441,7 +477,12 @@ void Router::check_rate_request() {
               });
 }
 
+// Without the processor the latency is not known: processor_ready() comes back.
 void Router::publish_config() {
+    if (!ready_) {
+        config_due_ = true;
+        return;
+    }
     config_due_ = false;
     vspk_config config{};
     config.configured = 1;
@@ -472,6 +513,126 @@ void Router::publish_status() {
     vspk_store_u64(&block->skipped_frames, report_.skipped_frames);
     vspk_store_u64(&block->clipped_samples, report_.clipped_samples);
     vspk_store_u64(&block->output_restarts, restarts_);
+}
+
+// ---- The processor (SPEC 5.5)
+
+// `then` gets the latency, on the control queue.
+void Router::prepare(const std::shared_ptr<Processor> &processor, std::uint32_t rate,
+                     std::function<void(std::uint32_t)> then) {
+    if (!processor->slow_to_prepare()) {
+        processor->prepare(rate, kMaxFrames);
+        then(processor->latency_frames());
+        return;
+    }
+    const std::shared_ptr<Processor> held = processor;
+    dispatch_async(prepare_queue_, ^{
+      held->prepare(rate, kMaxFrames);
+      const std::uint32_t latency = held->latency_frames();
+      dispatch_async(control_, ^{
+        then(latency);
+      });
+    });
+}
+
+// So that it can be used at this rate and has forgotten what it played. No callback uses it.
+void Router::prepare_processor(std::uint32_t rate) {
+    if (prepared_for_ == rate && !processor_used_) return;
+    prepared_for_ = rate;
+    processor_used_ = false;
+    ready_ = false;
+    prepare(processor_, rate, [this, number = ++preparations_](std::uint32_t latency) {
+        if (number == preparations_) processor_ready(latency);
+    });
+}
+
+void Router::processor_ready(std::uint32_t latency) {
+    ready_ = true;
+    processor_latency_ = latency;
+    update_reported();
+    // It has played silence so far.
+    if (phase_ == Phase::kStarting || phase_ == Phase::kOpen)
+        renderer_.change_processor(processor_.get());
+    if (config_due_ && link_.shared() && (idle_ || state_ == VSPK_STATE_RUNNING)) publish_config();
+    if (finish_when_ready_) finish_waiters();
+}
+
+void Router::update_reported() { reported_ = target_ + processor_latency_ + timing_.latency; }
+
+// start() and set_output() also wait for the processor, but not for ever.
+void Router::finish_waiters() {
+    if (!ready_ && !finish_when_ready_) {
+        finish_when_ready_ = true;
+        later(kFirstCallbackSeconds, [this] {
+            if (finish_when_ready_) finish_waiters();
+        });
+        return;
+    }
+    finish_when_ready_ = false;
+    if (starting_) std::exchange(starting_, nullptr)->finish(VSPK_OK);
+    if (switching_) std::exchange(switching_, nullptr)->finish(VSPK_OK);
+}
+
+void Router::begin_change(std::shared_ptr<Processor> processor, const Waiter &waiter) {
+    next_processor_ = std::move(processor);
+    next_rate_ = 0;
+    next_used_ = false;
+    changing_ = waiter;
+    changes_++;
+    if (phase_ == Phase::kClosed || phase_ == Phase::kOpening) {
+        install_next();
+    } else if (phase_ != Phase::kClosing && renew_.empty()) {
+        prepare(next_processor_, device_.rate,
+                [this, number = changes_](std::uint32_t latency) {
+                    if (number == changes_ && next_processor_) next_ready(latency);
+                });
+    }  // else closed() installs it
+}
+
+// The same output is still open, or closed() would have installed it.
+void Router::next_ready(std::uint32_t latency) {
+    next_rate_ = device_.rate;
+    next_latency_ = latency;
+    if (phase_ == Phase::kClosing || !renew_.empty()) return;
+    if (!ready_ || latency != processor_latency_) {
+        renew(kProcessorChanged);
+        return;
+    }
+    next_used_ = true;
+    renderer_.change_processor(next_processor_.get());
+    await_change(changes_, host_now());
+}
+
+void Router::await_change(std::uint64_t number, std::uint64_t since) {
+    if (number != changes_ || !next_processor_) return;
+    if (renderer_.processor() == next_processor_.get()) {
+        install_next();
+    } else if (host_seconds(since, host_now()) < kFirstCallbackSeconds) {
+        later(0.005, [this, number, since] { await_change(number, since); });
+    } else if (phase_ != Phase::kClosing && renew_.empty()) {
+        renew(kProcessorChanged);  // there are no callbacks
+    }
+}
+
+// No callback uses the old one any more.
+void Router::install_next() {
+    processor_ = std::move(next_processor_);
+    next_processor_.reset();
+    preparations_++;
+    prepared_for_ = next_rate_;
+    processor_used_ = next_used_;
+    ready_ = next_rate_ != 0;
+    if (ready_) processor_latency_ = next_latency_;
+    if (idle_ && known_) {
+        prepare_processor(device_.rate);
+        update_reported();
+        publish_config();
+    }
+    // A preparation of the old one may still run.
+    const Waiter waiter = std::exchange(changing_, nullptr);
+    dispatch_async(prepare_queue_, ^{
+      waiter->finish(VSPK_OK);
+    });
 }
 
 // ---- Output
@@ -551,6 +712,7 @@ void Router::opened(const Opened &result) {
         close();
         return;
     }
+    processor_used_ = true;
     if (!result.sleep_allowed) report_error("the audio system does not let the Mac sleep");
     opened_at_ = host_now();
     timing_differs_ = false;
@@ -592,10 +754,11 @@ bool Router::adopt(const OutputDevice &device, const OutputTiming &timing) {
     if (asked_rate_ == device_.rate) asked_rate_ = 0;
     target_ = *target;
     memory_ = link_.memory();
-    renderer_.configure({memory_->get(), host_ticks_per_second(), device_.rate, target_, 4096,
-                         &processor()});
+    prepare_processor(device_.rate);
+    renderer_.configure({memory_->get(), host_ticks_per_second(), device_.rate, target_, kMaxFrames,
+                         ready_ ? processor_.get() : nullptr});
     read_report();  // without what was measured against the old target
-    reported_ = target_ + processor().latency_frames() + timing_.latency;
+    update_reported();
     clock_.configure(device_.uid, device_.rate, target_);
     update_clock();  // the virtual device can start with the right clock
     return true;
@@ -628,8 +791,7 @@ void Router::await_callback(std::uint64_t number) {
         later(0.002, [this, number] { await_callback(number); });
         return;
     }
-    if (starting_) std::exchange(starting_, nullptr)->finish(VSPK_OK);
-    if (switching_) std::exchange(switching_, nullptr)->finish(VSPK_OK);
+    finish_waiters();
 }
 
 void Router::close() {
@@ -646,6 +808,7 @@ void Router::close() {
 // There is no callback any more.
 void Router::closed() {
     phase_ = Phase::kClosed;
+    if (next_processor_) install_next();
     read_report();
     if (recording_) {
         recording_lost_ += recording_->lost();
@@ -684,7 +847,7 @@ void Router::open_failed(vspk_result result) {
         return;
     }
     known_ = false;
-    if (starting_) {
+    if (starting_ && !(options_.wait && result == VSPK_ERROR_DEVICE_NOT_FOUND)) {
         fail_start(result);
         return;
     }
@@ -699,6 +862,7 @@ void Router::open_failed(vspk_result result) {
     if (result == VSPK_ERROR_DEVICE_NOT_FOUND) {
         set_state(VSPK_STATE_MISSING);
         restart_reason_ = "the output has come back";
+        if (starting_) std::exchange(starting_, nullptr)->finish(VSPK_OK);
     } else {
         set_state(VSPK_STATE_STARTING);
         report_error((restart_reason_.empty() ? "" : restart_reason_ + ", but: ") +
@@ -894,6 +1058,7 @@ void Router::enter_idle() {
     built_ = false;
     renew_.clear();
     restart_reason_.clear();
+    if (known_) prepare_processor(device_.rate);
     if (known_ && state_ != VSPK_STATE_MISSING) {
         publish_config();
         set_state(VSPK_STATE_IDLE);
@@ -954,9 +1119,8 @@ void Router::looked_idle(const IdleLook &look) {
 void Router::finish_idle_change(vspk_result result) {
     if (result == VSPK_OK) {
         last_error_.clear();
-        if (starting_) std::exchange(starting_, nullptr)->finish(VSPK_OK);
-        if (switching_) std::exchange(switching_, nullptr)->finish(VSPK_OK);
-    } else if (starting_) {
+        if (starting_ || switching_) finish_waiters();
+    } else if (starting_ && !(options_.wait && result == VSPK_ERROR_DEVICE_NOT_FOUND)) {
         fail_start(result);
     } else if (switching_) {
         output_uid_ = old_uid_;
@@ -966,6 +1130,7 @@ void Router::finish_idle_change(vspk_result result) {
     } else if (result == VSPK_ERROR_DEVICE_NOT_FOUND) {
         known_ = false;
         set_state(VSPK_STATE_MISSING);
+        if (starting_) std::exchange(starting_, nullptr)->finish(VSPK_OK);
     } else {
         set_state(VSPK_STATE_IDLE);  // nothing is starting
         report_error(vspk_result_string(result));
@@ -1015,7 +1180,8 @@ void Router::tick() {
     const std::uint64_t now = host_now();
     if (host_seconds(ticked_at_, now) < 0.5) return;
     ticked_at_ = now;
-    if (!link_.shared()) attach_again();
+    if (link_.shared()) waited_seconds_ = 0;
+    else if (state_ != VSPK_STATE_BUSY || ++waited_seconds_ % kPlaceSeconds == 0) attach_again();
     // Launch Services do not answer. The list may still come.
     if (apps_pending_ && host_seconds(apps_asked_at_, now) >= kFirstCallbackSeconds) apps_known();
     check_use();

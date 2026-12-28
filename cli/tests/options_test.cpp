@@ -71,10 +71,51 @@ void test_commands() {
     bad({"unconfigure", "--json"});
     bad({"unconfigure", "now"});
     CHECK(std::string(kUsage).find("vspk") != std::string::npos);
-    for (const char *word : {"devices", "run", "status", "dump", "unconfigure", "--device", "--mode",
+    for (const char *word : {"devices", "run", "status", "set", "daemon", "--rendering", "--hrtf", "--room", "dump", "unconfigure", "--device", "--mode",
                              "--app", "--hold", "--control", "--margin", "--gain", "--stats",
                              "--record", "--duration", "--check", "import-hrtf", "render"})
         CHECK(std::string(kUsage).find(word) != std::string::npos);
+}
+
+SetOptions set(Arguments more) {
+    more.insert(more.begin(), "set");
+    const Options options = good(more);
+    CHECK(options.command == Command::kSet);
+    return options.set;
+}
+
+void test_set() {
+    CHECK(good({"daemon"}).command == Command::kDaemon);
+    bad({"daemon", "--json"});
+    const SetOptions one = set({"--hold", "0"});
+    CHECK(one.hold == 0.0 && !one.device && !one.mode && !one.apps && !one.buffer && !one.margin);
+    CHECK(!one.rendering && !one.hrtf && !one.room && one.sofa.empty());
+    const SetOptions all =
+        set({"--device", "a:b", "--mode", "apps", "--app", "one", "--app", "two", "--buffer", "64",
+             "--margin", "0", "--rendering", "downmix", "--hrtf", "My ears", "--room", "0.25"});
+    CHECK(all.device == "a:b" && all.mode == VSPK_MODE_APPS && all.buffer == 64u);
+    CHECK((*all.apps == Arguments{"one", "two"}) && all.margin == 0u && all.room == 0.25);
+    CHECK(all.rendering == VSPK_RENDERING_DOWNMIX && all.hrtf == "My ears" && all.sofa.empty());
+    CHECK(set({"--device", "none"}).device == "" && set({"--app", "none"}).apps->empty());
+    CHECK(set({"--mode", "on-demand"}).mode == VSPK_MODE_ON_DEMAND);
+    CHECK(set({"--mode", "always"}).mode == VSPK_MODE_ALWAYS);
+    CHECK(set({"--rendering", "binaural"}).rendering == VSPK_RENDERING_BINAURAL);
+    CHECK(set({"--buffer", "0"}).buffer == 0u && set({"--hrtf", "default"}).hrtf == "");
+    const SetOptions file = set({"--hrtf", "some dir/My ears.sofa"});
+    CHECK(file.hrtf == "My ears" && file.sofa == "some dir/My ears.sofa");
+    bad({"set"});
+    bad({"set", "--json"});
+    bad({"set", "--device"});
+    bad({"set", "--device", ""});
+    bad({"set", "--mode", "sometimes"});
+    bad({"set", "--hold", "-1"});
+    bad({"set", "--hold", "86401"});
+    bad({"set", "--buffer", "13"});
+    bad({"set", "--buffer", "64.5"});
+    bad({"set", "--margin", "x"});
+    bad({"set", "--rendering", "stereo"});
+    bad({"set", "--room", "1.1"});
+    bad({"set", "--gain", "1"});
 }
 
 void test_run() {
@@ -134,7 +175,7 @@ void test_control() {
     const auto parsed = [](const std::string &line) {
         const std::optional<ControlCommand> command = parse_control(line);
         CHECK(command);
-        CHECK(command->mode.has_value() != command->hold.has_value());
+        CHECK(command->mode.has_value() + command->hold.has_value() + command->gain.has_value() == 1);
         return *command;
     };
     CHECK(parsed("mode always").mode == VSPK_MODE_ALWAYS);
@@ -142,6 +183,9 @@ void test_control() {
     const ControlCommand apps = parsed("mode apps com.example.one two");
     CHECK(apps.mode == VSPK_MODE_APPS && (apps.apps == Arguments{"com.example.one", "two"}));
     CHECK(parsed("hold 2.5").hold == 2.5 && parsed("hold 0").hold == 0);
+    CHECK(parsed("gain 0.25").gain == 0.25f && !parsed("hold 1").gain);
+    for (const char *bad : {"gain", "gain x", "gain -1", "gain 17", "gain 1 2", "gain nan"})
+        CHECK(!parse_control(bad));
     for (const char *line : {"", " ", "mode", "mode apps", "mode always x", "mode sometimes", "hold",
                              "hold x", "hold -1", "hold nan", "hold 1 2", "hold 1e9", "stop now"})
         CHECK(!parse_control(line));
@@ -203,6 +247,7 @@ int main() {
     static_assert(exit_code(VSPK_ERROR_BUSY) == 4 && exit_code(VSPK_ERROR_DEVICE_NOT_FOUND) == 5);
     static_assert(kExitUsage == 2 && kExitCheckFailed == 6);
     test_commands();
+    test_set();
     test_run();
     test_control();
     test_control_pipe();

@@ -18,11 +18,11 @@ take_build() {
     else
         /usr/bin/lockf -k "$BUILD_DIR/.live-lock" /bin/bash -c '
             set -e
-            cmake --build "$1" --target stage vspk-tone vspk-testapp vspk-load vspk-broker-next \
+            cmake --build "$1" --target stage vspk-tone vspk-testapp vspk-load vspk-broker-next vspk-watch \
                 > /dev/null
             mkdir -p "$3/tools"
             cp -R "$1/stage" "$3/stage"
-            cp "$1"/tests/{vspk-tone,vspk-testapp,vspk-load,vspk-broker-next} "$2"/tests/*.py \
+            cp "$1"/tests/{vspk-tone,vspk-testapp,vspk-load,vspk-broker-next,vspk-watch} "$2"/tests/*.py \
                 "$2"/tests/{checks-lib,router-lib}.sh "$2"/tests/*-checks.sh "$3/tools"
             ' take_build "$BUILD_DIR" "$ROOT" "$1"
     fi || return 1

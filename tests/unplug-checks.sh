@@ -48,6 +48,7 @@ main() {
     output=${output:-$default}
     rate=$(output_rate "$output")
     trap clean_up EXIT
+    stop_daemon || exit 1
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     start_router unplug --mode always || { fail "the router runs"; exit 1; }

@@ -4,11 +4,10 @@
 # Exit codes and messages of the built program, as far as they need neither a broker nor audio.
 # Never starts an output: the only device it names does not exist.
 #
-#   cli_test.sh VSPK DIRECTORY_OF_THE_HRTFS
+#   cli_test.sh VSPK development|release DIRECTORY_OF_THE_HRTFS
 set -uo pipefail
 
-vspk=$1
-data=$2
+vspk=$1 variant=$2 data=$3
 base=io.github.jederneim.vspk
 work=$(mktemp -d "${TMPDIR:-/tmp}/vspk-cli-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -41,23 +40,48 @@ grep -q unconfigure "$work/out" || fail "--help prints no usage"
 
 expect 2 nonsense
 expect 2 devices more
-expect 2 run
-expect 2 run --device
-expect 2 run --device x --mode sometimes
-expect 2 run --device x --mode apps
-expect 2 run --device x --mode on-demand --app com.example.app
-expect 2 run --device x --mode on-demand --hold -1
-expect 2 run --device x --margin -5
-expect 2 run --device x --gain 17
-expect 2 run --device x --unknown
-expect 2 dump "$work/ring.wav"
-expect 2 dump --seconds 0 "$work/ring.wav"
-[[ ! -e $work/ring.wav ]] || fail "a usage error leaves a file"
+expect 1 daemon
+grep -q launchd "$work/err" || fail "daemon does not say who starts it"
+expect 2 set
+expect 2 set --hold
+expect 2 set --rendering stereo
+if [[ $variant = development ]]; then
+    expect 2 run
+    expect 2 run --device
+    expect 2 run --device x --mode sometimes
+    expect 2 run --device x --mode apps
+    expect 2 run --device x --mode on-demand --app com.example.app
+    expect 2 run --device x --mode on-demand --hold -1
+    expect 2 run --device x --margin -5
+    expect 2 run --device x --gain 17
+    expect 2 run --device x --unknown
+    expect 2 dump "$work/ring.wav"
+    expect 2 dump --seconds 0 "$work/ring.wav"
+    [[ ! -e $work/ring.wav ]] || fail "a usage error leaves a file"
+else
+    # SPEC 7.1: their code is not there at all.
+    expect 2 run
+    grep -q "unknown command: run" "$work/err" || fail "run is known"
+    expect 2 run --device x --record "$work/out.wav" --duration 1
+    expect 2 dump --seconds 1 "$work/ring.wav"
+    expect 2 render --downmix "$0" "$work/out.wav"
+    grep -q "unknown command: render" "$work/err" || fail "render is known"
+    [[ ! -e $work/ring.wav && ! -e $work/out.wav ]] || fail "a file was written"
+    "$vspk" --help > "$work/out"
+    grep -qE '\b(run|dump|render)\b|--record' "$work/out" && fail "the usage names development commands"
+    nm -a "$vspk" > "$work/out" 2> "$work/err" || fail "nm"
+    grep -q vspk_monitor_open "$work/out" || fail "nm shows no functions, so it proves nothing"
+    grep -E 'vspk_monitor_read|WavWriter|run_router|ControlReader|WavReader|read_wav|__Z6render' "$work/out" &&
+        fail "code of the development commands"
+    strings -a "$vspk" > "$work/out"
+    grep -qE -- '--record|--control|OUT\.wav' "$work/out" && fail "texts of the development commands"
+fi
 
 expect 2 import-hrtf file.sofa
 expect 1 import-hrtf </dev/null
 expect 1 import-hrtf <"$0"
 
+if [[ $variant = development ]]; then
 /usr/bin/python3 - "$work" <<'PYTHON' || fail "cannot write the WAV files"
 import struct, sys, wave
 # Clicks on L, at frame 0, and on LFE.
@@ -113,6 +137,7 @@ assert len(read("synthetic")[1]) > 0.2 * 44100
 rate, left, right = read("downmix")
 assert start(left) == 22 and left[22] > 0 and not any(right[:500]), start(left)
 PYTHON
+fi
 
 expect 0 devices
 grep -q "$base" "$work/out" && fail "lists Virtual Speakers"
@@ -126,15 +151,20 @@ except ValueError:
     [json.loads(line) for line in text.splitlines()]
 PYTHON
 
-expect 5 run --device "no such output" --duration 1
-expect 5 run --device "no such output" --mode on-demand --duration 1
+if [[ $variant = development ]]; then
+    expect 5 run --device "no such output" --duration 1
+    expect 5 run --device "no such output" --mode on-demand --duration 1
+fi
 
 if [[ -e /Library/LaunchDaemons/$base.broker.plist ]]; then
     echo "skip without a broker: Virtual Speakers is installed"
 else
     expect 1 status
     expect 1 status --json
+    expect 1 set --hold 5
+    grep -q daemon "$work/err" || fail "set does not say what is missing"
+    expect 1 set --hrtf "$work/missing.sofa"
     expect 1 unconfigure
-    expect 1 dump --seconds 1 "$work/ring.wav"
+    [[ $variant = release ]] || expect 1 dump --seconds 1 "$work/ring.wav"
 fi
 exit $failed

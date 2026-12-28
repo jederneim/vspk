@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSL-1.0 -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.jederneim.vspk.router</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Applications/Virtual Speakers.app/Contents/MacOS/vspk</string>
+		<string>daemon</string>
+	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.jederneim.vspk.app</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>io.github.jederneim.vspk.router</key>
+		<true/>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

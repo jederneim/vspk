@@ -24,6 +24,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wshadow -Wconversion -Wundef -Wunguarded-availability -Werror)
 
+option(VSPK_DEV_COMMANDS
+  "Commands of vspk that return other programs' audio; off for a release (docs/SPEC.md 7.1)" ON)
+
 include(cmake/VspkSign.cmake)
 
 set(VSPK_BASE_ID "io.github.jederneim.vspk")
@@ -34,9 +37,12 @@ add_subdirectory(protocol)
 add_subdirectory(broker)
 add_subdirectory(driver)
 add_subdirectory(router)
+add_subdirectory(control)
+add_subdirectory(daemon)
 add_subdirectory(third_party/libmysofa)
 add_subdirectory(dsp)
 add_subdirectory(cli)
+add_subdirectory(app)
 add_subdirectory(tests)
 
 # Everything the deploy script installs, under the names the devctl wrapper expects.
@@ -46,8 +52,11 @@ add_custom_target(stage
   COMMAND ${CMAKE_COMMAND} -E make_directory "${VSPK_STAGE_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
     "$<TARGET_BUNDLE_DIR:vspk-driver>" "${VSPK_STAGE_DIR}/VirtualSpeakers.driver"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${VSPK_APP_DIR}" "${VSPK_STAGE_DIR}/Virtual Speakers.app"
   COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:vspk-broker>"
     "${CMAKE_SOURCE_DIR}/broker/${VSPK_BASE_ID}.broker.plist"
-    "$<TARGET_FILE:vspk-cli>" "$<TARGET_FILE:vspk-testclient>" "${VSPK_STAGE_DIR}"
-  DEPENDS vspk-driver vspk-broker vspk-cli vspk-testclient
+    "${CMAKE_SOURCE_DIR}/daemon/${VSPK_BASE_ID}.router.plist"
+    "$<TARGET_FILE:vspk-testclient>" "${VSPK_STAGE_DIR}"
+  DEPENDS vspk-driver vspk-broker vspk-app vspk-testclient
   VERBATIM)

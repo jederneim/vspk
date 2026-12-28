@@ -23,8 +23,8 @@ Phase 1 is complete: the driver, the broker, the router library with its C API, 
 router `vspk`. It is a development version:
 
 - The router makes a **plain stereo downmix**. Binaural rendering, which will make the channels sound
-  like speakers around you, is being built in Phase 2, as are a background service and an app for the
-  settings. An installer comes after that.
+  like speakers around you, is being built in Phase 2, as is an app for the settings. The background
+  service that runs the router exists. An installer comes after that.
 - There are no signed releases. The only way to install it is the development setup below, which is
   meant for test machines.
 - It supports macOS 12 and later on Apple silicon and Intel, but has been tested on two machines
@@ -59,31 +59,35 @@ every change. With `VSPK_REMOTE=user@host` set, it also installs on that machine
 To remove everything:
 
 ```bash
-tools/deploy.sh uninstall       # the driver and the broker
+tools/deploy.sh uninstall       # the driver, the broker, the app and the daemon
 tools/devctl-remove.sh          # also the passwordless setup
 ```
 
-What remains is a small file with the measured clock offsets of your devices, in
+What remains are your settings and a small file with the measured clock offsets of your devices, in
 `~/Library/Application Support/io.github.jederneim.vspk/`.
 
 ## Use
 
 ```bash
-build/cli/vspk devices                  # outputs and their UIDs
-build/cli/vspk run --device UID         # runs until Ctrl-C
+vspk="/Applications/Virtual Speakers.app/Contents/MacOS/vspk"
+"$vspk" devices                         # outputs and their UIDs
+"$vspk" set --device UID                # from now on, also after a restart
+"$vspk" status
 ```
 
-Virtual Speakers appears once the router has run. Choose it as the output in the Sound settings or in an
+Virtual Speakers appears once an output is chosen. Choose it as the output in the Sound settings or in an
 app. The volume keys work on it; the volume of the physical device is left alone.
 
-After the router ends, the device stays and is silent. `build/cli/vspk unconfigure` hides it.
+A daemon in your session runs the router and starts by itself at login. `"$vspk" set --device none` turns it
+off and hides the device. For tests, `vspk run --device UID` runs a router in the terminal instead, while the
+daemon has no output.
 
 If the physical device also has an input, macOS may ask for access to the microphone, and playback waits
 for your answer. The router never uses the input, and works if you refuse.
 
 ### Modes
 
-`--mode` decides when the physical output runs:
+`vspk set --mode` decides when the physical output runs:
 
 | Mode | The output runs | Beginning of a sound |
 |---|---|---|
@@ -96,7 +100,8 @@ video; use one of the other modes where it does.
 
 `vspk` without arguments lists all commands and options, among them statistics, recording, and changing
 the mode while the router runs. Programs can use the router through the C API in
-[router.h](router/include/vspk/router.h), from Swift as the module `VspkRouter`.
+[router.h](router/include/vspk/router.h), from Swift as the module `VspkRouter`, and the daemon through
+[control.h](control/include/vspk/control.h), module `VspkControl`.
 
 ## Layout
 
@@ -106,7 +111,10 @@ the mode while the router runs. Programs can use the router through the C API in
 | `broker/` | LaunchDaemon that owns the shared memory and decides who may use it |
 | `protocol/` | Memory layout and messages, shared by all parts |
 | `router/` | Router library `libvspkrouter` and its C API |
-| `cli/` | The command line router `vspk` |
+| `daemon/` | The daemon: settings, the life of the router, the server for its clients |
+| `control/` | Client library `libvspkcontrol` and the messages of the control protocol |
+| `cli/` | The executable `vspk`: command line and daemon |
+| `app/` | The app's bundle, so far with `vspk` only |
 | `design/icons/` | The icon and its layered source |
 | `tests/`, `tools/` | Live tests, deployment |
 

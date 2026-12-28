@@ -31,10 +31,11 @@ add_library(vspk-router STATIC
   src/offset_file.cpp
   src/power.cpp
   src/router.cpp
+  "${CMAKE_SOURCE_DIR}/common/plist_file.cpp"
   $<TARGET_OBJECTS:vspk-router-core>)
 set_source_files_properties(src/apps.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 set_target_properties(vspk-router PROPERTIES OUTPUT_NAME vspkrouter)
-target_include_directories(vspk-router PUBLIC include PRIVATE src)
+target_include_directories(vspk-router PUBLIC include PRIVATE src "${CMAKE_SOURCE_DIR}/common")
 target_link_libraries(vspk-router PRIVATE vspk-protocol PUBLIC
   "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation" "-framework IOKit")
 if(VSPK_HAS_FUNCTION_EFFECTS)

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: BSL-1.0
+// Needs the module VspkTypes, whose map is next to vspk/types.h.
+module VspkControl {
+  header "vspk/control.h"
+  link "vspkcontrol"
+  link "c++"
+  export *
+}

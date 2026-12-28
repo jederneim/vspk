@@ -3,7 +3,7 @@
 # What the scripts that run the router share. Sourced after checks-lib.sh, with $output set before
 # start_router is called.
 
-VSPK=$HOME/.vspk-staging/vspk
+VSPK="/Applications/Virtual Speakers.app/Contents/MacOS/vspk"
 VIRTUAL=$BASE.driver.speakers
 LABEL=$BASE.test.router
 DOMAIN=gui/$(id -u)

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: BSL-1.0
 #include "run.h"
 
-#include <CoreFoundation/CoreFoundation.h>
-#include <dispatch/dispatch.h>
-#include <signal.h>
+#include <time.h>
 
 #include <cmath>
 #include <cstdio>
@@ -12,41 +10,10 @@
 
 #include "control.h"
 #include "exit_code.h"
+#include "interrupt.h"
 #include "stats.h"
 #include "vspk/router.h"
 #include "wav.h"
-
-namespace {
-
-double uptime() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) * 1e-9; }
-
-}  // namespace
-
-Interrupt::Interrupt() {
-    for (const int number : {SIGINT, SIGTERM}) {
-        signal(number, SIG_IGN);
-        // Lives as long as the process.
-        const dispatch_source_t source = dispatch_source_create(
-            DISPATCH_SOURCE_TYPE_SIGNAL, static_cast<uintptr_t>(number), 0,
-            dispatch_get_main_queue());
-        // Runs inside wait().
-        dispatch_source_set_event_handler(source, ^{
-          signalled_ = true;
-          CFRunLoopStop(CFRunLoopGetMain());
-        });
-        dispatch_resume(source);
-    }
-}
-
-bool Interrupt::wait(double seconds) {
-    const double end = uptime() + seconds;
-    while (!signalled_) {
-        const double left = seconds < 0 ? 1e9 : end - uptime();
-        if (left <= 0) break;
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, false);
-    }
-    return signalled_;
-}
 
 namespace {
 
@@ -98,6 +65,28 @@ struct CloseMonitor {
     void operator()(vspk_monitor *monitor) const { vspk_monitor_close(monitor); }
 };
 
+// The downmix of SPEC 5.5 with another gain, as a processor of its own.
+void downmix(void *context, const float *in, float *out, uint32_t frames) {
+    const float gain = *static_cast<const float *>(context);
+    const float side = 0.70710678f * gain;
+    for (const float *const end = in + std::size_t{frames} * 8; in < end; in += 8, out += 2) {
+        out[0] = gain * in[0] + side * (in[2] + in[4] + in[6]);
+        out[1] = gain * in[1] + side * (in[2] + in[5] + in[7]);
+    }
+}
+
+vspk_result set_gain(vspk_router *router, float gain) {
+    static std::unique_ptr<float> used;  // by the processor
+    auto next = std::make_unique<float>(gain);
+    vspk_processor processor{};
+    processor.size = sizeof processor;
+    processor.context = next.get();
+    processor.process = downmix;
+    const vspk_result result = vspk_router_set_processor(router, &processor);
+    if (result == VSPK_OK) used = std::move(next);
+    return result;
+}
+
 void carry_out(vspk_router *router, const std::string &line) {
     const std::optional<ControlCommand> command = parse_control(line);
     if (!command) {
@@ -106,6 +95,7 @@ void carry_out(vspk_router *router, const std::string &line) {
     }
     vspk_result result = VSPK_OK;
     if (command->hold) result = vspk_router_set_hold(router, *command->hold);
+    if (command->gain) result = set_gain(router, *command->gain);
     if (command->mode) {
         std::vector<const char *> apps;
         for (const std::string &app : command->apps) apps.push_back(app.c_str());

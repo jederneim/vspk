@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1247,6 +1248,27 @@ void test_clipping_with_downmix() {
     CHECK(rig.report().clipped_samples == before + 4 * 128 * 2);
 }
 
+// "The render callback measures the peak of each of the 8 input channels and of both output channels."
+void test_levels() {
+    const float inf = INFINITY;
+    for (const auto &[in, level] : {std::pair(-0.25f, 0.25f), std::pair(2.0f, 2.0f),
+                                    std::pair(std::nanf(""), 0.0f), std::pair(inf, FLT_MAX)}) {
+        Rig rig(Via::kRenderer, kMhz24, 48000, 128);
+        rig.decode = false;
+        rig.driver.constant = in;
+        rig.volume(0.5f);
+        rig.start();
+        rig.callbacks(50);
+        float levels[kLevels];
+        rig.renderer.take_levels(levels);
+        for (std::size_t c = 0; c < VSPK_CHANNELS; c++) CHECK(levels[c] == level);
+        const float out = std::fmin(level * 0.5f, 1.0f);
+        CHECK(levels[VSPK_CHANNELS] == out && levels[VSPK_CHANNELS + 1] == out);
+        rig.renderer.take_levels(levels);
+        for (const float l : levels) CHECK(l == 0);
+    }
+}
+
 void test_report() {
     Rig rig(Via::kRenderer, kMhz24, 48000, 512);
     RenderReport r;
@@ -1363,6 +1385,7 @@ int main() {
     test_long_callbacks();
     test_volume();
     test_clipping_with_downmix();
+    test_levels();
     test_report();
     test_report_from_another_thread();
     return 0;

@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: BSL-1.0
+module VspkTypes {
+  header "vspk/types.h"
+  export *
+}
 module VspkRouter {
   header "vspk/router.h"
   link "vspkrouter"

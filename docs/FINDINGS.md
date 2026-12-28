@@ -721,6 +721,39 @@ in percent of the buffer's duration, mean and 99.9th percentile:
 - Without realtime scheduling the means are the same, but the 99.9th percentile was up to twice as high (Mac).
 - The tests of `dsp/` pass on macOS 12 on the Mac too, including the sandbox of F-106.
 
+## Daemon
+
+From M8, 28 December 2026. "Before the merge" is the state before the DSP of M7 was merged; the merge changed nothing in the
+router, the driver, the broker, the daemon or their tests.
+
+**F-110 The daemon plays again by itself within 5 s** (`tests/daemon-live.sh`, both, before and after the merge) after a
+crash, a new start of its job, a start without the output, a killed broker, and the end of another router. It keeps its
+settings each time, and its clients are connected again. After a real logout and login (Mac, USB DAC, `always`, merged build)
+launchd started a new daemon in the second of the login. When looked at 17 s later it was playing, with the settings from
+before; a sound played after that had no late or lost frame.
+
+**F-111 Processor changes cannot be heard in the recording** (both). In six changes of the gain during a sound no
+frame was late or lost, and the sharpest bend in the recorded sine was 1.00 times that of the sine itself.
+
+**F-112 What the daemon costs** (both): 0.2-0.6 % of a processor while it plays, 0.6-1.4 % with a client that shows levels
+25 times a second. The state came once a second. A LaunchAgent started from the executable of an app bundle got no icon in
+the Dock.
+
+**F-113 The live tests of Phase 1 with the daemon installed** (`tests/acceptance.sh`, before the merge). On the Mac all parts passed,
+idle sleep only after a correction of the test: the Mac does not fall asleep while its display is on, and since its screen
+no longer locks, the display stayed on for the 10 min of the settings. On the VM everything passed but `load`, `buffers` and the
+sound of 30 min, which missed frames; `load` passed when repeated. The system log has "skipping cycle due to overload" at these
+times, for the router, the player or both. Late frames (772) came once, while the player on the virtual device skipped dozens of cycles.
+To find out whether M8 was the cause, the part `buffers` (9 min) ran with both routers on the same day:
+
+| Router | Runs | With missed frames |
+|---|---|---|
+| Before M8 | 3 | 2 |
+| M8 | 4 | 3 |
+
+So this is F-86 and F-98 again, and there is no sign that M8 made it worse; so few runs would not show a small difference. Three plain
+players without the router, two of them on this output, skipped nothing in 9 min.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

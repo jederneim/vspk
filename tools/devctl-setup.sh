@@ -42,6 +42,7 @@ done
 [ "$(id -u)" != 0 ] || die "run this as the user who will deploy, not as root"
 USER_NAME=$(id -un)
 [[ $USER_NAME =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || die "unsupported user name: $USER_NAME"
+USER_ID=$(id -u)
 [[ $STAGING =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unsupported characters in $STAGING"
 
 cat << EOF
@@ -54,7 +55,7 @@ confirm "Continue?" || exit 1
 
 TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
-sed "s|@STAGING@|$STAGING|" "$HERE/devctl.in" > "$TEMP/devctl"
+sed -e "s|@STAGING@|$STAGING|" -e "s|@UID@|$USER_ID|" "$HERE/devctl.in" > "$TEMP/devctl"
 bash -n "$TEMP/devctl"
 printf '%s ALL=(root) NOPASSWD: %s\n' "$USER_NAME" "$WRAPPER" > "$TEMP/sudoers"
 

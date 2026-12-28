@@ -225,6 +225,7 @@ check_version() {
     cp "$STAGED_BROKER" "$TEMP/broker" || return
     cp "$TOOLS/vspk-broker-next" "$STAGED_BROKER"
     devctl install || fail "install a broker of another version"
+    stop_daemon  # installed again
     check "a broker of another version refuses" eventually 5 refused_version
     sleep 4
     check "  a new router fails" exits 3 vspk run --device "$real" --duration 1
@@ -233,6 +234,7 @@ check_version() {
     check "  Virtual Speakers stays" tone --wait-present 0
     cp "$TEMP/broker" "$STAGED_BROKER"
     devctl install || fail "install the right broker"
+    stop_daemon
     mark version
     recovered "the right broker is back: the router plays again" "attached to the broker again"
     check "  the driver has attached again, too" client monitor wait-driver 5
@@ -266,6 +268,7 @@ main() {
         exit 1
     }
     trap clean_up EXIT
+    stop_daemon || exit 1
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     for part in ${only//,/ }; do
