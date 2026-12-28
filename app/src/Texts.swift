@@ -96,11 +96,21 @@ enum Texts {
             "The Mac may stay awake while the output is on.",
         "the file does not contain free-field HRIRs (SimpleFreeFieldHRIR)":
             "This SOFA file does not contain an HRTF that can be used.",
+        "not a readable SOFA file": "This is not a SOFA file, or it is damaged.",
+        "unsupported SOFA file": "This kind of SOFA file cannot be used.",
+        "the import crashed": "The file is probably damaged.",
         "there are too many HRTFs": "There are too many HRTFs. Remove one first.",
         "there is no such HRTF": "This HRTF is not there any more.",
         "no answer from the daemon": "The background service did not answer. Try again.",
         "the daemon has another version":
             "The app and its background service have different versions. Quit the app and open it again.",
+    ]
+
+    /// Parts of longer texts, in the words of the app. The test looks for these too.
+    static let parts = [
+        "the default HRTF": "the included HRTF",
+        "; the default one is used instead": ". The included one is used instead",
+        "; the downmix is used instead": ". Plain stereo is used instead",
     ]
 
     static func error(_ message: String) -> String {
@@ -109,9 +119,12 @@ enum Texts {
         let start = plain.keys.filter { message.hasPrefix($0) }.max { $0.count < $1.count }
         if let start = start, let known = plain[start] {
             let rest = message.dropFirst(start.count).drop { $0 == "." || $0 == ":" || $0 == " " }
-            return rest.isEmpty ? known : "\(known) \(sentence(String(rest)))"
+            // A number in parentheses means something to a developer only.
+            let isCode = rest.hasPrefix("(") && rest.hasSuffix(")")
+                && rest.dropFirst().dropLast().allSatisfy(\.isNumber)
+            return rest.isEmpty || isCode ? known : "\(known) \(sentence(String(rest)))"
         }
-        return sentence(message)
+        return sentence(parts.reduce(message) { $0.replacingOccurrences(of: $1.key, with: $1.value) })
     }
 
     static func refusal(_ refusal: Refusal) -> String {
