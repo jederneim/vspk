@@ -89,11 +89,10 @@ int render(const std::vector<std::string> &arguments) {
     if (wav->channels > VSPK_CHANNELS) return fail(files[0], "more than 8 channels");
     std::unique_ptr<vspk::Processor> processor;
     std::size_t tail = 0;
-    auto delay = static_cast<std::size_t>(std::lround(settings.lead_ms / 1000 * wav->rate));
     if (downmix) {
-        processor = std::make_unique<vspk::Downmix>(static_cast<float>(settings.gain));
+        processor = std::make_unique<vspk::Downmix>(static_cast<float>(settings.gain),
+                                                    settings.lead_ms / 1000);
     } else {
-        delay = 0;
         const auto hrtf = vspk::read_hrtf_file(hrtf_path, &error);
         if (!hrtf) return fail(hrtf_path, error);
         std::optional<vspk::Hrtf> room;
@@ -121,7 +120,7 @@ int render(const std::vector<std::string> &arguments) {
     WavWriter out;
     if (!out.open(files[1])) return fail(files[1], "cannot write the file");
     std::vector<float> in(kFrames * VSPK_CHANNELS), stereo(kFrames * 2);
-    const std::size_t total = wav->frames() + tail + delay;
+    const std::size_t total = wav->frames() + std::max<std::size_t>(tail, processor->latency_frames());
     float peak = 0;
     std::size_t clipped = 0;
     for (std::size_t done = 0; done < total; done += kFrames) {
@@ -129,9 +128,9 @@ int render(const std::vector<std::string> &arguments) {
         std::fill(in.begin(), in.end(), 0.0f);
         for (std::size_t f = 0; f < n; f++) {
             const std::size_t at = done + f;
-            if (at < delay || at - delay >= wav->frames()) continue;
+            if (at >= wav->frames()) break;
             for (std::size_t c = 0; c < wav->channels; c++)
-                in[f * VSPK_CHANNELS + c] = wav->samples[(at - delay) * wav->channels + c];
+                in[f * VSPK_CHANNELS + c] = wav->samples[at * wav->channels + c];
         }
         processor->process(in.data(), stereo.data(), n);
         for (std::size_t i = 0; i < std::size_t{n} * 2; i++) {
