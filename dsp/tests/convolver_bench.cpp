@@ -8,7 +8,9 @@
 //   vspk-convolver-bench [--tail SECONDS] [--block FRAMES] [--buffer FRAMES] [--seconds S]
 //                        [--rate HZ] [--flat-out]
 
+#include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/thread_policy.h>
 #include <pthread.h>
 #include <time.h>
 
@@ -21,6 +23,26 @@
 #include <vector>
 
 #include "convolver.h"
+
+namespace {
+
+// As Core Audio's IO threads are scheduled.
+void be_realtime(double period) {
+    mach_timebase_info_data_t base;
+    mach_timebase_info(&base);
+    const double ticks = period * 1e9 * base.denom / base.numer;
+    thread_time_constraint_policy_data_t policy = {
+        .period = static_cast<std::uint32_t>(ticks),
+        .computation = static_cast<std::uint32_t>(ticks / 2),
+        .constraint = static_cast<std::uint32_t>(ticks),
+        .preemptible = 1};
+    if (thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                          reinterpret_cast<thread_policy_t>(&policy),
+                          THREAD_TIME_CONSTRAINT_POLICY_COUNT) != KERN_SUCCESS)
+        std::fputs("no realtime scheduling\n", stderr);
+}
+
+}  // namespace
 
 int main(int argc, char **argv) {
     double tail = 0.3, seconds = 4, only_rate = 0;
@@ -41,7 +63,6 @@ int main(int argc, char **argv) {
         else return 2;
     }
     if (buffer == 0) return 2;
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     std::printf("%8s %6s %6s %6s | %8s %8s %8s us | %6s %6s %% of the buffer | %8s %8s us\n", "rate",
                 "taps", "block", "buffer", "mean", "99.9%", "max", "mean", "99.9%", "median", "max");
     for (const double rate : {44100., 48000., 88200., 96000., 176400., 192000.}) {
@@ -62,6 +83,7 @@ int main(int argc, char **argv) {
         for (float &v : in) v = uniform(generator);
 
         const double period = buffer / rate;
+        if (paced) be_realtime(period);
         const auto count = static_cast<std::size_t>(seconds / period);
         std::vector<double> times, elapsed;
         times.reserve(count);

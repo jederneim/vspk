@@ -20,8 +20,9 @@ constexpr float kLargest = 1e6f;
 // handle a hundred times slower.
 constexpr float kSmallest = 1e-20f;
 
+// Measured (docs/FINDINGS.md F-109).
 std::uint32_t block_for(double rate) {
-    return rate <= 50000 ? 256 : 512;
+    return rate <= 50000 ? 256 : rate <= 100000 ? 512 : 1024;
 }
 
 float usable(float x) VSPK_REALTIME {
