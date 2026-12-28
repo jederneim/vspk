@@ -865,6 +865,10 @@ with sliders dragged back and forth in the app during a sound on eight channels.
 differently up and down, so one step up and one down did not come back to the same angle. The app now sets the step itself, 1°.
 The sliders are drawn without an `NSView` of their own there, so a test in the process cannot find them that way.
 
+**F-125 The user set the angles by ear in the app** (28 December 2026, on the Mac with headphones on the USB DAC), with 22/100/150° to
+compare with. Asked about the change of the sound, clicks and breaks, and about the look and use of the app's part,
+they had no complaint. When they stopped, the angles were 22/100/145°, and no frame had been late or lost.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
