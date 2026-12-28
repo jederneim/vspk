@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "set.h"
 #include "vspk/router.h"
 
 #ifndef VSPK_DEV_COMMANDS
@@ -34,6 +35,8 @@ struct Options {
         kDevices,
         kStatus,
         kUnconfigure,
+        kDaemon,
+        kSet,
 #if VSPK_DEV_COMMANDS
         kRun,
         kDump,
@@ -42,6 +45,7 @@ struct Options {
     };
     Command command = Command::kHelp;
     bool json = false;
+    SetOptions set;
 #if VSPK_DEV_COMMANDS
     RunOptions run;
     double seconds = 0;

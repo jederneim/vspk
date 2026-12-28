@@ -8,7 +8,9 @@
 
 const char kUsage[] =
     "usage: vspk devices [--json]             list the outputs that a router can use\n"
-    "       vspk status [--json]              what the driver and the router are doing\n"
+    "       vspk status [--json]              what the driver, the router and the daemon are doing\n"
+    "       vspk set [options]                change the settings of the daemon\n"
+    "       vspk daemon                       started by launchd: plays in the background\n"
     "       vspk unconfigure                  hide Virtual Speakers\n"
 #if VSPK_DEV_COMMANDS
     "       vspk run --device UID [options]   run the router until it is interrupted\n"
@@ -31,6 +33,18 @@ const char kUsage[] =
     "  --duration SECONDS   stop by itself\n"
     "  --check              fail on late or lost frames, output restarts or a wrong latency\n"
 #endif
+    "Options of set; what is not named stays as it is:\n"
+    "  --device UID|none    the output; none hides Virtual Speakers\n"
+    "  --mode MODE          when the output runs: on-demand (while something plays; cuts off the\n"
+    "                       beginning of a sound), always, or apps (always while one of the apps\n"
+    "                       runs, else on demand)\n"
+    "  --app BUNDLE_ID      an app for the mode apps; repeatable, and replaces the list; or none\n"
+    "  --hold SECONDS       how long the output goes on after a sound\n"
+    "  --buffer FRAMES      IO buffer of the output, 14 to 16384, or 0 = as it is\n"
+    "  --margin FRAMES      latency margin\n"
+    "  --rendering R        binaural or downmix\n"
+    "  --hrtf NAME|FILE.sofa  for binaural; a file is imported first; default = the shipped one\n"
+    "  --room AMOUNT        0 to 1, for binaural\n"
     "Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is\n"
     "running, 5 device not found"
 #if VSPK_DEV_COMMANDS
@@ -70,6 +84,19 @@ public:
         if (command == "unconfigure") {
             options_.command = Options::Command::kUnconfigure;
             if (next_++ < arguments_.size()) return unexpected();
+            return options_;
+        }
+        if (command == "daemon") {
+            options_.command = Options::Command::kDaemon;
+            if (next_++ < arguments_.size()) return unexpected();
+            return options_;
+        }
+        if (command == "set") {
+            options_.command = Options::Command::kSet;
+            const std::optional<SetOptions> set =
+                parse_set({arguments_.begin() + 1, arguments_.end()}, error_);
+            if (!set) return std::nullopt;
+            options_.set = *set;
             return options_;
         }
 #if VSPK_DEV_COMMANDS

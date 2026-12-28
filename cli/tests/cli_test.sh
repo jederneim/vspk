@@ -40,6 +40,11 @@ grep -q unconfigure "$work/out" || fail "--help prints no usage"
 
 expect 2 nonsense
 expect 2 devices more
+expect 1 daemon
+grep -q launchd "$work/err" || fail "daemon does not say who starts it"
+expect 2 set
+expect 2 set --hold
+expect 2 set --rendering stereo
 if [[ $variant = development ]]; then
     expect 2 run
     expect 2 run --device
@@ -92,6 +97,9 @@ if [[ -e /Library/LaunchDaemons/$base.broker.plist ]]; then
 else
     expect 1 status
     expect 1 status --json
+    expect 1 set --hold 5
+    grep -q daemon "$work/err" || fail "set does not say what is missing"
+    expect 1 set --hrtf "$work/missing.sofa"
     expect 1 unconfigure
     [[ $variant = release ]] || expect 1 dump --seconds 1 "$work/ring.wav"
 fi

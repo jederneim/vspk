@@ -2,14 +2,15 @@
 function(vspk_cli_test name source)
   add_executable(${name} ${name}.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../${source}")
   if(source STREQUAL options.cpp)
-    target_sources(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../control.cpp")
+    target_sources(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../control.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../set_options.cpp")
   endif()
   target_include_directories(${name} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_SOURCE_DIR}/protocol/tests")
   target_compile_options(${name} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
   target_link_options(${name} PRIVATE -fsanitize=address,undefined)
   target_compile_definitions(${name} PRIVATE VSPK_DEV_COMMANDS=1)
-  target_link_libraries(${name} PRIVATE vspk-router vspk-protocol)
+  target_link_libraries(${name} PRIVATE vspk-control vspk-router vspk-protocol)
   add_test(NAME cli.${name} COMMAND ${name} ${ARGN})
   set_tests_properties(cli.${name} PROPERTIES TIMEOUT 60)
 endfunction()

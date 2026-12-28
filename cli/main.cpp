@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: BSL-1.0
 //
-// The command line router (docs/SPEC.md 7). Uses only the library's C API.
+// The command line router and the daemon (docs/SPEC.md 7). Uses only the libraries' C APIs.
 
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include "daemon_command.h"
 #include "exit_code.h"
 #include "options.h"
+#include "set.h"
 #include "stats.h"
 #include "vspk/router.h"
 #if VSPK_DEV_COMMANDS
@@ -93,7 +95,15 @@ int status(bool json) {
         if (json) text += (text.empty() ? "{\"" : ",\"") + std::string(key) + "\":" + value;
         else text += std::string(key) + "=" + value + "\n";
     }
-    std::printf("%s%s", text.c_str(), json ? "}\n" : "");
+    // The daemon's part.
+    std::string daemon;
+    for (const auto &[key, value] : daemon_fields()) {
+        if (json) daemon += (daemon.empty() ? "{\"" : ",\"") + key + "\":" + value;
+        else daemon += "daemon." + key + "=" + value + "\n";
+    }
+    if (json) text += ",\"daemon\":" + (daemon.empty() ? "null" : daemon + "}") + "}\n";
+    else text += daemon.empty() ? "daemon=null\n" : daemon;
+    std::fputs(text.c_str(), stdout);
     return kExitOk;
 }
 
@@ -117,6 +127,8 @@ int main(int argc, char **argv) {
     case Options::Command::kDevices: return devices(options->json);
     case Options::Command::kStatus: return status(options->json);
     case Options::Command::kUnconfigure: return unconfigure();
+    case Options::Command::kDaemon: return run_daemon();
+    case Options::Command::kSet: return set_settings(options->set);
 #if VSPK_DEV_COMMANDS
     case Options::Command::kDump: return dump(options->seconds, options->file);
     case Options::Command::kRun: return run_router(options->run);
