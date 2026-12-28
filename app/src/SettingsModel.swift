@@ -341,7 +341,8 @@ enum HoldTime {
     }
 }
 
-/// Names for imported HRTFs, as the daemon accepts them: at most 128 bytes, no path.
+/// Names for imported HRTFs, as the daemon accepts them: at most 128 bytes, no path, and not one that differs
+/// from another only in case. One of the same name would replace that one.
 enum HRTFName {
     static let maxBytes = 128
 
@@ -355,7 +356,7 @@ enum HRTFName {
         if base.isEmpty { base = "HRTF" }
         var name = cut(base, to: maxBytes)
         var number = 2
-        while taken.contains(name) {
+        while taken.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
             let suffix = " \(number)"
             name = cut(base, to: maxBytes - suffix.utf8.count) + suffix
             number += 1

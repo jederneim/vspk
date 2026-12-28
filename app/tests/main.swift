@@ -269,6 +269,7 @@ func hrtfs() async {
     equal(HRTFName.make(from: "...", taken: []), "HRTF")
     equal(HRTFName.make(from: ".x\u{7}y.sofa", taken: []), "x-y")
     equal(HRTFName.make(from: "a.sofa", taken: ["a", "a 2"]), "a 3")
+    equal(HRTFName.make(from: "ku100.sofa", taken: ["KU100"]), "ku100 2")
     let long = String(repeating: "耳", count: 60) + ".sofa"
     let name = HRTFName.make(from: long, taken: [])
     equal(name.utf8.count, 126)
