@@ -189,6 +189,7 @@ want=$(cat << EOF
 ./Library/Application Support/$BASE/router.req
 ./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/Info.plist
 ./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/MacOS/VirtualSpeakers
+./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/Resources/VirtualSpeakers.icns
 ./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/_CodeSignature/CodeResources
 ./Library/LaunchDaemons/$BASE.broker.plist
 ./Library/PrivilegedHelperTools/$BASE.broker

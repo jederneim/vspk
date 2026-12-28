@@ -52,6 +52,10 @@ static void make_example(void) {
     example.present = true;
     example.stream_active = true;
     example.volume = 0.5f;
+    static CFURLRef icon;
+    if (!icon)
+        icon = CFURLCreateWithFileSystemPath(NULL, CFSTR("/icon.icns"), kCFURLPOSIXPathStyle, false);
+    example.icon = icon;
     device = &example;
 }
 
@@ -171,6 +175,7 @@ static const property required[] = {
     {VSPK_OBJECT_DEVICE, kAudioObjectPropertyOwnedObjects, GLOBAL, 4, 3, LIST},
     {VSPK_OBJECT_DEVICE, kAudioDevicePropertyDeviceUID, GLOBAL, CF},
     {VSPK_OBJECT_DEVICE, kAudioDevicePropertyModelUID, GLOBAL, CF},
+    {VSPK_OBJECT_DEVICE, kAudioDevicePropertyIcon, GLOBAL, CF},
     {VSPK_OBJECT_DEVICE, kAudioDevicePropertyTransportType, GLOBAL, U32},
     {VSPK_OBJECT_DEVICE, kAudioDevicePropertyRelatedDevices, GLOBAL, 4, 1, LIST},
     {VSPK_OBJECT_DEVICE, kAudioDevicePropertyClockDomain, GLOBAL, U32},
@@ -289,6 +294,26 @@ static void test_cut_lists(void) {
             CHECK(memcmp(&whole, &part, size) == 0);
         }
     }
+}
+
+// The caller gets a reference of its own; without an icon there is no such property.
+static void test_icon(void) {
+    value v;
+    UInt32 size = 0;
+    const CFIndex references = CFGetRetainCount(example.icon);
+    CHECK(get(VSPK_OBJECT_DEVICE, kAudioDevicePropertyIcon, GLOBAL, sizeof v, &size, &v) == 0);
+    CHECK(size == sizeof(CFURLRef));
+    CHECK(CFGetTypeID(v.string) == CFURLGetTypeID() && CFEqual(v.string, example.icon));
+    CHECK(CFGetRetainCount(example.icon) == references + 1);
+    CFRelease(v.string);
+
+    CFURLRef icon = example.icon;
+    example.icon = NULL;
+    CHECK(get(VSPK_OBJECT_DEVICE, kAudioDevicePropertyIcon, GLOBAL, 0, &size, NULL) ==
+          kAudioHardwareUnknownPropertyError);
+    CHECK(get(VSPK_OBJECT_DEVICE, kAudioDevicePropertyIcon, GLOBAL, sizeof v, &size, &v) ==
+          kAudioHardwareUnknownPropertyError);
+    example.icon = icon;
 }
 
 static bool is_settable(AudioObjectID object, AudioObjectPropertySelector selector) {
@@ -817,6 +842,7 @@ int main(void) {
     make_example();
     test_required();
     test_cut_lists();
+    test_icon();
     test_all_combinations();
     test_objects();
     test_presence();

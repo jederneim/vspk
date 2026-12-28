@@ -6,6 +6,7 @@
 #ifndef VSPK_DRIVER_DEVICE_H
 #define VSPK_DRIVER_DEVICE_H
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -24,6 +25,7 @@ typedef struct {
     bool stream_active;
     float volume;  // position of the volume control, 0 to 1
     bool muted;
+    CFURLRef icon;  // null: none. Stays valid; copies of the struct do not retain it
 } vspk_device;
 
 // Hidden, 48 kHz, full volume.

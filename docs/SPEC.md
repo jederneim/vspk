@@ -271,6 +271,8 @@ router plays it.
   lowest position, like every one at or below -96 dB, for silence. The driver publishes the linear gain and the mute state, and does
   not change the audio itself. Both survive restarts through the plug-in host's storage
   (F-54).
+- **Icon**: `VirtualSpeakers.icns` in the driver's bundle, for Audio MIDI Setup. The driver looks it up
+  once, when it is initialized; without it the device has no icon property. Source: `design/icons/`.
 - Derived from Apple's NullAudio sample, reduced to what is needed: no input, data source,
   play-through or box objects (F-53).
 

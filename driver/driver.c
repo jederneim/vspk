@@ -402,6 +402,13 @@ static HRESULT driver_query_interface(void *driver, REFIID iid, LPVOID *out) {
 // ------------------------------------------------------------------------------------------------
 // Basic operations
 
+// Null if this is not running from the driver's bundle, as in the tests.
+static CFURLRef copy_icon_url(void) {
+    CFBundleRef bundle = CFBundleGetBundleWithIdentifier(CFSTR("io.github.jederneim.vspk.driver"));
+    if (!bundle) return NULL;
+    return CFBundleCopyResourceURL(bundle, CFSTR("VirtualSpeakers"), CFSTR("icns"), NULL);
+}
+
 static OSStatus driver_initialize(AudioServerPlugInDriverRef driver,
                                   AudioServerPlugInHostRef host) {
     if (driver_check(driver)) return kAudioHardwareBadObjectError;
@@ -413,6 +420,7 @@ static OSStatus driver_initialize(AudioServerPlugInDriverRef driver,
     state.host = host;
     vspk_io_init(&state.io, 1e9 * timebase.denom / timebase.numer);
     vspk_device_init(&state.device);
+    state.device.icon = copy_icon_url();
     load_volume();
 
     // Attaching may take seconds, and the HAL waits for this function. So the device is hidden at

@@ -55,6 +55,12 @@ static OSStatus put_string(const result *r, const char *text) {
     return put(r, &string, sizeof string);
 }
 
+static OSStatus put_url(const result *r, CFURLRef url) {
+    const OSStatus status = put(r, &url, sizeof url);
+    if (!status && r->data) CFRetain(url);
+    return status;
+}
+
 // A list may be cut.
 static OSStatus put_list(const result *r, const void *items, size_t count, size_t item_size) {
     if (r->data && count > r->capacity / item_size) count = r->capacity / item_size;
@@ -164,6 +170,9 @@ static OSStatus get_device(const vspk_device *d, const AudioObjectPropertyAddres
     case kAudioObjectPropertyManufacturer: return put_string(r, "vspk");
     case kAudioDevicePropertyDeviceUID: return put_string(r, VSPK_DEVICE_UID);
     case kAudioDevicePropertyModelUID: return put_string(r, VSPK_DEVICE_MODEL_UID);
+    case kAudioDevicePropertyIcon:
+        if (!d->icon) break;
+        return put_url(r, d->icon);
     case kAudioObjectPropertyElementName:
         if (input || address->mElement < 1 || address->mElement > VSPK_CHANNELS) break;
         return put_string(r, channels[address->mElement - 1].name);

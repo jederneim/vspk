@@ -22,6 +22,10 @@ int main(int argc, char **argv) {
     CHECK(url);
     CFPlugInRef plugin = CFPlugInCreate(NULL, url);
     CHECK(plugin);
+    CFURLRef icon = CFBundleCopyResourceURL(CFPlugInGetBundle(plugin), CFSTR("VirtualSpeakers"),
+                                            CFSTR("icns"), NULL);
+    CHECK(icon && CFURLResourceIsReachable(icon, NULL));
+    CFRelease(icon);
     CFArrayRef factories =
         CFPlugInFindFactoriesForPlugInTypeInPlugIn(kAudioServerPlugInTypeUUID, plugin);
     CHECK(factories && CFArrayGetCount(factories) == 1);
