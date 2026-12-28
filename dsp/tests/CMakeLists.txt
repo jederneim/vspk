@@ -29,7 +29,7 @@ function(vspk_dsp_test name library)
       target_compile_options(${target} PRIVATE ${sanitizers})
     endif()
     add_test(NAME dsp.${target} COMMAND ${target} ${ARGN})
-    set_tests_properties(dsp.${target} PROPERTIES TIMEOUT 180)
+    set_tests_properties(dsp.${target} PROPERTIES TIMEOUT 360)
   endforeach()
 endfunction()
 

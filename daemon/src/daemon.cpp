@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: BSL-1.0
 #include "daemon.h"
 
+#include <mach-o/dyld.h>
 #include <os/log.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <climits>
 #include <memory>
 #include <tuple>
 #include <utility>
 
+#include "import_process.h"
 #include "plist_file.h"
 
 namespace vspk {
@@ -43,7 +48,15 @@ bool needs_new_router(const Settings &from, const Settings &to) {
     return from.buffer != to.buffer || from.margin != to.margin;
 }
 bool same_rendering(const Settings &a, const Settings &b) {
-    return a.rendering == b.rendering && a.hrtf == b.hrtf && a.room == b.room;
+    return a.rendering == b.rendering &&
+           (a.rendering == VSPK_RENDERING_DOWNMIX || (a.hrtf == b.hrtf && a.room == b.room));
+}
+
+// Without links; empty if it is not known.
+std::string own_path() {
+    char path[PATH_MAX], real[PATH_MAX];
+    std::uint32_t size = sizeof path;
+    return _NSGetExecutablePath(path, &size) == 0 && realpath(path, real) ? real : "";
 }
 
 // Whether the failure is about the output that was asked for, and not about the rest of the system.
@@ -84,9 +97,17 @@ DaemonSystem real_daemon_system() {
                 [](void *context) { static_cast<Watch *>(context)->changed(); }, watch.get(),
                 &watch->handle);
     };
-    // Until the binaural processor is connected (docs/ROADMAP.md, M9) there is only the router's own
-    // downmix.
-    s.render = [](vspk_router *, const Settings &, std::string *) { return VSPK_RENDERING_DOWNMIX; };
+    // The executable lies in the app, at Contents/MacOS/vspk.
+    const std::string program = own_path();
+    const std::string contents = program.substr(0, program.rfind("/MacOS/"));
+    s.hrtf_directory = support_file("hrtf");
+    s.render = [rendering = std::make_shared<Rendering>(contents + "/Resources/hrtf", s.hrtf_directory)](
+                   vspk_router *router, const Settings &settings, RenderingUsed used) {
+        rendering->apply(router, settings, std::move(used));
+    };
+    s.import_hrtf = [program](int file, std::string *error) {
+        return import_hrtf(program, file, error);
+    };
     s.log = [log = os_log_create("io.github.jederneim.vspk", "daemon")](bool error,
                                                                        const std::string &message) {
         os_log_with_type(log, error ? OS_LOG_TYPE_ERROR : OS_LOG_TYPE_DEFAULT, "%{public}s",
@@ -101,10 +122,14 @@ Daemon::Daemon(DaemonSystem system, std::function<void(unsigned)> changed)
       changed_(std::move(changed)),
       work_(dispatch_queue_create("vspk.daemon", DISPATCH_QUEUE_SERIAL)),
       listing_(dispatch_queue_create("vspk.daemon.outputs", DISPATCH_QUEUE_SERIAL)),
-      file_(system_.settings_path) {}
+      imports_(dispatch_queue_create("vspk.daemon.imports", DISPATCH_QUEUE_SERIAL)),
+      file_(system_.settings_path),
+      store_(system_.hrtf_directory) {}
 
 Daemon::~Daemon() {
     system_.watch_outputs(nullptr);
+    dispatch_sync(imports_, ^{
+    });
     dispatch_sync(work_, ^{
       closing_ = true;
       alive_.reset();
@@ -114,12 +139,14 @@ Daemon::~Daemon() {
     });
     dispatch_release(work_);
     dispatch_release(listing_);
+    dispatch_release(imports_);
 }
 
 void Daemon::start() {
     // The settings can be asked for at once; the rest takes its time.
     std::string problem;
     Settings loaded = file_.load(&problem);
+    list_hrtfs();
     {
         const std::lock_guard guard(lock_);
         settings_ = loaded;
@@ -149,6 +176,8 @@ State Daemon::state() {
         const std::lock_guard guard(lock_);
         s.settings = settings_;
         s.rendering_used = rendering_used_;
+        s.hrtfs.push_back({kShippedHrtf, true});
+        for (const std::string &name : hrtfs_) s.hrtfs.push_back({name, false});
         if (!error_.empty()) {
             s.error = error_;
             s.error_time = error_time_;
@@ -209,28 +238,106 @@ void Daemon::set(Changes changes, Done done) {
     });
 }
 
-void Daemon::import_hrtf(std::string, int file, Done done) {
-    close(file);
-    dispatch_async(work_, ^{
-      done(VSPK_ERROR_UNSUPPORTED, "importing HRTFs is not available yet");
+void Daemon::import_hrtf(std::string name, int file, Done done) {
+    dispatch_async(imports_, ^{
+      std::string error;
+      const auto hrtf = std::make_shared<std::optional<Hrtf>>();
+      if (same_name(name, kShippedHrtf)) error = "this is the name of the default HRTF";
+      else *hrtf = system_.import_hrtf(file, &error);
+      close(file);
+      dispatch_async(work_, ^{
+        std::string why = error;
+        const vspk_result result = *hrtf ? keep_hrtf(name, **hrtf, &why) : VSPK_ERROR_ARGUMENT;
+        done(result, why);
+      });
     });
 }
 
-void Daemon::delete_hrtf(std::string, Done done) {
+void Daemon::delete_hrtf(std::string name, Done done) {
     dispatch_async(work_, ^{
-      done(VSPK_ERROR_ARGUMENT, "there is no such HRTF");
+      std::string why;
+      const vspk_result result = drop_hrtf(name, &why);
+      done(result, why);
     });
 }
 
-// ---- Settings. From here on everything runs on work_, but the events.
+// ---- HRTFs. From here on everything runs on work_, but what the router reports.
+
+void Daemon::list_hrtfs() {
+    std::vector<std::string> names = store_.names();
+    const std::lock_guard guard(lock_);
+    hrtfs_ = std::move(names);
+}
+
+bool Daemon::has_hrtf(const std::string &name) const {
+    return std::find(hrtfs_.begin(), hrtfs_.end(), name) != hrtfs_.end();
+}
+
+vspk_result Daemon::keep_hrtf(const std::string &name, const Hrtf &hrtf, std::string *why) {
+    *why = store_.save(name, hrtf);
+    if (!why->empty()) return VSPK_ERROR_SAVE;
+    list_hrtfs();
+    system_.log(false, "imported the HRTF " + name);
+    if (router_ && settings_.rendering == VSPK_RENDERING_BINAURAL && settings_.hrtf == name)
+        render(router_, settings_);
+    changed_(kStatePart);
+    return VSPK_OK;
+}
+
+vspk_result Daemon::drop_hrtf(const std::string &name, std::string *why) {
+    if (name == kShippedHrtf) return *why = "the default HRTF stays", VSPK_ERROR_ARGUMENT;
+    if (!has_hrtf(name)) return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
+    if (settings_.hrtf == name) {
+        Changes changes;
+        changes.hrtf = "";
+        const vspk_result result = change(changes, why);
+        if (result != VSPK_OK) return result;
+    }
+    *why = store_.remove(name);
+    if (!why->empty()) return VSPK_ERROR_SAVE;
+    list_hrtfs();
+    system_.log(false, "deleted the HRTF " + name);
+    changed_(kStatePart);
+    return VSPK_OK;
+}
+
+void Daemon::render(vspk_router *router, const Settings &settings) {
+    std::uint64_t number = 0;
+    {
+        const std::lock_guard guard(lock_);
+        number = ++renders_;
+    }
+    system_.render(router, settings, [this, number](vspk_rendering used, const std::string &error) {
+        bool new_error = false;
+        {
+            const std::lock_guard guard(lock_);
+            new_error = error != render_error_;
+            if (number != renders_ || (used == rendering_used_ && !new_error)) return;
+            rendering_used_ = used;
+            render_error_ = error;
+            if (new_error) render_error_time_ = wall_time();
+        }
+        if (new_error && !error.empty()) system_.log(true, error);
+        changed_(kStatePart);
+    });
+}
+
+// ---- Settings
 
 vspk_result Daemon::change(const Changes &changes, std::string *why) {
     if (closing_) return *why = "the daemon ends", VSPK_ERROR_NO_DAEMON;
     const Settings old = settings_;  // only this queue changes them
     Settings next = old;
     changes.apply(&next);
-    if (!next.hrtf.empty() && next.hrtf != old.hrtf)
-        return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
+    if (next.hrtf == kShippedHrtf) next.hrtf.clear();
+    if (!next.hrtf.empty() && next.hrtf != old.hrtf) {
+        if (!has_hrtf(next.hrtf)) return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
+        std::string damage;
+        if (!read_hrtf_file(store_.path(next.hrtf), &damage)) {
+            *why = "the HRTF " + next.hrtf + " cannot be used: " + damage;
+            return VSPK_ERROR_ARGUMENT;
+        }
+    }
     if (next.output.empty()) {
         next.output_name.clear();
     } else if (next.output != old.output) {
@@ -279,6 +386,10 @@ vspk_result Daemon::change(const Changes &changes, std::string *why) {
 vspk_result Daemon::apply(const Settings &from, const Settings &to, std::string *why) {
     if (to.output.empty()) {
         drop_router();
+        {
+            const std::lock_guard guard(lock_);
+            render_error_.clear();
+        }
         if (!from.output.empty()) hide();
         return VSPK_OK;
     }
@@ -310,14 +421,7 @@ vspk_result Daemon::apply(const Settings &from, const Settings &to, std::string 
         const std::vector<const char *> apps = pointers(to.apps);
         (void)vspk_router_set_mode(router_, to.mode, apps.data(), apps.size());
     }
-    if (!same_rendering(from, to)) {
-        std::string error;
-        const vspk_rendering used = system_.render(router_, to, &error);
-        const std::lock_guard guard(lock_);
-        rendering_used_ = used;
-        render_error_ = error;
-        render_error_time_ = wall_time();
-    }
+    if (!same_rendering(from, to)) render(router_, to);
     return VSPK_OK;
 }
 
@@ -346,11 +450,9 @@ vspk_result Daemon::build(const Settings &s, std::string *why) {
     }
     vspk_router *router = nullptr;
     vspk_result result = system_.create_router(&config, &router);
-    std::string error;
-    vspk_rendering used = VSPK_RENDERING_DOWNMIX;
     if (result == VSPK_OK) {
         // Before the start, so that nothing plays in another way first.
-        used = system_.render(router, s, &error);
+        render(router, s);
         result = vspk_router_start(router);
     }
     if (result != VSPK_OK) {
@@ -363,12 +465,6 @@ vspk_result Daemon::build(const Settings &s, std::string *why) {
         return result;
     }
     logged_.clear();
-    {
-        const std::lock_guard guard(lock_);
-        rendering_used_ = used;
-        render_error_ = error;
-        render_error_time_ = wall_time();
-    }
     {
         const std::lock_guard guard(router_lock_);
         router_ = router;

@@ -17,7 +17,8 @@ std::string support_file(const std::string &name);
 // sets *damaged, unless that is null.
 CfRef<CFDictionaryRef> read_plist(const std::string &path, bool *damaged = nullptr);
 
-// Replaces the file as a whole. Creates its directory.
+// Replaces the file as a whole. Both create its directory.
+bool replace_file(const std::string &path, const void *data, std::size_t size);
 bool write_plist(const std::string &path, CFDictionaryRef dictionary);
 
 CfRef<CFMutableDictionaryRef> new_dictionary(CFDictionaryRef from = nullptr);

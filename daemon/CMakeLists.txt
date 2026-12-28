@@ -3,10 +3,12 @@
 # What `vspk daemon` runs. A library, so that the tests can run it in their process.
 add_library(vspk-daemon STATIC
   src/daemon.cpp
+  src/hrtf_store.cpp
+  src/rendering.cpp
   src/server.cpp
   src/settings.cpp)
 target_include_directories(vspk-daemon PUBLIC src "${CMAKE_SOURCE_DIR}/control/src"
   "${CMAKE_SOURCE_DIR}/common")
-target_link_libraries(vspk-daemon PUBLIC vspk-control vspk-router)
+target_link_libraries(vspk-daemon PUBLIC vspk-control vspk-router vspk-dsp)
 
 add_subdirectory(tests)

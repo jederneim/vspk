@@ -9,9 +9,11 @@
 #include "client.h"
 #include "../../control/src/handle.h"
 #include "../../router/src/handle.h"
+#include "import_process.h"
 #include "offset_file.h"
 #include "rig.h"
 #include "server.h"
+#include "sofa_writer.h"
 
 using namespace fake;
 using vspk::XpcRef;
@@ -19,6 +21,7 @@ using vspk::XpcRef;
 namespace {
 
 constexpr vspk::OutputTiming kSmall = {64, 73, 31};
+std::string program, hrtf_files;  // vspk, and the directory with the shipped HRTFs
 
 // What a client got from its callbacks.
 struct Seen {
@@ -58,6 +61,8 @@ vspk::State copy(const vspk_control_state *s) {
     if (s->status) to.status = *s->status;
     to.rendering_used = s->rendering_used;
     to.error = s->error ? s->error : "";
+    for (std::size_t i = 0; i < s->hrtf_count; i++)
+        to.hrtfs.push_back({s->hrtfs[i].name, s->hrtfs[i].shipped});
     return to;
 }
 
@@ -113,6 +118,9 @@ struct World2 {
         driver.reset();
         for (const char *file : {"/settings.plist", "/offsets.plist", "/settings.plist.damaged"})
             unlink((directory + file).c_str());
+        for (const std::string &name : vspk::HrtfStore(hrtfs()).names())
+            unlink(vspk::HrtfStore(hrtfs()).path(name).c_str());
+        (void)rmdir(hrtfs().c_str());
         CHECK(rmdir(directory.c_str()) == 0);
     }
     void start_broker() {
@@ -154,14 +162,21 @@ struct World2 {
             const std::lock_guard guard(watch_lock);
             outputs_changed = std::move(changed);
         };
-        s.render = [this](vspk_router *, const vspk::Settings &settings, std::string *error) {
+        s.render = [this](vspk_router *, const vspk::Settings &settings, vspk::RenderingUsed used) {
             rendered++;
-            if (settings.rendering == VSPK_RENDERING_BINAURAL && !binaural) {
-                *error = "no HRTF";
-                return VSPK_RENDERING_DOWNMIX;
-            }
-            return settings.rendering;
+            if (settings.rendering == VSPK_RENDERING_BINAURAL && !binaural)
+                return used(VSPK_RENDERING_DOWNMIX, "no HRTF");
+            used(settings.rendering, "");
         };
+        if (!shipped.empty())
+            s.render = [r = std::make_shared<vspk::Rendering>(shipped, hrtfs())](
+                           vspk_router *router, const vspk::Settings &settings,
+                           vspk::RenderingUsed used) { r->apply(router, settings, std::move(used)); };
+        s.import_hrtf = [this](int file, std::string *error) {
+            while (import_hangs) usleep(1000);
+            return vspk::import_hrtf(program, file, error);
+        };
+        s.hrtf_directory = hrtfs();
         s.log = [this](bool error, const std::string &message) {
             const std::lock_guard guard(log_lock);
             log.push_back((error ? "error: " : "") + message);
@@ -252,7 +267,31 @@ struct World2 {
         return false;
     }
 
+    std::string hrtfs() const { return directory + "/hrtf"; }
+    vspk_result import(const char *name, const std::string &content, std::string *why = nullptr) {
+        std::FILE *const file = std::tmpfile();
+        CHECK(file && std::fwrite(content.data(), 1, content.size(), file) == content.size());
+        CHECK(std::fflush(file) == 0 && lseek(fileno(file), 0, SEEK_SET) == 0);
+        char text[300];
+        const vspk_result result =
+            vspk_control_import_hrtf(control, name, fileno(file), text, sizeof text);
+        CHECK((result == VSPK_OK) == (text[0] == 0));
+        std::fclose(file);
+        if (why) *why = text;
+        return result;
+    }
+    vspk_result set_hrtf(const char *name) {
+        return set([name](vspk_settings *s) { s->hrtf = name; }, VSPK_SETTING_HRTF);
+    }
+    std::vector<std::string> hrtf_names() {
+        std::vector<std::string> names;
+        for (const vspk::HrtfInfo &h : state().hrtfs) names.push_back(h.name);
+        return names;
+    }
+
     std::string directory;
+    std::string shipped;  // where the real rendering finds the shipped HRTF; empty: a stand-in renders
+    std::atomic<bool> import_hangs{false};
     Broker broker;
     std::shared_ptr<World> world = std::make_shared<World>();
     std::unique_ptr<Driver> driver;
@@ -379,9 +418,6 @@ void refusals() {
     // Those of the HRTFs.
     char text[100];
     CHECK(vspk_control_delete_hrtf(w.control, "Mine", text, sizeof text) == VSPK_ERROR_ARGUMENT);
-    CHECK(vspk_control_import_hrtf(w.control, "Mine", 0, text, sizeof text) ==
-          VSPK_ERROR_UNSUPPORTED);
-    CHECK(strstr(text, "not available"));
     CHECK(vspk_control_import_hrtf(w.control, "Mine", 9999, text, sizeof text) ==
           VSPK_ERROR_ARGUMENT);
 }
@@ -405,6 +441,162 @@ void rendering() {
     CHECK(w.state().rendering_used == VSPK_RENDERING_BINAURAL);
     CHECK(w.set([](vspk_settings *v) { v->room = 0.1; }, VSPK_SETTING_ROOM) == VSPK_OK);
     CHECK(w.rendered == 4 && w.created == 1 && w.state().settings.room == 0.1);
+}
+
+// The largest output in the next seconds.
+float loudest(World2 &w, double seconds) {
+    Seen seen;
+    vspk_control *const c = w.open(&seen);
+    vspk_control_want_levels(c, true);
+    sleep_seconds(seconds);
+    vspk_control_close(c);
+    return seen.get([](Seen &s) {
+        float most = 0;
+        for (const vspk_levels &l : s.levels) most = std::max({most, l.output[0], l.output[1]});
+        return most;
+    });
+}
+
+// The real processors.
+void binaural() {
+    World2 w;
+    w.shipped = hrtf_files;
+    w.start();
+    CHECK(w.set([](vspk_settings *s) { s->mode = VSPK_MODE_ALWAYS; }, VSPK_SETTING_MODE) == VSPK_OK);
+    CHECK(w.set_output("a") == VSPK_OK);
+    w.driver->play(Driver::Signal::kConstant);
+    w.world->use(true);
+    EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
+    vspk::State s = w.state();
+    CHECK(s.rendering_used == VSPK_RENDERING_BINAURAL && s.error.empty());
+    CHECK(s.hrtfs.size() == 1 && s.hrtfs[0].shipped && s.hrtfs[0].name == vspk::kShippedHrtf);
+    // Known when the responses are ready, which takes long under a sanitizer.
+    const std::uint32_t with = s.status->target_latency_frames + kTiming.latency + 24;  // 0.5 ms
+    EVENTUALLY(w.state().status->reported_latency_frames == with);
+    CHECK(loudest(w, 0.6) > 0);
+
+    // The downmix has the same latency, so nothing starts anew. The same for another room.
+    const std::uint64_t restarts = s.status->output_restarts;
+    CHECK(w.set([](vspk_settings *v) { v->rendering = VSPK_RENDERING_DOWNMIX; },
+                VSPK_SETTING_RENDERING) == VSPK_OK);
+    s = w.state();
+    CHECK(s.rendering_used == VSPK_RENDERING_DOWNMIX && s.status->reported_latency_frames == with);
+    CHECK(w.set([](vspk_settings *v) { v->rendering = VSPK_RENDERING_BINAURAL; v->room = 0; },
+                VSPK_SETTING_RENDERING | VSPK_SETTING_ROOM) == VSPK_OK);
+    CHECK(w.set([](vspk_settings *v) { v->room = 1; }, VSPK_SETTING_ROOM) == VSPK_OK);
+    s = w.state();
+    CHECK(s.rendering_used == VSPK_RENDERING_BINAURAL && s.status->reported_latency_frames == with);
+    CHECK(s.status->output_restarts == restarts && s.status->state == VSPK_STATE_RUNNING);
+
+    // At another rate with other responses.
+    w.world->set_rate("a", 96000);
+    EVENTUALLY(w.state().status->sample_rate == 96000 && w.in_state(VSPK_STATE_RUNNING));
+    EVENTUALLY(w.state().status->reported_latency_frames ==
+               w.state().status->target_latency_frames + kTiming.latency + 48);
+    s = w.state();
+    CHECK(s.rendering_used == VSPK_RENDERING_BINAURAL && s.error.empty());
+    CHECK(loudest(w, 0.6) > 0);
+    // Too fast for it: there is still sound, and it is said.
+    w.world->set_rate("a", 384000);
+    EVENTUALLY(w.state().rendering_used == VSPK_RENDERING_DOWNMIX);
+    CHECK(w.state().error.find("384000") != std::string::npos);
+    w.world->set_rate("a", 48000);
+    EVENTUALLY(w.state().rendering_used == VSPK_RENDERING_BINAURAL && w.state().error.empty());
+}
+
+void hrtf_fallback() {
+    World2 w;
+    w.shipped = hrtf_files;
+    w.start();
+    CHECK(w.set_output("a") == VSPK_OK);
+    CHECK(w.import("Mine", example_sofa().bytes()) == VSPK_OK);
+    CHECK(w.set_hrtf("Mine") == VSPK_OK);
+    vspk::State s = w.state();
+    CHECK(s.error.empty() && s.settings.hrtf == "Mine");
+    w.stop();
+    // It has gone when the daemon starts.
+    CHECK(unlink((w.hrtfs() + "/Mine.vhrtf").c_str()) == 0);
+    w.start();
+    EVENTUALLY(w.in_state(VSPK_STATE_IDLE));
+    s = w.state();
+    CHECK(s.settings.hrtf == "Mine" && s.rendering_used == VSPK_RENDERING_BINAURAL);
+    CHECK(s.error.find("Mine") != std::string::npos &&
+          s.error.find("default one") != std::string::npos && w.logged("error: the HRTF Mine"));
+    // The next choice ends the error, and the same name helps too.
+    CHECK(w.import("Mine", example_sofa().bytes()) == VSPK_OK);
+    CHECK(w.state().error.empty());
+    CHECK(w.set_hrtf("") == VSPK_OK);
+    w.stop();
+
+    // Without the shipped one.
+    w.shipped = w.directory;
+    w.start();
+    EVENTUALLY(w.in_state(VSPK_STATE_IDLE));
+    s = w.state();
+    CHECK(s.rendering_used == VSPK_RENDERING_DOWNMIX && !s.error.empty());
+    w.driver->play(Driver::Signal::kConstant);
+    w.world->use(true);
+    EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
+    CHECK(loudest(w, 0.6) > 0);
+    CHECK(w.set([](vspk_settings *v) { v->rendering = VSPK_RENDERING_DOWNMIX; },
+                VSPK_SETTING_RENDERING) == VSPK_OK);
+    CHECK(w.state().error.empty());
+}
+
+void hrtf_import() {
+    using Names = std::vector<std::string>;
+    World2 w;
+    w.start();
+    CHECK(w.set_output("a") == VSPK_OK);
+    CHECK(w.hrtf_names() == Names{vspk::kShippedHrtf});
+    const std::string sofa = example_sofa().bytes();
+    std::string why;
+    CHECK(w.import("My ears", sofa) == VSPK_OK);
+    CHECK(w.import("Eine Ä", sofa) == VSPK_OK);
+    CHECK(w.hrtf_names() == Names({vspk::kShippedHrtf, "Eine Ä", "My ears"}));
+    CHECK(w.state().settings.hrtf.empty());  // not chosen by that
+    // The same name replaces, names that a file system takes for the same are refused.
+    CHECK(w.import("My ears", sofa) == VSPK_OK);
+    CHECK(w.import("MY EARS", sofa, &why) == VSPK_ERROR_SAVE && why.find("My ears") != std::string::npos);
+    CHECK(w.import(vspk::kShippedHrtf, sofa) == VSPK_ERROR_ARGUMENT);
+    CHECK(w.import("../x", sofa) == VSPK_ERROR_ARGUMENT);
+    CHECK(w.import("Broken", sofa.substr(0, sofa.size() / 2), &why) == VSPK_ERROR_ARGUMENT);
+    CHECK(!why.empty() && w.state().hrtfs.size() == 3);
+
+    CHECK(w.set_hrtf("Nobody's") == VSPK_ERROR_ARGUMENT);
+    int rendered = w.rendered;
+    CHECK(w.set_hrtf("My ears") == VSPK_OK && w.rendered == ++rendered);
+    // The chosen one is used at once when it is replaced; another is not.
+    CHECK(w.import("My ears", sofa) == VSPK_OK && w.rendered == ++rendered);
+    CHECK(w.import("Eine Ä", sofa) == VSPK_OK && w.rendered == rendered);
+    CHECK(w.set_hrtf(vspk::kShippedHrtf) == VSPK_OK && w.state().settings.hrtf.empty());
+    // A damaged one cannot be chosen.
+    CHECK(truncate((w.hrtfs() + "/Eine Ä.vhrtf").c_str(), 100) == 0);
+    CHECK(w.set_hrtf("Eine Ä") == VSPK_ERROR_ARGUMENT && w.state().settings.hrtf.empty());
+
+    CHECK(w.set_hrtf("My ears") == VSPK_OK);
+    char text[200];
+    const auto remove = [&](const char *name) {
+        return vspk_control_delete_hrtf(w.control, name, text, sizeof text);
+    };
+    CHECK(remove("My ears") == VSPK_OK && w.state().settings.hrtf.empty());
+    CHECK(remove("My ears") == VSPK_ERROR_ARGUMENT && remove(vspk::kShippedHrtf) == VSPK_ERROR_ARGUMENT);
+    CHECK(w.hrtf_names() == Names({vspk::kShippedHrtf, "Eine Ä"}));
+    w.stop();
+    w.start();
+    CHECK(w.hrtf_names() == Names({vspk::kShippedHrtf, "Eine Ä"}));
+
+    // While one takes long, everything else goes on.
+    w.import_hangs = true;
+    vspk_control *const other = w.open(nullptr);
+    Call slow([&] { return vspk_control_import_hrtf(other, "Slow", 0, nullptr, 0); });
+    sleep_seconds(0.2);
+    const std::uint64_t begun = now();
+    CHECK(w.set([](vspk_settings *s) { s->hold_seconds = 3; }, VSPK_SETTING_HOLD) == VSPK_OK);
+    CHECK(seconds_since(begun) < 1 && !slow.returned());
+    w.import_hangs = false;
+    CHECK(slow.result() == VSPK_ERROR_ARGUMENT);
+    vspk_control_close(other);
 }
 
 void missing_at_the_start() {
@@ -726,15 +918,22 @@ void end_under_load() {
 
 }  // namespace
 
+//   daemon_test TEST_BROKER VSPK DIRECTORY_OF_THE_HRTFS [SCENARIO]
 int main(int argc, char **argv) {
+    CHECK(argc >= 4);
+    program = argv[2];
+    hrtf_files = argv[3];
+    char *arguments[] = {argv[0], argv[1], argc > 4 ? argv[4] : nullptr, nullptr};
     return run_scenarios(
-        argc, argv,
+        argc - 2, arguments,
         {
             {"", {{"first_use", first_use}, {"rendering", rendering}}},
             {"", {{"changes", changes}, {"calls", calls_in_callbacks}}},
             {"", {{"refusals", refusals}, {"damaged", damaged_settings}}},
             {"", {{"missing", missing_at_the_start}, {"no_daemon", no_daemon}}},
             {"", {{"broker", without_a_broker}}},
+            {"", {{"binaural", binaural}, {"fallback", hrtf_fallback}}},
+            {"", {{"import", hrtf_import}}},
             {"", {{"busy", another_router}, {"hangs", audio_system_hangs}}},
             {"", {{"subscription", subscription}}},
             {"", {{"foreign", foreign_messages}, {"end", end_under_load}}},

@@ -15,11 +15,12 @@ set_tests_properties(daemon.settings_test PROPERTIES TIMEOUT 60)
 # compiled in.
 function(vspk_daemon_test name)
   add_executable(${name} daemon_test.cpp)
-  add_dependencies(${name} test_broker)
+  add_dependencies(${name} test_broker vspk-cli)
   target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/router/src"
-    "${CMAKE_SOURCE_DIR}/router/tests" "${CMAKE_SOURCE_DIR}/protocol/tests")
+    "${CMAKE_SOURCE_DIR}/router/tests" "${CMAKE_SOURCE_DIR}/protocol/tests"
+    "${CMAKE_SOURCE_DIR}/dsp/tests")
   if(ARGN)
-    foreach(library IN ITEMS vspk-router-core vspk-router vspk-control vspk-daemon)
+    foreach(library IN ITEMS vspk-router-core vspk-router vspk-control vspk-dsp vspk-daemon)
       get_target_property(sources ${library} SOURCES)
       get_target_property(directory ${library} SOURCE_DIR)
       foreach(source IN LISTS sources)
@@ -35,13 +36,13 @@ function(vspk_daemon_test name)
       COMPILE_OPTIONS -fobjc-arc)
     target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/daemon/src"
       "${CMAKE_SOURCE_DIR}/control/src" "${CMAKE_SOURCE_DIR}/control/include"
-      "${CMAKE_SOURCE_DIR}/router/include" "${CMAKE_SOURCE_DIR}/common")
+      "${CMAKE_SOURCE_DIR}/router/include" "${CMAKE_SOURCE_DIR}/common" "${CMAKE_SOURCE_DIR}/dsp/src")
     target_sources(${name} PRIVATE "${CMAKE_SOURCE_DIR}/router/tests/tsan_map.c")
     target_compile_definitions(${name} PRIVATE mach_vm_map=vspk_tsan_vm_map)
     target_compile_options(${name} PRIVATE ${ARGN})
     target_link_options(${name} PRIVATE ${ARGN})
     target_link_libraries(${name} PRIVATE "-framework AppKit" "-framework AudioToolbox"
-      "-framework CoreAudio" "-framework CoreFoundation" "-framework IOKit")
+      "-framework Accelerate" "-framework CoreAudio" "-framework CoreFoundation" "-framework IOKit")
   else()
     target_link_libraries(${name} PRIVATE vspk-daemon)
   endif()
@@ -51,7 +52,8 @@ function(vspk_daemon_test name)
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
       --identifier "${VSPK_BASE_ID}.test.router" "$<TARGET_FILE:${name}>"
     VERBATIM)
-  add_test(NAME daemon.${name} COMMAND ${name} "$<TARGET_FILE:test_broker>")
+  add_test(NAME daemon.${name} COMMAND ${name} "$<TARGET_FILE:test_broker>"
+    "$<TARGET_FILE:vspk-cli>" "${CMAKE_SOURCE_DIR}/dsp/data")
   set_tests_properties(daemon.${name} PROPERTIES TIMEOUT 180
     ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
 endfunction()

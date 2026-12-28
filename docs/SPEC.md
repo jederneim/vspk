@@ -18,10 +18,10 @@ Phase 1 delivers:
 - the router library,
 - the router CLI, mainly for automated tests.
 
-Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M9-M11, except for the daemon)**:
+Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M10-M11, except for the first two)**:
 
-- binaural rendering, so that the channels sound like speakers around the listener (5.9; the signal processing
-  exists, but the router does not use it yet),
+- binaural rendering, so that the channels sound like speakers around the listener (5.9; its defaults are
+  provisional until the listening of M9),
 - a daemon in the user's session that runs the router, in the same executable as the CLI (11, 12),
 - an app to choose the output, the mode and the rendering (13).
 
@@ -90,10 +90,10 @@ newer system than the deployment target are not used; availability warnings are 
 | `/Library/Application Support/io.github.jederneim.vspk/router.req` | Code requirement for routers, root-owned |
 | `/Library/Application Support/io.github.jederneim.vspk/state.plist` | Saved configuration, written by the broker |
 | `~/Library/Application Support/io.github.jederneim.vspk/rate-offsets.plist` | Clock offsets per device and rate, written by the router |
-| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTFs in `Contents/Resources` (planned, M10; until then the bundle holds only `vspk`, as its main executable) |
+| `/Applications/Virtual Speakers.app` | App (planned, M10; until then `vspk` is its main executable); contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTF in `Contents/Resources/hrtf` |
 | `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon |
 | `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon; `settings.plist.damaged` is one that could not be read |
-| `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M9) |
+| `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format, `NAME.vhrtf` |
 
 A second virtual device, if it is ever added, gets its own suffix next to `speakers`.
 
@@ -432,10 +432,10 @@ processor is described in 5.9.
 render thread and handed over through an atomic pointer; the render callback fades from the old one to the new
 one within 20 ms, in which both run, and the old one is released when no callback can use it any more. If the
 latency differs, or no callback comes for 2 s, the change goes through a rebuilt output instead (5.1), which
-interrupts the sound. To avoid that, the daemon delays the downmix by the latency of the binaural processor
-(planned, M9). A new rate always goes through a rebuilt output, for which the impulse responses have to be
+interrupts the sound. To avoid that, the daemon delays the downmix by the latency of the binaural processor.
+A new rate always goes through a rebuilt output, for which the impulse responses have to be
 computed first: until they are ready the output plays silence, its latency is not published, and the control
-loop goes on.
+loop goes on. The binaural processor builds them when it is prepared, and keeps those of the last three rates.
 
 A processor is prepared on a queue of its own, for a rate, and again before the next output uses it, because
 it must forget what it played. When the output goes off because it is not wanted (5.6), this happens at once,
@@ -554,7 +554,7 @@ of running callbacks, because the audio system does not promise it.
 - Release signatures do not carry `com.apple.security.get-task-allow`; with it, other processes
   of the user could read the router's memory, and so the audio.
 
-### 5.9 Binaural rendering (in the router and voicing: planned, M9)
+### 5.9 Binaural rendering
 
 At run time this is only a convolution: 8 channels in, 2 out, with one impulse response per channel and ear.
 Everything that needs judgement lies in the **IR builder**, which computes these responses outside the render
@@ -591,8 +591,8 @@ settings. The same input gives the same result. Steps:
 The LFE channel goes to both ears through a low-pass (Linkwitz-Riley, 24 dB per octave, 120 Hz), without an
 HRIR, and starts after the declared latency. Its gain and the headroom are decided in M9.
 
-Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room), so the responses for a new rate or setting have to be built before the
-renderer needs them.
+Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room). After a change of a setting the old
+processor plays on until the new responses are there; at a new rate there is silence meanwhile (5.5).
 
 Everything that is a matter of taste is a number with a name, a range and a default in
 `dsp/src/render_settings.h`. The defaults are provisional until M9.
@@ -627,8 +627,13 @@ listening in M9, rendered offline to files. The result has one setting for the a
   directions, 16 to 8192 samples per response (262144 in a room), 64 MiB of samples in all, before anything is
   allocated; all values finite, no sample beyond ±1e6, and not silent. An HRTF that does not pass is refused
   with a message, and the router goes on with the one it has.
-- If the chosen HRTF is missing or damaged at the start, the shipped one is used, and if that fails too, the
-  downmix. The daemon reports either as an error; there is always sound (planned, M9).
+- If the chosen HRTF is missing or damaged at the start, or gives no result at a rate, the shipped one is used,
+  and if that fails too, the downmix. The daemon reports either as an error; there is always sound. The setting
+  keeps the name.
+- An import replaces an HRTF of the same name, and at once if it is the chosen one, but does not choose it.
+  Names that differ only in case are refused, since the file system takes them for the same, and so is the name
+  of the shipped one. There can be 200.
+- If the chosen HRTF is deleted, the shipped one is chosen.
 
 ## 6. Broker
 
@@ -762,7 +767,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Daemon crashes | launchd starts it again; it attaches as a new router and goes on with the saved settings. |
 | The chosen output is missing when the daemon starts | As for an unplugged output: it waits. |
 | There is no broker when the daemon starts | It tries again every 3 s and shows the error in its state. |
-| Settings unusable, or HRTF (planned, M9) | 11 and 5.9: defaults or the shipped HRTF, and an error in the status. |
+| Settings unusable, or HRTF | 11 and 5.9: defaults or the shipped HRTF, and an error in the status. |
 
 ## 9. Targets
 
@@ -850,9 +855,10 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   error is shown, and the daemon tries to start the router every 3 s.
 - The last error stays in the state until the router starts, a setting is changed, or all has been well again
   for 30 s.
-- The rendering settings are stored and shown, but until M9 the router always plays the downmix, and the state
-  says so. The imported HRTFs belong to the daemon too: it names, stores, lists and deletes them (planned, M9;
-  until then an import is answered with "not available yet").
+- The state says which rendering is in use, which may be less than the settings ask for (5.9). An HRTF can only
+  be chosen if its file is in order.
+- The imported HRTFs belong to the daemon too: it stores, lists and deletes them. It waits for the process that
+  reads a SOFA file on a queue of its own, one import at a time.
 - It logs to the unified log, errors and changes of state only.
 
 ## 12. Control protocol
@@ -865,7 +871,7 @@ the app and the CLI use its C API.
 | state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs |
 | outputs | what `vspk_list_outputs` gives |
 | set | done, or an error and its reason; all of the changes or none |
-| import HRTF, delete HRTF | done, or an error and its reason |
+| import HRTF, delete HRTF (5.9) | done, or an error and its reason |
 | subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
 
 A request carries the protocol's version (1) and its name; a reply has a result, the values of `vspk_result`, and
