@@ -34,6 +34,7 @@ add_subdirectory(protocol)
 add_subdirectory(broker)
 add_subdirectory(driver)
 add_subdirectory(router)
+add_subdirectory(dsp)
 add_subdirectory(cli)
 add_subdirectory(tests)
 
