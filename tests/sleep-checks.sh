@@ -151,6 +151,8 @@ check_idle() {
     marked=$(lines)
     kill "$awake"
     wait "$awake" 2> /dev/null
+    # The Mac stays awake while its display is on. An unlocked one leaves it on for as long as the settings say.
+    pmset displaysleepnow > /dev/null
     # This wait stands still while the Mac sleeps.
     check "  the Mac falls asleep by itself, and wakes up" eventually 400 awake_again
     caffeinate -u -t 2
