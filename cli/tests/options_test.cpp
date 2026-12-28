@@ -57,6 +57,11 @@ void test_commands() {
     CHECK(good({"status", "--json"}).json);
     CHECK(good({"unconfigure"}).command == Command::kUnconfigure);
     CHECK(good({"--help"}).command == Command::kHelp);
+    CHECK(good({"import-hrtf"}).command == Command::kImportHrtf && !good({"import-hrtf"}).room);
+    CHECK(good({"import-hrtf", "--room"}).room);
+    bad({"import-hrtf", "in.sofa"});
+    CHECK((good({"render", "--hrtf", "a", "b"}).arguments == Arguments{"--hrtf", "a", "b"}));
+    CHECK(good({"render"}).command == Command::kRender);
     bad({"play"});
     bad({""});
     bad({"--json"});
@@ -68,7 +73,7 @@ void test_commands() {
     CHECK(std::string(kUsage).find("vspk") != std::string::npos);
     for (const char *word : {"devices", "run", "status", "dump", "unconfigure", "--device", "--mode",
                              "--app", "--hold", "--control", "--margin", "--gain", "--stats",
-                             "--record", "--duration", "--check"})
+                             "--record", "--duration", "--check", "import-hrtf", "render"})
         CHECK(std::string(kUsage).find(word) != std::string::npos);
 }
 

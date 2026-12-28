@@ -8,7 +8,9 @@
 
 #include "exit_code.h"
 #include "options.h"
+#include "render.h"
 #include "run.h"
+#include "sofa.h"
 #include "stats.h"
 #include "vspk/router.h"
 
@@ -116,6 +118,10 @@ int main(int argc, char **argv) {
     case Options::Command::kStatus: return status(options->json);
     case Options::Command::kDump: return dump(options->seconds, options->file);
     case Options::Command::kUnconfigure: return unconfigure();
+    case Options::Command::kImportHrtf:
+        return vspk::import_hrtf_main(options->room ? vspk::Hrtf::Kind::kRoom
+                                                    : vspk::Hrtf::Kind::kFreeField);
+    case Options::Command::kRender: return render(options->arguments);
     case Options::Command::kRun: return run_router(options->run);
     }
     return kExitError;
