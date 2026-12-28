@@ -447,6 +447,10 @@ func licenses() {
     for license in all {
         check(License.isKnown(license.id), "\(license.id) needs a name in Licenses.swift")
         check(license.text.count > 500, license.id)
+        // Nothing has to be scrolled sideways.
+        let view = NSHostingController(rootView: LicenseText(text: license.text))
+        let size = view.sizeThatFits(in: CGSize(width: 340, height: CGFloat.greatestFiniteMagnitude))
+        check(size.width <= 340 && size.height > 300, "\(license.id) is \(size)")
     }
     equal(License.all(in: source.appendingPathComponent("nowhere")), [])
 }
