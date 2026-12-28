@@ -223,6 +223,7 @@ main() {
     stay_awake
     remember_default_output
     trap clean_up_checks EXIT
+    stop_daemon || exit 1
     check_identity
     check_channels
     check_rates

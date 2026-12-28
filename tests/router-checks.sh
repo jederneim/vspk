@@ -146,6 +146,30 @@ check_levels() {
     tone --set-mute 0
 }
 
+# Another processor while a sound plays (SPEC 5.5), as the daemon does it for other rendering settings.
+check_processor_change() {
+    local gain
+    rm -f "$TEMP/control"
+    mkfifo "$TEMP/control"
+    start sound "$TONE" --seconds 12 --channels 8 --gain 0.02
+    sleep 0.5
+    start_router fades --mode always --control "$TEMP/control" --record "$TEMP/fades.wav" --check || {
+        fail "the router takes commands"
+        return
+    }
+    sleep 3
+    for gain in 0.1 0.5 0.25 0 0.5 0.1; do
+        echo "gain $gain" > "$TEMP/control"
+        sleep 0.7
+    done
+    check "six changes of the processor during a sound: no frame is late or lost" router_exits 0 fades
+    end "$last"
+    check "  all have been made" [ "$(grep -c '^gain .*: ok' "$TEMP/fades.err")" = 6 ]
+    check "  and there is no click" run /usr/bin/python3 "$TOOLS/check_fades.py" "$TEMP/fades.wav" 6 \
+        --from 2.5
+    sed 's/^/     /' "$TEMP/out"
+}
+
 check_broker_death() {
     local sound
     check "the router runs again, with the saved offset" start_router broker --mode always || return
@@ -188,6 +212,7 @@ main() {
     now=$(output_rate "$output")
     [ "$now" = "$rate" ] || { fail "the output runs at $now Hz, not $rate"; exit 1; }
     trap clean_up EXIT
+    stop_daemon || exit 1
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     check_commands
@@ -201,6 +226,7 @@ main() {
     check_starts
     check_latency
     check_levels
+    check_processor_change
     check_broker_death
     check "unconfigure" exits 0 vspk unconfigure
     check "  hides the device" tone --wait-absent 5

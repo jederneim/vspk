@@ -13,6 +13,8 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 BASE=io.github.jederneim.vspk
 DEVCTL=/Library/PrivilegedHelperTools/$BASE.devctl
+DAEMON=gui/$(id -u)/$BASE.router
+daemon_stopped=
 failed=0
 background=
 
@@ -105,6 +107,8 @@ cleanup() {
         kill -9 "$broker" 2> /dev/null
         wait "$broker" 2> /dev/null
     fi
+    [ -z "$daemon_stopped" ] ||
+        launchctl bootstrap "gui/$(id -u)" "/Library/LaunchAgents/$BASE.router.plist"
     rm -rf "$TEMP"
 }
 
@@ -309,6 +313,8 @@ main() {
         SERVICE=$BASE.broker CLIENT=$HOME/.vspk-staging/vspk-testclient OWNER=0
         SUPPORT="/Library/Application Support/$BASE"
         trap cleanup EXIT
+        # The daemon may have the router's place.
+        if launchctl bootout "$DAEMON" 2> /dev/null; then daemon_stopped=1; fi
         # A Mac that is only reached over ssh would fall asleep.
         caffeinate -u -t 2
         caffeinate -i -w $$ < /dev/null > /dev/null 2>&1 &

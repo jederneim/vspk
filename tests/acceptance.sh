@@ -8,7 +8,7 @@
 #
 #   tests/acceptance.sh [--quick] [--local | --remote] [--only PART,...] [--no-unit]
 #
-# Parts: broker driver router recovery modes starts load buffers long, and on the test Mac sleep idle.
+# Parts: broker driver router recovery modes daemon starts load buffers long, and on the test Mac sleep idle.
 #
 # The settings come from the environment or, for those that are not set there, from the file
 # tests/acceptance.conf, which git ignores: lines NAME=VALUE without quotes.
@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 for part in ${only//,/ }; do
-    [[ " broker driver router recovery modes starts load buffers long sleep idle " == *" $part "* ]] || usage
+    [[ " broker driver router recovery modes daemon starts load buffers long sleep idle " == *" $part "* ]] || usage
 done
 if [ -f "$ROOT/tests/acceptance.conf" ]; then
     while IFS='=' read -r name value; do
@@ -145,6 +145,9 @@ run_machine() {
     part router "$ROOT/tests/router-live.sh" "${live[@]}" -- "${common[@]}"
     part recovery "$ROOT/tests/recovery-live.sh" "${live[@]}" -- "${common[@]}" --other "$other"
     part modes "$ROOT/tests/modes-live.sh" "${live[@]}" -- "${common[@]}" --other "$other"
+    local daemon=(--rate "$rate")
+    [ -z "$output" ] || daemon+=(--output "$output")
+    part daemon "$ROOT/tests/daemon-live.sh" "${live[@]}" -- "${daemon[@]}"
     part starts endurance --only starts
     part load endurance --only load
     part buffers endurance --only buffers

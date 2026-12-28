@@ -188,6 +188,7 @@ main() {
     remember_default_output
     output=${output:-$default}
     trap clean_up EXIT
+    stop_daemon || exit 1
     devctl reset-state || { fail "reset-state"; exit 1; }
     client monitor wait-driver 10
     if pgrep -x smbd > /dev/null; then fail "File Sharing is on; it can prevent sleep"; exit 1; fi
