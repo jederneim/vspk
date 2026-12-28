@@ -380,6 +380,8 @@ private struct AnglesView: View {
             }
             .labelsHidden()
             .accessibilityValue("\(NumberText.text(degrees)) degrees")
+            // By itself it moves by a tenth of the range.
+            .accessibilityAdjustableAction { model.setAngle(pair, degrees + ($0 == .increment ? 1 : -1)) }
             .help("\(Int(pair.range.lowerBound)) to \(Int(pair.range.upperBound)) degrees")
             HStack(spacing: 3) {
                 NumberField(title: "Degrees", label: label + " in degrees", value: degrees, width: 56,
