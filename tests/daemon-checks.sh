@@ -196,6 +196,11 @@ renders() {  # renders RENDERING HRTF
     status_is "daemon.rendering_used=\"$1\"" "daemon.hrtf=\"$2\"" "daemon.error=null"
 }
 
+angles_are() {  # angles_are FRONT,SIDE,REAR
+    renders_binaural && shows "daemon.angles=[$(sed 's/,/.000,/g; s/$/.000/' <<< "$1")]"
+}
+renders_binaural() { status_is "daemon.rendering_used=\"binaural\"" "daemon.error=null"; }
+
 check_binaural() {
     local name="$BASE test" before after
     local file=$USER_FILES/hrtf/$name.vhrtf
@@ -224,6 +229,13 @@ check_binaural() {
     check "  is in use" eventually 5 renders binaural default
     check "  in both ears" both_ears
     check "another amount of the room" exits 0 vspk set --room 0
+    check "other angles of the speakers" exits 0 vspk set --angles 22,100,150
+    check "  are in use" eventually 5 angles_are 22,100,150
+    check "  in both ears" both_ears
+    check "one angle out of range: exit 2" exits 2 vspk set --angles 40,90,176
+    check "  none is changed" angles_are 22,100,150
+    check "the angles of the narrowest and widest speakers" exits 0 vspk set --angles 5,60,175
+    check "  are in use" eventually 5 angles_are 5,60,175
     check "an empty SOFA file: refused" exits 1 vspk set --hrtf "$TEMP/empty.sofa"
     sed 's/^/     /' "$TEMP/out"
     check "  the shipped HRTF stays" renders binaural default
@@ -242,6 +254,11 @@ check_binaural() {
     end_sound
     vspk set --hrtf default --room 0.5 || fail "choose the shipped HRTF"
     check "the damaged one cannot be chosen" exits 1 vspk set --hrtf "$name"
+    check "the angles are as before the new start" angles_are 5,60,175
+    vspk set --angles default --room 0.25 || fail "reset the angles"
+    check "  and after a reset the defaults" angles_are 30,100,145
+    check "  which changes nothing else" status_is "daemon.room=0.250"
+    vspk set --room 0.5 || fail "the room of the other checks"
     check "it is imported again" exits 0 vspk set --hrtf "$TEMP/$name.sofa"
     check "  and in use" eventually 5 renders binaural "$name"
     check "deleted while it is chosen" exits 0 run "$TOOLS/vspk-watch" --delete "$name"
