@@ -12,14 +12,14 @@
 #   daemon-checks.sh TOOLS [--rate HZ] [--other HZ] [--output UID] [--only NAME,...]
 #
 # --rate and --output are as for router-checks.sh. --other is another rate of the output to change to;
-# without it that is left out. --only selects from: settings clients binaural crash login missing
+# without it that is left out. --only selects from: settings clients start binaural crash login missing
 # broker busy apps off.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-rate=48000 output= other= only=settings,clients,binaural,crash,login,missing,broker,busy,apps,off
+rate=48000 output= other= only=settings,clients,start,binaural,crash,login,missing,broker,busy,apps,off
 while [ $# -gt 1 ]; do
     case $1 in
     --rate) rate=$2 ;;
@@ -132,6 +132,40 @@ check_clients() {
 }
 cpu_time() { ps -o time= -p "$(daemon_pid)" | awk -F: '{ print $(NF - 1) * 60 + $NF }'; }
 percent() { bc <<< "scale=1; ($2 - $1) * 100 / $3"; }
+
+# Clients and signals that come in the first moments of the daemon (F-120, F-121).
+check_start() {
+    local round crashed=0 refused=0 slow=0 silent=0 before began
+    for round in {1..20}; do
+        stop_daemon || fail "the job ends"
+        rm -f "${USER_FILES:?}/settings.plist"
+        start_daemon || fail "the job starts"
+        # Every other time without waiting for the first answer.
+        [ $((round % 2)) = 0 ] || eventually 5 daemon_answers || fail "the daemon answers"
+        vspk set --device "$output" --mode always || refused=$((refused + 1))
+        before=$(daemon_pid)
+        eventually 5 status_is "daemon.state=\"running\"" "daemon.device=\"$output\"" ||
+            silent=$((silent + 1))
+        sleep 0.5
+        [ -n "$before" ] && [ "$(daemon_pid)" = "$before" ] || crashed=$((crashed + 1))
+    done
+    echo "     $round starts: $crashed crashed, $refused refused, $silent without a router"
+    check "an output is chosen right after the start: always accepted" [ $refused = 0 ]
+    check "  the daemon goes on running" [ $crashed = 0 ]
+    check "  and the router runs" [ $silent = 0 ]
+    for round in {0..19}; do
+        stop_daemon || fail "the job ends"
+        start_daemon || fail "the job starts"
+        sleep "$(bc <<< "scale=3; $round / 100")"
+        began=$(date +%s)
+        stop_daemon || fail "the job ends"
+        [ $(($(date +%s) - began)) -le 3 ] || slow=$((slow + 1))
+    done
+    check "the job is unloaded right after its start: ends at once, 20 times" [ $slow = 0 ]
+    start_daemon || fail "the job starts"
+    vspk set --mode on-demand --hold $HOLD --margin 300 || fail "the settings of the other checks"
+}
+daemon_answers() { vspk status && ! grep -qx "daemon=null" "$TEMP/out"; }
 
 # What the rendering in use makes of a tone on L alone: the downmix leaves the right ear silent.
 output_levels() {

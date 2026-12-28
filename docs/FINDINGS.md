@@ -754,6 +754,24 @@ To find out whether M8 was the cause, the part `buffers` (9 min) ran with both r
 So this is F-86 and F-98 again, and there is no sign that M8 made it worse; so few runs would not show a small difference. Three plain
 players without the router, two of them on this output, skipped nothing in 9 min.
 
+**F-120 A setting that came right after the start of the daemon crashed it** (macOS 27, the first version of the daemon). Clients could
+connect before the daemon had loaded its settings and queued its first router. If one chose an output then, the daemon built a
+router for it, and after that its first one: two routers, with one processor between them. AddressSanitizer shows the render callback of
+the one using the processor that was freed for the other. Installed, it crashed in 4 of 4 starts with `vspk set --mode always` right after
+the first answer, and in none with 0.05 s between them; on the Mac it never did. Now the daemon listens only when it has done
+both (SPEC 11). What a client sends before that waits at launchd: `vspk set` directly after `launchctl bootstrap` was
+accepted each time. With that, no crash in 20 starts of `tests/daemon-live.sh` on each machine, nor in 20 (VM) and 10 (Mac) on
+each of two outputs in a loop of its own.
+
+**F-121 A dispatch source for a signal only sees what comes after its registration**, which happens some time after
+`dispatch_resume` returns. With SIGTERM ignored from before that, 13 of 300 signals sent in the first moments of a process were lost (VM). In
+the daemon that meant that it went on after `launchctl bootout`; once it was still there after 2 min, and launchd had not
+killed it. With a handler that writes to a pipe none of 1500 was lost, and the job ended within 3 s in 20 of 20 tries, 0 to
+0.19 s after its start (both).
+
+One of two runs of `tests/daemon-live.sh` with these changes on the VM lost frames in one sound, when the player and the daemon
+skipped a cycle in the same millisecond (F-86); that part passed three times when repeated.
+
 ## Listening
 
 F-114 to F-117 are the judgments of one listener, the user, on 28 December 2026, with headphones on the test Mac's

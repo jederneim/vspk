@@ -211,11 +211,11 @@ The daemon and its client library have two kinds of tests:
 - `control/tests` tests the messages with damaged and foreign ones, and the C API from C and from Swift.
   `daemon/tests` tests the settings file, and the daemon with its server and real clients against a real broker
   and a simulated output, also under ThreadSanitizer.
-- `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, binaural
-  rendering with the shipped and an imported HRTF, during a sound and at another rate (`--other`), a crash, a
-  new start of the job, a start without the output, a killed broker, another router in its place, the `apps`
-  mode, and no output at all. It sets the user's settings aside and restores them. It takes about three minutes;
-  `--only` selects parts.
+- `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, clients and
+  signals in the first moments of the daemon, binaural rendering with the shipped and an imported HRTF, during
+  a sound and at another rate (`--other`), a crash, a new start of the job, a start without the output, a killed
+  broker, another router in its place, the `apps` mode, and no output at all. It sets the user's settings aside
+  and restores them. It takes about five minutes; `--only` selects parts.
 
 A new start of the job (`launchctl bootout` and `bootstrap`) does what launchd does at a login, but it is not a
 login: whether audio is ready that early shows only when somebody logs out and in, or restarts the Mac.
