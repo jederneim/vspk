@@ -570,8 +570,8 @@ allocated in `prepare`. Responses belong to one rate; prepared for another, the 
 
 **IR builder** (`dsp/src/ir_builder.h`). Input: an HRTF, the rate, the settings. The same input gives the same result. Steps:
 
-1. Choose the HRIRs for the speakers' directions: L/R ±22°, C 0°, Ls/Rs ±100°, Rls/Rrs ±150°, elevation 0°
-   (F-116). If the HRTF has none within 0.5°, it is
+1. Choose the HRIRs for the speakers' directions: L/R ±30°, C 0°, Ls/Rs ±100°, Rls/Rrs ±145°, elevation 0°,
+   unless the user has set other angles (below). If the HRTF has none within 0.5°, it is
    interpolated from the three directions around it, after moving their responses to a common arrival time at
    each ear.
 2. Equalize for the diffuse field, so that the dummy head and the measuring loudspeaker do not color the
@@ -598,7 +598,8 @@ Building takes about 0.1 s (VM) or 0.4 s (test Mac, synthetic room). After a cha
 processor plays on until the new responses are there; at a new rate there is silence meanwhile (5.5).
 
 Everything that is a matter of taste is a number with a name, a range and a default in
-`dsp/src/render_settings.h`. The user chose the defaults above, and that of the room, by listening.
+`dsp/src/render_settings.h`. The defaults of the LFE, the level and the room were chosen by listening (F-114, F-117,
+F-118).
 
 **Angles of the speakers (planned, M10b).** The user can set three angles, each for the left and the right speaker of a
 pair alike. The center stays at 0°, and the elevation too. The ranges do not overlap, so the order of the speakers stays.

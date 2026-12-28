@@ -7,12 +7,13 @@
 namespace vspk {
 
 // Everything about the sound of the binaural rendering that is a matter of taste (docs/SPEC.md 5.9).
-// The defaults of the angles, the gain, the LFE and the room's amount were chosen by ear (F-114 to F-118).
+// The defaults of the gain, the LFE and the room's amount were chosen by ear (F-114, F-117, F-118); those of the
+// angles are the usual places of the speakers, since what suits differs from listener to listener.
 struct RenderSettings {
     // Speakers. The angles are those of the left one of a pair.
-    double front_angle = 22;
+    double front_angle = 30;
     double side_angle = 100;
-    double rear_angle = 150;
+    double rear_angle = 145;
     double elevation = 0;
     double center_db = 0;
     double side_db = 0;
