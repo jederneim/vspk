@@ -22,7 +22,6 @@ int run_daemon() {
     system.version = VSPK_VERSION;
     vspk::Server server(std::move(system));
     server.listen(vspk::kDaemonService);
-    server.start();
     // The main run loop, for the running apps (SPEC 5.6).
     (void)interrupt.wait(-1);
     return kExitOk;

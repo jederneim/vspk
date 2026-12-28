@@ -21,17 +21,17 @@ public:
     static constexpr std::size_t kMaxClients = 64;
     static constexpr int kMaxPending = 8;  // requests of a client
 
-    // Owns the daemon, whose changes it sends to the subscribers.
+    // Owns the daemon, whose changes it sends to the subscribers. The daemon starts here, before anybody
+    // can connect.
     explicit Server(DaemonSystem system);
     // Waits for requests that are being worked on.
     ~Server();
 
-    // Listens on a mach service that launchd has given this process.
+    // Listens on a mach service that launchd has given this process. What clients have sent to it before
+    // is kept by launchd and answered now.
     void listen(const char *service);
     // Listens on an endpoint of its own: for tests.
     XpcRef listen_anonymously();
-    // Starts the daemon. After listen(), so that clients are not kept waiting.
-    void start() { daemon_->start(); }
 
 private:
     struct Peer {
