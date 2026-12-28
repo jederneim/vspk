@@ -6,7 +6,7 @@ struct LicensesView: View {
     @State private var selected: String?
 
     static let minimum = CGSize(width: 560, height: 320)
-    static let ideal = CGSize(width: 820, height: 560)
+    static let ideal = CGSize(width: 980, height: 600)
 
     init(licenses: [License]) {
         self.licenses = licenses
@@ -23,7 +23,7 @@ struct LicensesView: View {
                 .padding(.vertical, 4)
                 .accessibilityElement(children: .combine)
             }
-            .frame(minWidth: 180, idealWidth: 230, maxWidth: 320)
+            .frame(minWidth: 180, idealWidth: 230, maxWidth: 240)
             .accessibilityLabel("Parts")
             Group {
                 if let license = licenses.first(where: { $0.id == selected }) {

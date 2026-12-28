@@ -19,8 +19,9 @@ enum Texts {
                           detail: "Choose one below. Until then, Virtual Speakers is hidden from other apps.")
         }
         guard let router = state.router else {
+            let why = state.error.map(error) ?? "The sound cannot be played at the moment."
             return Status(kind: .problem, title: "Not running",
-                          detail: "The sound cannot be played at the moment. This is tried again every few seconds.")
+                          detail: "\(why) This is tried again every few seconds.")
         }
         let output = state.settings.outputName.flatMap { $0.isEmpty ? nil : "“\($0)”" } ?? "The output"
         switch router.state {

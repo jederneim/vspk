@@ -3,7 +3,9 @@
 // The app with a stand-in for the daemon, to look at. Not part of the product. It needs nothing installed and
 // plays nothing.
 //
-//   open "build/app/Virtual Speakers Demo.app" [--args --scenario NAME --dark --light --size WxH]
+//   open "build/app/Virtual Speakers Demo.app" [--args OPTION...]
+//     --scenario NAME, --dark, --light, --size WxH, --licenses, --choose UID (an output), --bottom (scrolled),
+//     --accessibility (prints what VoiceOver gets, and ends)
 //
 // The menu Demo changes to another scenario while it runs.
 import AppKit
@@ -136,7 +138,8 @@ app.delegate = delegate
 app.setActivationPolicy(.regular)
 if arguments.contains("--dark") { app.appearance = NSAppearance(named: .darkAqua) }
 if arguments.contains("--light") { app.appearance = NSAppearance(named: .aqua) }
-DispatchQueue.main.async {
+@MainActor
+func launched() {
     demo.addMenu()
     demo.startLevels()
     if let size = value("--size")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
@@ -144,5 +147,52 @@ DispatchQueue.main.async {
         delegate.mainWindow.center()
     }
     if arguments.contains("--licenses") { delegate.showLicenses(nil) }
+    if let uid = value("--choose") {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { delegate.model.choose(output: uid) }
+    }
+    if arguments.contains("--accessibility") {
+        // Within a process the answers come on the thread that asks.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            var windows: CFTypeRef?
+            let app = AXUIElementCreateApplication(getpid())
+            AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
+            for window in windows as? [AXUIElement] ?? [] { printAccessibility(window) }
+            exit(0)
+        }
+    }
+    if arguments.contains("--bottom") {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard let view = scrollView(in: delegate.mainWindow.contentView), let content = view.documentView
+            else { return }
+            let end = content.isFlipped ? content.bounds.height - view.contentSize.height : 0
+            view.contentView.scroll(to: NSPoint(x: 0, y: end))
+            view.reflectScrolledClipView(view.contentView)
+        }
+    }
+}
+
+/// What a screen reader is given: role, label, value, help.
+func printAccessibility(_ element: AXUIElement, _ depth: Int = 0) {
+    func get(_ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    let texts = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+                 kAXValueDescriptionAttribute, kAXHelpAttribute].map { name in
+        get(name).map { "\($0)" } ?? ""
+    }
+    print(String(repeating: "  ", count: depth) + texts.filter { !$0.isEmpty }.joined(separator: " | "))
+    for child in get(kAXChildrenAttribute) as? [AXUIElement] ?? [] { printAccessibility(child, depth + 1) }
+}
+
+@MainActor
+func scrollView(in view: NSView?) -> NSScrollView? {
+    if let found = view as? NSScrollView { return found }
+    return view?.subviews.lazy.compactMap { scrollView(in: $0) }.first
+}
+// Before the app's delegate is told, so once more around.
+NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil,
+                                       queue: nil) { _ in
+    DispatchQueue.main.async { launched() }
 }
 app.run()

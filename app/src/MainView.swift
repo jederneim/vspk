@@ -107,7 +107,8 @@ private struct StateSection: View {
                     .fixedSize()
                 }
             }
-            if let error = state.error {
+            // Without a router the error is why, and part of the text above.
+            if let error = state.error, state.router != nil || state.settings.output == nil {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
                         .accessibilityLabel("Problem")
@@ -155,10 +156,13 @@ struct MetersView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .help(name.long)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Level, \(name.long)")
-                .accessibilityValue(Texts.level(levels.shown[channel]))
-                .accessibilityAddTraits(.updatesFrequently)
+                .accessibilityRepresentation {
+                    // Drawn shapes alone would not be there for VoiceOver.
+                    ProgressView(value: Double(Self.part(levels.shown[channel])))
+                        .accessibilityLabel("Level, \(name.long)")
+                        .accessibilityValue(Texts.level(levels.shown[channel]))
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
             }
             ZStack(alignment: .topTrailing) {
                 ForEach(Self.marks, id: \.self) { mark in
@@ -205,7 +209,8 @@ private struct OutputSection: View {
                 RadioRow(group: group, index: index, title: row.name,
                          note: !row.connected ? "Not connected" : row.rate > 0 ? Texts.rate(row.rate) : "",
                          selected: row.uid == selected) { model.choose(output: row.uid) }
-                    .help(row.uid)
+                    // Two devices of the same kind have the same name.
+                    .help(rows.filter { $0.name == row.name }.count > 1 ? row.uid : "")
             }
             if rows.isEmpty { Explanation("No device that could be the output is connected.") }
             RadioRow(group: group, index: rows.count, title: "None",
@@ -285,19 +290,21 @@ private struct RenderingSection: View {
     private func room(_ amount: Double) -> some View {
         HStack(spacing: 12) {
             Text("Room")
-            Slider(value: Binding(get: { amount }, set: { model.setRoom($0) }), in: 0...1) {
-                Text("Room")
-            } minimumValueLabel: {
-                Text("None").font(.callout).foregroundColor(.secondary)
-            } maximumValueLabel: {
-                Text("Full").font(.callout).foregroundColor(.secondary)
-            }
+                .accessibilityHidden(true)
+            // Not as the slider's own labels: to VoiceOver those are buttons.
+            end("None")
+            Slider(value: Binding(get: { amount }, set: { model.setRoom($0) }), in: 0...1) { Text("Room") }
             .labelsHidden()
             .accessibilityValue("\(percent(amount)) percent")
             .help("How much of a room is heard. It moves the sound out of the head.")
+            end("Full")
             Text("\(percent(amount)) %").monospacedDigit().frame(width: 48, alignment: .trailing)
                 .accessibilityHidden(true)
         }
+    }
+
+    private func end(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundColor(.secondary).accessibilityHidden(true)
     }
 
     private func percent(_ amount: Double) -> Int { Int((amount * 100).rounded()) }
@@ -403,13 +410,14 @@ private struct AppsList: View {
                 Text(app.name).lineLimit(1).truncationMode(.middle)
                 if app.path == nil { Explanation("Not found on this Mac") }
             }
+            .accessibilityElement(children: .combine)
+            .help(app.id)
             Spacer(minLength: 12)
             Button { model.remove(app: app.id) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
                 .help("Remove \(app.name) from the list")
                 .accessibilityLabel("Remove \(app.name)")
         }
-        .help(app.id)
     }
 
     private func small(_ icon: NSImage) -> NSImage {

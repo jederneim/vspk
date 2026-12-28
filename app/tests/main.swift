@@ -4,6 +4,7 @@
 //
 //   app_test SOURCE_DIR
 import AppKit
+import SwiftUI
 import VspkControl
 
 nonisolated(unsafe) var failures = 0
@@ -46,7 +47,7 @@ func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(s
 
 @MainActor
 func until(line: Int = #line, _ condition: () -> Bool) async {
-    for _ in 0..<500 {
+    for _ in 0..<200 {
         if condition() { return }
         await wait(0.01)
     }
@@ -308,12 +309,58 @@ func meters() async {
     check(!f.control.levelsWanted && f.model.levels.isAtRest)
 }
 
+/// The real window, never shown: every choice is there, has a label, and the arrow keys go through a group.
+@MainActor
+func keyboard() async {
+    _ = NSApplication.shared
+    let f = await Fixture.connected()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
+                          backing: .buffered, defer: true)
+    let view = NSHostingView(rootView: MainView(model: f.model))
+    window.contentView = view
+    func radios(_ view: NSView) -> [NSButton] {
+        if let button = view as? NSButton, button.cell?.accessibilityRole() == .radioButton { return [button] }
+        return view.subviews.flatMap(radios)
+    }
+    func named(_ name: String) -> NSButton? {
+        radios(view).first { $0.accessibilityLabel()?.hasPrefix(name) == true }
+    }
+    func press(_ key: NSEvent.SpecialKey, on button: NSButton?) {
+        let text = String(Character(key.unicodeScalar))
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+                                     timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                     charactersIgnoringModifiers: text, isARepeat: false,
+                                     keyCode: key == .downArrow ? 125 : 126)
+        button?.keyDown(with: event!)
+    }
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 3 + 2 + 3 }
+    equal(named("First")?.state, .on)
+    press(.downArrow, on: named("First"))
+    await until { f.control.state.settings.output == "B" && named("Second")?.state == .on }
+    equal(named("First")?.state, .off)
+    press(.upArrow, on: named("Second"))
+    await until { f.control.state.settings.output == "A" }
+    press(.upArrow, on: named("First"))   // nothing before it
+    press(.downArrow, on: named("On demand"))
+    await until { f.control.state.settings.mode == .always }
+    equal(f.control.state.settings.output, "A")
+
+    // A click that is refused does not leave two buttons on.
+    f.control.refusal = Refusal(result: VSPK_ERROR_OUTPUT)
+    named("Second")?.performClick(nil)
+    await until { f.model.messages[.output] != nil && named("Second")?.state == .off }
+    equal(named("First")?.state, .on)
+}
+
 func texts() {
     var state = ServiceState()
     equal(Texts.status(state).title, "No output chosen")
     state.settings.output = "A"
     state.settings.outputName = "First"
     equal(Texts.status(state).title, "Not running")
+    state.error = "another router is running"
+    equal(Texts.status(state).detail,
+          "Another user or program plays Virtual Speakers now. This is tried again every few seconds.")
     var router = RouterStatus(state: .running, attached: true, playing: true, rate: 44100, latencyFrames: 1323)
     func title() -> String { state.router = router; return Texts.status(state).title }
     equal(title(), "Playing")
@@ -421,6 +468,7 @@ Task { @MainActor in
     await outputs()
     await hrtfs()
     await meters()
+    await keyboard()
     print(failures == 0 ? "ok" : "\(failures) failed")
     exit(failures == 0 ? 0 : 1)
 }
