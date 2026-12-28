@@ -3,8 +3,13 @@
 # Binaural rendering (docs/SPEC.md 5.9): what runs in the router's process. No Core Audio, no files.
 add_library(vspk-dsp STATIC
   src/convolver.cpp
+  src/head.cpp
   src/hrtf.cpp
-  src/import_process.cpp)
+  src/import_process.cpp
+  src/ir_builder.cpp
+  src/offline.cpp
+  src/render_settings.cpp
+  src/room.cpp)
 # processor.h and realtime.h are the router's.
 target_include_directories(vspk-dsp PUBLIC src "${CMAKE_SOURCE_DIR}/router/src")
 target_link_libraries(vspk-dsp PUBLIC vspk-protocol "-framework Accelerate")
