@@ -35,7 +35,7 @@ endfunction()
 
 vspk_dsp_test(convolver_test vspk-dsp)
 vspk_dsp_test(hrtf_test vspk-dsp)
-vspk_dsp_test(ir_builder_test vspk-dsp)
+vspk_dsp_test(ir_builder_test vspk-dsp "${CMAKE_SOURCE_DIR}/dsp/data")
 vspk_dsp_test(sofa_test vspk-sofa)
 
 # Not a test: measures the time of render callbacks (docs/FINDINGS.md).

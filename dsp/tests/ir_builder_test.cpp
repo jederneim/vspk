@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSL-1.0
 //
-// The IR builder with heads whose right answers are known, and with nonsense.
+// The IR builder with heads whose right answers are known, with nonsense, and with the HRTFs in
+// dsp/data.
+//
+//   ir_builder_test DATA_DIRECTORY
 
 #include "ir_builder.h"
 
@@ -28,6 +31,7 @@ using vspk::RoomKind;
 using vspk::Signal;
 
 constexpr double kPi = std::numbers::pi;
+std::string data;
 
 #define CHECK_NEAR(a, b, error)                                                            \
     do {                                                                                   \
@@ -496,9 +500,45 @@ void nonsense() {
     CHECK(built > 20);
 }
 
+void shipped() {
+    for (const char *name : {"KU100", "KEMAR"}) {
+        std::string error;
+        const auto hrtf = vspk::read_hrtf_file(data + "/" + name + ".vhrtf", &error);
+        const auto room = vspk::read_hrtf_file(data + "/" + name + "-room.vhrtf", &error);
+        CHECK(hrtf && room && room->kind == Hrtf::Kind::kRoom);
+        CHECK(hrtf->directions.size() == 314 && room->directions.size() == 8);
+        for (const RoomKind kind : {RoomKind::kNone, RoomKind::kSynthetic, RoomKind::kMeasured}) {
+            RenderSettings s;
+            s.room = kind;
+            const ImpulseResponses r = build(*hrtf, s, 48000, &*room);
+            const auto level = [&r](std::size_t c, std::size_t ear) {
+                return db(vspk::weighted_power(signal(r.h[c][ear]), 48000));
+            };
+            // Left is left and about as loud as right is on the right; the middle is in the middle.
+            for (const std::size_t c : {0u, 4u, 6u}) {
+                CHECK(level(c, 0) > level(c, 1) + 3);
+                CHECK_NEAR(level(c, 0), level(c + 1, 1), 1.5);
+                CHECK_NEAR(level(c, 1), level(c + 1, 0), 2.5);
+            }
+            CHECK_NEAR(level(2, 0), level(2, 1), 1.5);
+            // Bass from everywhere reaches both ears alike. A room cancels single frequencies, not at
+            // both ears equally, so the mean over the band counts there.
+            const auto bass = [&r](std::size_t c, std::size_t ear) {
+                double sum = 0;
+                for (int f = 50; f <= 160; f += 5) sum += power_at(signal(r.h[c][ear]), f, 48000);
+                return db(sum / 23);
+            };
+            for (std::size_t c = 0; c < 8; c++)
+                if (c != 3) CHECK_NEAR(bass(c, 0), bass(c, 1), kind == RoomKind::kNone ? 1 : 2);
+        }
+    }
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    CHECK(argc == 2);
+    data = argv[1];
     tools();
     directions();
     interpolation();
@@ -510,6 +550,7 @@ int main() {
     amount();
     refused();
     nonsense();
+    shipped();
     puts("ok");
     return 0;
 }

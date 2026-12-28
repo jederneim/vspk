@@ -21,4 +21,8 @@ endif()
 add_library(vspk-sofa STATIC src/sofa.cpp)
 target_link_libraries(vspk-sofa PUBLIC vspk-dsp PRIVATE mysofa)
 
+# Made the files in data/. Not part of the product.
+add_executable(vspk-convert-sadie tools/convert_sadie.cpp)
+target_link_libraries(vspk-convert-sadie PRIVATE vspk-dsp)
+
 add_subdirectory(tests)
