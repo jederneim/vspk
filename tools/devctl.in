@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: BSL-1.0
 #
 # vspk development wrapper: the only command that sudo runs without a password on a test
-# machine (docs/TESTING.md 1). tools/devctl-setup.sh fills in the staging directory and installs
-# it. It prevents accidents, not attacks: its user decides what gets installed as root.
+# machine (docs/TESTING.md 1). tools/devctl-setup.sh fills in the staging directory and the
+# user's ID, and installs it. It prevents accidents, not attacks: its user decides what gets installed as root.
 #
 # Increase VERSION with every change; tools/deploy.sh compares it with the installed one.
-VERSION=2
+VERSION=3
 STAGING='@STAGING@'
+# Whose session the daemon runs in.
+USER_ID='@UID@'
 
 # Ignore the caller's environment. (-p already ignores BASH_ENV and inherited functions.)
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -29,6 +31,10 @@ SUPPORT="/Library/Application Support/$BASE"
 REQUIREMENT=$SUPPORT/router.req
 STATE=$SUPPORT/state.plist
 POWER=$SUPPORT/devctl-power.txt
+APP="/Applications/Virtual Speakers.app"
+AGENT_LABEL=$BASE.router
+AGENT=/Library/LaunchAgents/$AGENT_LABEL.plist
+SESSION=gui/$USER_ID
 ARCHS="arm64 x86_64"
 
 # A lost connection or a closed pipe must not stop the work half way: output errors are ignored,
@@ -55,9 +61,12 @@ attempt() {
 
 # ---- Checks on staged code. All of them work on a root-owned copy.
 
+# plist_value FILE KEY
+plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2> /dev/null; }
+
 # plist_is FILE KEY VALUE
 plist_is() {
-    [ "$(/usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null)" = "$3" ] ||
+    [ "$(plist_value "$1" "$2")" = "$3" ] ||
         die "$(basename "$1"): $2 is not $3"
 }
 
@@ -81,6 +90,46 @@ check_code() {
             die "$name ($arch): signed with get-task-allow"
         fi
     done
+}
+
+# only_code BUNDLE FILE...: check_code sees only the main executable, so there must not be any code but
+# these files.
+only_code() {
+    local bundle=$1 entry name known
+    shift
+    while IFS= read -r -d '' entry; do
+        [[ $(file -b "$entry") == *Mach-O* ]] || continue
+        known=
+        for name in "$@"; do [ "$entry" != "$bundle/Contents/MacOS/$name" ] || known=1; done
+        [ -n "$known" ] || die "$(basename "$bundle"): unexpected code: $(basename "$entry")"
+    done < <(find "$bundle" -type f -print0)
+}
+
+# check_job FILE LABEL PROGRAM [ARGUMENT]
+check_job() {
+    local name
+    name=$(basename "$1")
+    plutil -lint -s "$1" || die "$name: not a property list"
+    plist_is "$1" Label "$2"
+    plist_is "$1" ProgramArguments:0 "$3"
+    plist_is "$1" ProgramArguments:1 "${4:-}"
+    plist_is "$1" ProgramArguments:2 ""
+    if plist_value "$1" Program > /dev/null; then die "$name: Program is not allowed"; fi
+}
+
+# Until there is an app, vspk is its main executable, and the bundle has the identifier of vspk.
+check_app() {
+    local app=$1 main
+    plist_is "$app/Contents/Info.plist" CFBundleIdentifier "$BASE.app"
+    main=$(plist_value "$app/Contents/Info.plist" CFBundleExecutable) || main=
+    case $main in
+    vspk) check_code "$app" "$BASE.cli" ;;
+    "Virtual Speakers")
+        check_code "$app" "$BASE.app"
+        check_code "$app/Contents/MacOS/vspk" "$BASE.cli" ;;
+    *) die "$(basename "$app"): CFBundleExecutable is neither vspk nor Virtual Speakers" ;;
+    esac
+    only_code "$app" vspk "$main"
 }
 
 # Prints a requirement that matches exactly the given binaries, in every architecture.
@@ -119,6 +168,34 @@ broker_load() {
         sleep 1
     done
     die "cannot load $JOB"
+}
+
+# The daemon's job, in the user's session.
+agent_loaded() { launchctl print "$SESSION/$AGENT_LABEL" > /dev/null 2>&1; }
+
+agent_unload() {
+    agent_loaded || return 0
+    launchctl bootout "$SESSION/$AGENT_LABEL" 2>/dev/null || true
+    local i
+    # It gets 20 s to end.
+    for i in {1..125}; do
+        agent_loaded || { say "unloaded $AGENT_LABEL"; return 0; }
+        sleep 0.2
+    done
+    die "$AGENT_LABEL does not unload"
+}
+
+agent_load() {
+    if ! launchctl print "$SESSION" > /dev/null 2>&1; then
+        say "nobody is logged in; launchd loads $AGENT_LABEL at the next login"
+        return 0
+    fi
+    local i
+    for i in {1..5}; do
+        if launchctl bootstrap "$SESSION" "$AGENT"; then say "loaded $AGENT_LABEL"; return 0; fi
+        sleep 1
+    done
+    die "cannot load $AGENT"
 }
 
 # On newer systems AirPlayXPCHelper registers with every new coreaudiod, twice as often each time,
@@ -175,8 +252,8 @@ install_all() {
         [ -e "$entry" ] || continue
         name=$(basename "$entry")
         case $name in
-        VirtualSpeakers.driver) [ -d "$entry" ] || die "$name: not a directory" ;;
-        "$LABEL" | "$LABEL.plist" | vspk | vspk-testclient)
+        VirtualSpeakers.driver | "Virtual Speakers.app") [ -d "$entry" ] || die "$name: not a directory" ;;
+        "$LABEL" | "$LABEL.plist" | "$AGENT_LABEL.plist" | vspk-testclient)
             [ -f "$entry" ] || die "$name: not a file" ;;
         *) die "unexpected file in the staging directory: $name" ;;
         esac
@@ -186,36 +263,30 @@ install_all() {
     plist_is "$info" CFBundleIdentifier "$BASE.driver"
     plist_is "$info" CFBundleExecutable VirtualSpeakers
     check_code "$copy/VirtualSpeakers.driver" "$BASE.driver"
-    # check_code sees only the main executable, so there must not be any other code.
-    while IFS= read -r -d '' entry; do
-        [ "$entry" != "$copy/VirtualSpeakers.driver/Contents/MacOS/VirtualSpeakers" ] || continue
-        if [[ $(file -b "$entry") == *Mach-O* ]]; then
-            die "VirtualSpeakers.driver: unexpected code: $(basename "$entry")"
-        fi
-    done < <(find "$copy/VirtualSpeakers.driver" -type f -print0)
+    only_code "$copy/VirtualSpeakers.driver" VirtualSpeakers
     check_code "$copy/$LABEL" "$LABEL"
-    check_code "$copy/vspk" "$BASE.cli"
+    check_app "$copy/Virtual Speakers.app"
     check_code "$copy/vspk-testclient" "$BASE.testclient"
-    plutil -lint -s "$copy/$LABEL.plist" || die "$LABEL.plist: not a property list"
-    plist_is "$copy/$LABEL.plist" Label "$LABEL"
-    plist_is "$copy/$LABEL.plist" ProgramArguments:0 "$BROKER"
-    if /usr/libexec/PlistBuddy -c "Print :Program" "$copy/$LABEL.plist" > /dev/null 2>&1; then
-        die "$LABEL.plist: Program is not allowed"
-    fi
+    check_job "$copy/$LABEL.plist" "$LABEL" "$BROKER"
+    check_job "$copy/$AGENT_LABEL.plist" "$AGENT_LABEL" "$APP/Contents/MacOS/vspk" daemon
     chmod 755 "$copy/$LABEL"
+    # An app of somebody else that happens to have this name.
+    if present "$APP" && ! our_app; then die "$APP is another app"; fi
 
-    requirement_for "$copy/vspk" "$copy/vspk-testclient" > "$TEMP/router.req"
+    local cli="$copy/Virtual Speakers.app/Contents/MacOS/vspk"
+    requirement_for "$cli" "$copy/vspk-testclient" > "$TEMP/router.req"
     chmod 644 "$TEMP/router.req"
-    for name in vspk vspk-testclient; do
-        codesign --verify --all-architectures -R "$TEMP/router.req" "$copy/$name" ||
-            die "$name does not satisfy the generated requirement"
+    for entry in "$cli" "$copy/vspk-testclient"; do
+        codesign --verify --all-architectures -R "$TEMP/router.req" "$entry" ||
+            die "$(basename "$entry") does not satisfy the generated requirement"
     done
     say "checked $STAGING"
 
     # Nothing outside TEMP has changed so far.
     uninterrupted
+    agent_unload
     broker_unload
-    for entry in "$(dirname "$DRIVER")" "$SUPPORT"; do
+    for entry in "$(dirname "$DRIVER")" "$SUPPORT" "$(dirname "$AGENT")"; do
         [ -d "$entry" ] || install -d -o root -g wheel -m 755 "$entry"
     done
     # Audio goes on if the same driver is there already.
@@ -234,9 +305,25 @@ install_all() {
     say "installed $REQUIREMENT"
     mv -f "$copy/$LABEL.plist" "$JOB"
     say "installed $JOB"
+    rm -rf "$APP"
+    mv "$copy/Virtual Speakers.app" "$APP"
+    say "installed $APP"
+    mv -f "$copy/$AGENT_LABEL.plist" "$AGENT"
+    say "installed $AGENT"
     attempt broker_load
-    [ -n "$same_driver" ] || restart_audio
+    [ -n "$same_driver" ] || attempt restart_audio
+    attempt agent_load
     [ $failed = 0 ] || exit 1
+}
+
+# The real thing, not a link to it.
+our_app() {
+    [ ! -L "$APP" ] && [ "$(plist_value "$APP/Contents/Info.plist" CFBundleIdentifier)" = "$BASE.app" ]
+}
+
+remove_app() {
+    present "$APP" || return 0
+    if our_app; then remove "$APP"; else say "keeping $APP, which is another app"; fi
 }
 
 remove() {
@@ -251,6 +338,9 @@ uninstall_all() {
     uninterrupted
     attempt remove "$DRIVER"
     attempt restart_audio
+    attempt agent_unload
+    attempt remove "$AGENT"
+    attempt remove_app
     attempt broker_unload
     attempt remove "$JOB"
     attempt remove "$BROKER"
