@@ -18,7 +18,7 @@ Phase 1 delivers:
 - the router library,
 - the router CLI, mainly for automated tests.
 
-Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M8-M11)**:
+Phase 1 renders with a plain downmix. Phase 2 adds **(planned, M9-M11, except for the daemon)**:
 
 - binaural rendering, so that the channels sound like speakers around the listener (5.9; the signal processing
   exists, but the router does not use it yet),
