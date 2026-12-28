@@ -311,7 +311,10 @@ main() {
     client monitor wait-driver 10
     start_daemon || exit 1
     eventually 5 status_is "daemon.device=null" || { fail "the daemon answers"; exit 1; }
-    [[ ,$only, == *,settings,* ]] || vspk set --device "$output" --hold $HOLD --margin 300
+    if [[ ,$only, != *,settings,* ]]; then
+        vspk set --device "$output" --hold $HOLD --margin 300
+        tone --wait-present 5 || { fail "Virtual Speakers appears"; exit 1; }
+    fi
     for part in ${only//,/ }; do
         "check_$part"
     done
