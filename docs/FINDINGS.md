@@ -720,6 +720,56 @@ in percent of the buffer's duration, mean and 99.9th percentile:
   less. At 96 kHz, 256 take 21 %, 512 take 17 %, 1024 take 19 %.
 - Without realtime scheduling the means are the same, but the 99.9th percentile was up to twice as high (Mac).
 - The tests of `dsp/` pass on macOS 12 on the Mac too, including the sandbox of F-106.
+- Above 96 kHz F-128 replaced the blocks.
+
+**F-128 Missed frames at 176.4 and 192 kHz, and blocks of several sizes above 96 kHz** (M11). On the Mac, with binaural
+rendering in the installed daemon, the output skipped IO cycles at 192 kHz: three single ones in 2 min with buffers of 512 frames, and
+53,841 frames in 1 min with 1024 frames and 4 busy threads, as single cycles or a few together in nearly every second. At 176.4 kHz it was 1640 in 12 s
+under load. With the downmix none were missed at 192 kHz, neither in 2 min nor in 1 min under load. Up to 96 kHz none were either.
+
+Then a daemon that recorded every render callback, each case 3 times for 60 s, in changing order, with one block of 1024
+as until then ("before") and with several ("after"). At 192 kHz a buffer of 512 frames lasts 2667 us, and one of 1024 lasts 5333:
+
+| Buffer | Busy threads | Before: mean, longest (us) | Skipped cycles in the 3 runs | After: mean, longest (us) | Skipped |
+|---|---|---|---|---|---|
+| 512 | 0 | 1074-1122, 2297 | 0, 0, 0 | 379-462, 1211 | 0, 0, 0 |
+| 512 | 4 | 1534-1645, 2720 | 3, 1, 0 | 725-765, 1584 | 0, 0, 0 |
+| 1024 | 0 | 2156-2172, 3219 | 0, 0, 0 | 786-809, 2029 | 0, 0, 0 |
+| 1024 | 4 | 3089-3551, 5293 | 0, 1, 0 | 1367-1905, 3321 | 0, 0, 0 |
+
+- Before every skipped cycle the callback had taken 2528 to 2720 us, or 5293, of processor time: about the whole buffer. Its elapsed time was the same,
+  so it was not held up but computed. The thread had its realtime priority (97) all the time, and the system reported no limit of the
+  processor's speed.
+- So the same work takes up to 2.5 times as long as in the mean without load. The two processors of this Mac run two threads each, which share it, and the
+  clock changes. The screen saver makes it worse; in the benchmark it doubled the time at every rate. Nobody knew whether it had run in the
+  first measurement.
+
+One block size does not suit both ends of the responses: with small blocks the end is expensive, with large ones the start, which is
+applied without FFTs. Above 96 kHz there are now blocks of 256 frames, of 1024 from sample 2048 on, and of 4096 from sample 8192 on. Processor time as in
+F-109, in percent of the buffer's duration, before and after:
+
+| Rate | Mac, mean | Mac, 99.9 % | VM, mean | VM, 99.9 % |
+|---|---|---|---|---|
+| 176.4 kHz | 36.7, 14.7 | 44, 18-19 | 46, 20 | 72-78, 42-47 |
+| 192 kHz | 41.4, 16.4 | 45, 20-21 | 48-49, 21-22 | 79-80, 48-49 |
+
+Not everything is solved. The installed daemon with the new blocks, 35 s per run, buffers of 512 and 1024 frames, 176.4 and 192 kHz (Mac):
+
+| | Runs with missed frames |
+|---|---|
+| Without the screen saver, 0 or 4 busy threads | 0 of 5, besides the 12 of 60 s above |
+| Screen saver, no busy thread | 1 of 4: 1104 frames |
+| Screen saver and 4 busy threads | 7 of 14: 532 to 9888 frames |
+| The same with the downmix, 192 kHz | 0 of 3 |
+| The same at 48 and at 96 kHz | 0 of 1 each |
+
+- Under load the daemon took 23 to 31 % of a processor in 9 runs, with missed frames in 1, and 42 to 48 % in 9 others of the same kind, with
+  missed frames in 6. So the processor was slower then; the system did not say so.
+- Other sizes on the Mac at 192 kHz: 256 and 1024 take 23 %, 256 and 2048 19 %. A first block of 128 saves another 1 to 2 %, but the
+  99.9th percentile rises to 22-47 %.
+- At 96 kHz and below nothing has changed, because the sound was judged there (F-114 to F-117): the output is the same to the bit (both, noise on 8 channels with
+  any callback sizes). For that the memory of both had to be aligned alike: the FFT of Accelerate rounds the last bit differently on
+  arm64 if its data does not start at a multiple of 64 bytes, so the version before did not always give the same bits either.
 
 ## Daemon
 

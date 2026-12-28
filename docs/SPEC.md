@@ -560,9 +560,10 @@ thread. Another room or another HRTF changes the responses, not the realtime cod
 
 **Convolver** (`dsp/src/convolver.h`). With a block of B frames, the first 2B samples of each response are
 applied directly in the time domain, the rest in partitions of B samples with FFTs of 2B (Accelerate), so that
-the convolution adds no latency of its own. B is 256 up to 48 kHz, 512 up to 96 kHz and
-1024 above (F-109). The work for the FFT
-part is spread over the block that follows, so callbacks of the same size do the same work. It accepts any
+the convolution adds no latency of its own. B is 256 up to 48 kHz and 512 up to 96 kHz (F-109). Above, one
+size would take too long: the rest has several stages, with B 256 at first, 1024 from sample 2048 on, and
+4096 from sample 8192 on (F-128). The work of each stage is spread over the
+block that follows, so callbacks of the same size do the same work. It accepts any
 number of frames per call, treats samples that are not numbers as 0, limits input to ±1e6, replaces tiny
 values by 0 (they would slow the processor down), and follows the realtime rules. FFT setups and buffers are
 allocated in `prepare`. Responses belong to one rate; prepared for another, the convolver renders silence.
@@ -789,7 +790,7 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
-| Time of a render callback with binaural processing, test Mac, 512 frames | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz, in the mean; met (F-109). At 192 kHz single callbacks reach 56 % |
+| Time of a render callback with binaural processing, test Mac, 512 frames | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz, in the mean; met: 5 to 17 % (F-109), and 16 % at 192 kHz (F-128) |
 | Latency added by binaural processing | below 1 ms (0.5 ms), and part of the reported latency |
 | Recovery after any event in section 8 | without user action, within 5 s of the cause ending; a sleep ends when the system has woken its drivers (F-85) |
 
