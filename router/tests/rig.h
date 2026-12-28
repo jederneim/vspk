@@ -76,6 +76,7 @@ struct Mode {
     vspk_mode mode = VSPK_MODE_ALWAYS;
     double hold = vspk::kDefaultHoldSeconds;
     std::vector<std::string> apps = {};
+    bool wait = false;  // for the output, and for another router to go away
 };
 
 struct Rig {
@@ -105,6 +106,7 @@ struct Rig {
         options.mode = mode.mode;
         options.hold_seconds = mode.hold;
         options.apps = mode.apps;
+        options.wait = mode.wait;
         options.service = broker.service;
         options.on_event = [this](vspk_event_type type, const std::string &message,
                                   const vspk_status &status) {

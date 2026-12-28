@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
@@ -25,6 +26,10 @@
 
 struct vspk_router {
     vspk::Router router;
+};
+struct vspk_outputs_watch {
+    vspk::CoreAudioSystem system;
+    ~vspk_outputs_watch() { system.watch(nullptr); }
 };
 struct vspk_monitor {
     vspk::Monitor monitor;
@@ -87,6 +92,7 @@ public:
     void prepare(double sample_rate, std::uint32_t max_frames) override {
         if (p_.prepare) p_.prepare(p_.context, sample_rate, max_frames);
     }
+    bool slow_to_prepare() const override { return p_.prepare != nullptr; }
     std::uint32_t latency_frames() const override {
         return p_.latency_frames ? p_.latency_frames(p_.context) : 0;
     }
@@ -114,6 +120,8 @@ const char *vspk_result_string(vspk_result result) {
     case VSPK_ERROR_NO_BROKER: return "no answer from the broker (is Virtual Speakers installed?)";
     case VSPK_ERROR_REFUSED: return "the broker refuses this program";
     case VSPK_ERROR_BUSY: return "another router is running";
+    case VSPK_ERROR_NO_DAEMON: return "no answer from the daemon";
+    case VSPK_ERROR_VERSION: return "the daemon has another version";
     }
     return "unknown error";
 }
@@ -129,6 +137,21 @@ vspk_result vspk_list_outputs(vspk_output_callback callback, void *context) {
         return VSPK_OK;
     });
 }
+
+vspk_result vspk_outputs_watch_begin(void (*changed)(void *), void *context,
+                                     vspk_outputs_watch **out) {
+    if (!out) return VSPK_ERROR_ARGUMENT;
+    *out = nullptr;
+    if (!changed) return VSPK_ERROR_ARGUMENT;
+    return guarded([&] {
+        auto watch = std::make_unique<vspk_outputs_watch>();
+        watch->system.watch([changed, context] { changed(context); });
+        *out = watch.release();
+        return VSPK_OK;
+    });
+}
+
+void vspk_outputs_watch_end(vspk_outputs_watch *watch) { delete watch; }
 
 void vspk_router_config_init(vspk_router_config *config) {
     if (!config) return;
@@ -157,6 +180,7 @@ vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **o
         options.output_uid = c.output_uid;
         options.margin_frames = c.margin_frames;
         options.gain = c.gain;
+        options.wait = c.wait;
         options.service = VSPK_BROKER_SERVICE;
         void *const context = c.context;
         if (const vspk_event_callback on_event = c.on_event)
@@ -218,11 +242,23 @@ vspk_result vspk_router_set_hold(vspk_router *router, double seconds) {
 vspk_result vspk_router_set_processor(vspk_router *router, const vspk_processor *processor) {
     if (!router) return VSPK_ERROR_ARGUMENT;
     return guarded([&] {
-        if (!processor) return router->router.set_processor(nullptr);
         vspk_processor p{};
-        if (!copy_in(processor, &p) || !p.process) return VSPK_ERROR_ARGUMENT;
-        return router->router.set_processor(std::make_unique<CProcessor>(p));
+        if (processor && (!copy_in(processor, &p) || !p.process)) return VSPK_ERROR_ARGUMENT;
+        router->router.set_processor(processor ? std::make_unique<CProcessor>(p) : nullptr);
+        return VSPK_OK;
     });
+}
+
+vspk_result vspk_router_get_levels(vspk_router *router, vspk_levels *levels) {
+    if (!router || !levels || levels->size < sizeof levels->size) return VSPK_ERROR_ARGUMENT;
+    float taken[vspk::kLevels];
+    router->router.take_levels(taken);
+    vspk_levels all{};
+    static_assert(std::size(taken) == std::size(all.input) + std::size(all.output));
+    std::copy(taken, taken + std::size(all.input), all.input);
+    std::copy(taken + std::size(all.input), std::end(taken), all.output);
+    copy_out(all, levels);
+    return VSPK_OK;
 }
 
 vspk_result vspk_router_get_status(vspk_router *router, vspk_status *status) {

@@ -91,6 +91,8 @@ vspk_router_process_test(recovery_test recovery_test.cpp)
 vspk_router_process_test(recovery_test-tsan recovery_test.cpp -fsanitize=thread)
 vspk_router_process_test(modes_test modes_test.cpp)
 vspk_router_process_test(modes_test-tsan modes_test.cpp -fsanitize=thread)
+vspk_router_process_test(change_test change_test.cpp)
+vspk_router_process_test(change_test-tsan change_test.cpp -fsanitize=thread)
 foreach(suffix IN ITEMS "" "-tsan")
   add_test(NAME router.router_test${suffix}
     COMMAND router_test${suffix} "$<TARGET_FILE:test_broker>")
@@ -105,6 +107,10 @@ foreach(suffix IN ITEMS "" "-tsan")
   add_test(NAME router.modes_test${suffix}
     COMMAND modes_test${suffix} "$<TARGET_FILE:test_broker>")
   list(APPEND tests router.modes_test${suffix})
+  # Another processor while the router runs, levels, and waiting at the start.
+  add_test(NAME router.change_test${suffix}
+    COMMAND change_test${suffix} "$<TARGET_FILE:test_broker>")
+  list(APPEND tests router.change_test${suffix})
   set_tests_properties(${tests} PROPERTIES TIMEOUT 180
     ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
 endforeach()

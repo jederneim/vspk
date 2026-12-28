@@ -12,9 +12,13 @@ class Processor {
 public:
     virtual ~Processor() = default;
 
-    // Called before the first process() and whenever the output has been rebuilt, never while
-    // process() runs. May allocate. Forgets earlier input.
+    // Called before the first process(), and again before the next output or rate that it is used for,
+    // never while process() runs. May allocate. Forgets earlier input.
     virtual void prepare(double sample_rate, std::uint32_t max_frames) = 0;
+
+    // Whether prepare() may take longer than the router's control loop can wait. It then runs on
+    // another queue, and the output plays silence meanwhile.
+    virtual bool slow_to_prepare() const { return true; }
 
     // Frames by which the output lags behind the input. Constant after prepare().
     virtual std::uint32_t latency_frames() const = 0;

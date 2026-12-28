@@ -170,6 +170,7 @@ static void test_status_size(vspk_router *router) {
     CHECK(vspk_router_get_status(NULL, &s.status) == VSPK_ERROR_ARGUMENT);
 }
 
+static void changed(void *context) { (void)context; }
 static void process(void *context, const float *in, float *out, uint32_t frames) {
     (void)context, (void)in;
     memset(out, 0, frames * 2 * sizeof *out);
@@ -226,7 +227,22 @@ static void test_router(void) {
     processor.size = offsetof(vspk_processor, process);
     CHECK(vspk_router_set_processor(router, &processor) == VSPK_ERROR_ARGUMENT);
     CHECK(vspk_router_set_processor(router, NULL) == VSPK_OK);
+
+    vspk_levels levels = {.size = sizeof levels, .input = {1}, .output = {1, 1}};
+    CHECK(vspk_router_get_levels(router, &levels) == VSPK_OK && levels.size == sizeof levels);
+    CHECK(levels.input[0] == 0 && levels.output[1] == 0);
+    CHECK(vspk_router_get_levels(NULL, &levels) == VSPK_ERROR_ARGUMENT);
+    CHECK(vspk_router_get_levels(router, NULL) == VSPK_ERROR_ARGUMENT);
+    levels.size = 0;
+    CHECK(vspk_router_get_levels(router, &levels) == VSPK_ERROR_ARGUMENT);
     vspk_router_destroy(router);
+
+    vspk_outputs_watch *watch = NULL;
+    CHECK(vspk_outputs_watch_begin(NULL, NULL, &watch) == VSPK_ERROR_ARGUMENT && !watch);
+    CHECK(vspk_outputs_watch_begin(changed, NULL, NULL) == VSPK_ERROR_ARGUMENT);
+    CHECK(vspk_outputs_watch_begin(changed, NULL, &watch) == VSPK_OK && watch);
+    vspk_outputs_watch_end(watch);
+    vspk_outputs_watch_end(NULL);
 
     // The virtual device cannot play itself, whether it exists or not.
     vspk_router_config_init(&config);

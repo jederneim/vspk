@@ -328,7 +328,7 @@ router plays it.
   control loop: the clock request, the status and the events go on meanwhile. After 5 s
   without an answer the router reports an error, and it goes on when the answer comes.
 - Starting the router fails if the output does not exist at that moment, or cannot be used, in every
-  mode. Only a running router waits for it.
+  mode. Only a running router waits for it, unless the configuration says otherwise (`wait`, 5.7).
 - Offers the rates that the output names, the usual ones within its ranges, and always the current
   one.
 
@@ -427,17 +427,23 @@ counts clipped samples (F-11). A sample that is not a number becomes 0 and count
 The downmix remains in Phase 2 as "no binaural processing", for comparison and for loudspeakers. The binaural
 processor is described in 5.9.
 
-**Changing the processor while the router runs (planned, M8).** The new processor is prepared outside the
+**Changing the processor while the router runs.** The new processor is prepared outside the
 render thread and handed over through an atomic pointer; the render callback fades from the old one to the new
-one within about 20 ms, and the old one is released when no callback can use it any more. If the latency
-differs, the change goes through a rebuilt output instead (5.1), which interrupts the sound. To avoid that,
-the daemon delays the downmix by the latency of the binaural processor. A new rate always goes through a
-rebuilt output, for which the impulse responses have to be computed first: until they are ready the output
-plays silence, and the control loop goes on.
+one within 20 ms, in which both run, and the old one is released when no callback can use it any more. If the
+latency differs, or no callback comes for 2 s, the change goes through a rebuilt output instead (5.1), which
+interrupts the sound. To avoid that, the daemon delays the downmix by the latency of the binaural processor
+(planned, M9). A new rate always goes through a rebuilt output, for which the impulse responses have to be
+computed first: until they are ready the output plays silence, its latency is not published, and the control
+loop goes on.
 
-**Levels (planned, M8).** The render callback measures the peak of each of the 8 input channels and of both
+A processor is prepared on a queue of its own, for a rate, and again before the next output uses it, because
+it must forget what it played. When the output goes off because it is not wanted (5.6), this happens at once,
+so that the next sound need not wait for it. A processor that is prepared for the right rate and has not been
+used is not prepared again.
+
+**Levels.** The render callback measures the peak of each of the 8 input channels and of both
 output channels and leaves them in atomics. Reading them resets them. Without a reader this costs only the
-measurement.
+measurement. The inputs are measured as they come from the ring, before the volume, the outputs as played.
 
 ### 5.6 Operating modes
 
@@ -501,8 +507,8 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
   configuration is published as soon as it plays. If the output is not wanted (5.6), `_start` does
   not start it: it publishes what the output has, and returns in the state `idle`. If `_start` fails the router is stopped. `_stop`
   leaves the virtual device configured, `_destroy` ends all callbacks.
-- `vspk_router_set_output`, `_set_mode` (with the app list) and `_set_hold` work at any time,
-  `_set_processor` only while stopped (planned, M8: at any time, 5.5). While the output cannot run, because the
+- `vspk_router_set_output`, `_set_mode` (with the app list), `_set_hold` and `_set_processor` (5.5) work at
+  any time. `_set_processor` returns when the old processor is not used any more. While the output cannot run, because the
   Mac sleeps or there is no
   broker, `_set_output` only checks that the device exists and is allowed. In idle, `_set_output` publishes the new output's rates and
   latency without starting it. An app list may be empty: `apps` is then the same as `on-demand`. An
@@ -514,9 +520,14 @@ The header `vspk/router.h` is the reference; the module map next to it makes it 
 - `vspk_list_outputs` lists what a router can use, `vspk_unconfigure` hides the virtual device,
   and `vspk_monitor_open`, `_get_status` and `_read` look at the shared memory and at the ring's
   audio without a router's role.
-- Planned, M8: a configuration flag that lets `_start` succeed while the output does not exist (state
-  `missing`) or while another router is attached (a new state, `busy`), and try again by itself;
-  `vspk_router_get_levels`. Without the flag `_start` fails as before.
+- With `wait` in the configuration, `_start` succeeds while the output does not exist (state `missing`) or
+  while another router is attached (state `busy`), and the router goes on by itself when that ends. It looks
+  for the place of the other router after 0.3 s and then every 3 s, because the broker checks the program each
+  time. Any other failure is one with `wait` too.
+- `vspk_router_get_levels` gives the levels (5.5) since the last call and never waits.
+- `vspk_outputs_watch_begin` reports when a device may have come or gone.
+- `vspk/types.h` holds what the client of the daemon (12) has in common with the router. It is a Swift module
+  of its own, `VspkTypes`, so that such a client does not need the router library.
 - Two settings hold for the whole process: the audio system delivers its notifications on a thread
   of its own instead of the main run loop, and sleep is allowed while audio runs (5.6).
 

@@ -17,49 +17,15 @@
 #ifndef VSPK_ROUTER_H
 #define VSPK_ROUTER_H
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#include "vspk/types.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef enum {
-    VSPK_OK = 0,
-    VSPK_ERROR_ARGUMENT,          // a null pointer, a wrong size or a value out of range
-    VSPK_ERROR_STATE,             // not possible while the router runs
-    VSPK_ERROR_UNSUPPORTED,       // not implemented; not returned at present
-    VSPK_ERROR_DEVICE_NOT_FOUND,  // there is no such output now
-    VSPK_ERROR_DEVICE_REFUSED,    // Virtual Speakers or an aggregate containing it, or an output
-                                  // without a rate or whose latency does not fit the ring
-    VSPK_ERROR_OUTPUT,            // the output cannot be opened or started
-    VSPK_ERROR_NO_BROKER,         // the broker is not installed or does not answer
-    VSPK_ERROR_REFUSED,           // the broker refuses this program
-    VSPK_ERROR_BUSY               // another router runs
-} vspk_result;
-
 const char *vspk_result_string(vspk_result result);
 
-// When the output runs (SPEC 5.6).
-typedef enum {
-    VSPK_MODE_ALWAYS = 0,     // while the router runs
-    VSPK_MODE_ON_DEMAND = 1,  // while an app plays to Virtual Speakers, and for the hold time after it.
-                              // The beginning of a sound that starts the output is cut off.
-                              // The default.
-    VSPK_MODE_APPS = 2        // as always while one of the listed apps runs, else as on demand
-} vspk_mode;
-
 // ---- Outputs
-
-typedef struct {
-    const char *uid;
-    const char *name;
-    uint32_t rate;            // nominal, Hz
-    const uint32_t *rates;    // that the output offers
-    size_t rate_count;
-    bool has_input;           // starting it may ask for microphone access (SPEC 5.8)
-} vspk_output;
 
 // The output and what it points to are only valid during the call, which comes on the caller's
 // thread.
@@ -68,54 +34,18 @@ typedef void (*vspk_output_callback)(void *context, const vspk_output *output);
 // Lists the outputs that a router can use.
 vspk_result vspk_list_outputs(vspk_output_callback callback, void *context);
 
+typedef struct vspk_outputs_watch vspk_outputs_watch;
+
+// From now on `changed` is called when a device may have come or gone, one call at a time, on a queue of
+// the library's own. It must not call vspk_outputs_watch_end.
+vspk_result vspk_outputs_watch_begin(void (*changed)(void *context), void *context,
+                                     vspk_outputs_watch **out);
+// When this returns there will be no more calls. Null is allowed.
+void vspk_outputs_watch_end(vspk_outputs_watch *watch);
+
 // ---- Router
 
 typedef struct vspk_router vspk_router;
-
-typedef enum {
-    VSPK_STATE_STOPPED = 0,   // the output is stopped
-    VSPK_STATE_STARTING = 1,  // started, but it does not play yet or not any more
-    VSPK_STATE_RUNNING = 2,
-    VSPK_STATE_MISSING = 3,   // there is no such output; plays again when it returns
-    VSPK_STATE_IDLE = 4       // off, because the mode does not need it now
-} vspk_state;
-
-typedef enum {
-    VSPK_OFFSET_NONE = 0,     // nothing known yet, taken as 0
-    VSPK_OFFSET_SAVED = 1,    // from an earlier run
-    VSPK_OFFSET_MEASURED = 2
-} vspk_offset_source;
-
-// Frames are at sample_rate. Counters only grow and begin at 0 with vspk_router_create.
-typedef struct {
-    size_t size;
-    vspk_state state;
-    vspk_mode mode;
-    bool attached;                     // to the broker
-    bool playing;                      // the virtual device runs IO, and the output plays it
-    double seconds;                    // since vspk_router_start
-    uint32_t sample_rate;              // Hz
-    uint32_t buffer_frames;            // of the output's IO
-    uint32_t target_latency_frames;    // from the virtual device's time to the output's
-    uint32_t reported_latency_frames;  // the target and the latency of processor and output
-    double latency_frames;             // mean over the last second; NaN if not measured
-    double offset_ppm;                 // of the output's clock from its nominal rate
-    double correction_ppm;             // added to it to pull the latency to the target
-    vspk_offset_source offset_source;
-    uint64_t callbacks;                // render callbacks
-    uint64_t start_number;             // identifies the last sound, 0 before the first
-    uint64_t placements;               // how often a sound was placed, again ones included
-    int64_t spare_frames;              // at the start of the last sound; negative = came too late
-    uint64_t late_frames;              // SPEC 3.5
-    uint64_t lost_frames;
-    uint64_t missed_frames;
-    uint64_t skipped_frames;
-    uint64_t clipped_samples;
-    uint64_t output_restarts;          // how often the output was built anew, for any reason
-    uint64_t recording_lost_frames;    // not handed to on_audio, because it was too slow
-    int64_t least_ahead_frames;        // in the last sound: the fewest frames that were written
-                                       // beyond those a callback needed; INT64_MAX = none read yet
-} vspk_status;
 
 typedef enum {
     VSPK_ROUTER_EVENT_STATUS = 0,        // once a second while the router runs
@@ -155,6 +85,9 @@ typedef struct {
     size_t bundle_id_count;
     uint32_t buffer_frames;      // of the output's IO in this process, as far as the output allows it;
                                  // part of the latency twice. 0, the default, leaves it as it is.
+    bool wait;                   // vspk_router_start succeeds while the output does not exist
+                                 // (VSPK_STATE_MISSING) and while another router is attached
+                                 // (VSPK_STATE_BUSY), and the router goes on when that ends
 } vspk_router_config;
 
 #define VSPK_MAX_HOLD_SECONDS 86400
@@ -192,13 +125,15 @@ vspk_result vspk_router_set_mode(vspk_router *router, vspk_mode mode,
 vspk_result vspk_router_set_hold(vspk_router *router, double seconds);
 
 // Renders the 8 channels of the ring (L R C LFE Ls Rs Rls Rrs) to 2. Copied; the context must
-// remain until the router is destroyed or has another processor.
+// remain until the router is destroyed or vspk_router_set_processor has replaced it.
 typedef struct {
     size_t size;
     void *context;
-    // prepare and latency_frames come on the router's own queue and must not call its functions.
-    // prepare: before the first process() and whenever the output has been built anew, never while process()
-    // runs. Forgets earlier input. May be null.
+    // prepare and latency_frames come on a queue of their own and must not call the router's
+    // functions.
+    // prepare: before the first process(), and again before an output or a rate is used after another. Never
+    // while process() runs. May take long: until it returns the output plays silence. Forgets earlier
+    // input. May be null.
     void (*prepare)(void *context, double sample_rate, uint32_t max_frames);
     // How many frames the output lags behind the input; constant after prepare. Null = 0.
     uint32_t (*latency_frames)(void *context);
@@ -207,8 +142,15 @@ typedef struct {
     void (*process)(void *context, const float *in, float *out, uint32_t frames);
 } vspk_processor;
 
-// Only while the router is stopped. Null = the built-in downmix.
+// At any time. Null = the built-in downmix. A running sound fades over within 20 ms, in which both
+// processors run; if the latency differs, the output is built anew instead, which interrupts the sound.
+// Waits until the new one is in use or will be with the next output. When this returns, nothing uses
+// the old one any more.
 vspk_result vspk_router_set_processor(vspk_router *router, const vspk_processor *processor);
+
+// The levels since the last call, 0 while nothing is played. Never waits. levels->size must be set. One
+// thread at a time.
+vspk_result vspk_router_get_levels(vspk_router *router, vspk_levels *levels);
 
 // status->size must be set.
 vspk_result vspk_router_get_status(vspk_router *router, vspk_status *status);

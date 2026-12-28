@@ -32,6 +32,7 @@ namespace vspk {
 //   block there for long (F-79). It sends its result to the control queue and never waits for it.
 // - The public functions wait for the control queue, and start, stop and set_output also until the
 //   audio queue has done its part.
+// - Processors are prepared on the prepare queue, which nothing waits for either (SPEC 5.5).
 // - The render callback uses renderer_ and recording_. The control queue changes them only while no
 //   output runs: in the phases kClosed and kOpening.
 // - Events and recorded audio go out on the events queue, which never waits for the control queue
@@ -47,6 +48,7 @@ public:
         vspk_mode mode = VSPK_MODE_ON_DEMAND;
         double hold_seconds = kDefaultHoldSeconds;
         std::vector<std::string> apps;  // bundle identifiers, for VSPK_MODE_APPS
+        bool wait = false;  // start() succeeds without the output, and while another router is attached
         std::string service;  // of the broker
         std::function<void(vspk_event_type, const std::string &, const vspk_status &)> on_event;
         std::function<void(const float *, std::size_t, std::uint32_t)> on_audio;
@@ -64,9 +66,10 @@ public:
     vspk_result set_output(const std::string &uid);
     void set_mode(vspk_mode mode, std::vector<std::string> apps);
     void set_hold(double seconds);
-    // Null = the downmix. The old one is destroyed when nothing uses it any more.
-    vspk_result set_processor(std::unique_ptr<Processor> processor);
+    // Null = the downmix. When this returns, the old one has been destroyed.
+    void set_processor(std::unique_ptr<Processor> processor);
     vspk_status status();
+    void take_levels(float (&levels)[kLevels]) { renderer_.take_levels(levels); }
 
 private:
     // Render thread
@@ -142,11 +145,24 @@ private:
     void check_stall();
     void check_pace();
 
+    // Control queue: the processor
+    void prepare(const std::shared_ptr<Processor> &processor, std::uint32_t rate,
+                 std::function<void(std::uint32_t)> then);
+    void prepare_processor(std::uint32_t rate);
+    void processor_ready(std::uint32_t latency);
+    void begin_change(std::shared_ptr<Processor> processor, const Waiter &waiter);
+    void next_ready(std::uint32_t latency);
+    void await_change(std::uint64_t number, std::uint64_t since);
+    void install_next();
+    void update_reported();
+    void finish_waiters();
+
     // Control queue: the rest
     void tick();
     void on_broker_event(bool gone);
     vspk_result attach();
     void attach_again();
+    void wait_for_place();
     void check_rate_request();
     void publish_config();
     void notify();
@@ -162,7 +178,6 @@ private:
     void ask_audio(std::function<void()> work, std::function<void()> then);
     // Runs it on the control queue after a while, unless this object has gone.
     void later(double seconds, std::function<void()> work);
-    Processor &processor() { return processor_ ? *processor_ : downmix_; }
 
     // Events queue
     void hand_over_audio();
@@ -176,6 +191,7 @@ private:
     const dispatch_queue_t control_;
     const dispatch_queue_t audio_queue_;
     const dispatch_queue_t events_;
+    const dispatch_queue_t prepare_queue_;
 
     BrokerLink link_;
     dispatch_source_t timer_ = nullptr;  // while running
@@ -183,6 +199,7 @@ private:
     bool closing_ = false;  // being destroyed
     std::uint64_t ticked_at_ = 0;
     std::uint64_t started_at_ = 0;
+    int waited_seconds_ = 0;  // for another router to go away
     double ran_seconds_ = 0;  // how long, once it has stopped
     std::string output_uid_;
 
@@ -237,8 +254,25 @@ private:
     std::shared_ptr<SharedMemory> memory_;  // that the renderer uses
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 
-    Downmix downmix_;
-    std::unique_ptr<Processor> processor_;
+    // The processor. An unused one is prepared anew before it is used again, if possible while the
+    // output is off, so that the next sound need not wait for it.
+    std::shared_ptr<Processor> processor_;  // never null
+    std::uint32_t prepared_for_ = 0;        // a rate: prepared for it, or being prepared; 0 = neither
+    bool processor_used_ = false;           // since then
+    bool ready_ = false;                    // prepared
+    std::uint64_t preparations_ = 0;        // tells them apart
+    std::uint32_t processor_latency_ = 0;   // of the last one that was ready
+    bool finish_when_ready_ = false;        // starting_ and switching_ wait for it only
+
+    // The one that is to replace it while an output is open.
+    std::mutex set_processor_lock_;  // one caller at a time, not used on the control queue
+    std::shared_ptr<Processor> next_processor_;
+    Waiter changing_;
+    std::uint64_t changes_ = 0;    // tells them apart
+    std::uint32_t next_rate_ = 0;  // that it has been prepared for, 0 = not yet
+    std::uint32_t next_latency_ = 0;
+    bool next_used_ = false;       // the renderer has it
+
     ClockControl clock_;
     ClockStatus clock_status_;
     vspk_record_writer config_writer_{};
