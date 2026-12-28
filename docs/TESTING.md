@@ -104,7 +104,7 @@ VSPK_REMOTE_LOAD=4,8
 
 | Layer | Needs | Content |
 |---|---|---|
-| Unit (CTest) | nothing | Ring, time line, estimator, controller, downmix, gain; simulated clocks |
+| Unit (CTest) | nothing; `app.model` a login session | Ring, time line, estimator, controller, downmix, gain; simulated clocks; the app's logic |
 | Broker | `devctl` for the installed one | Policy, state, restart, notifications |
 | Device | `devctl`, audio | Properties, channel order, presence, rates, volume |
 | Router | `devctl`, audio | Starts, latency, change of the processor, recovery, modes |
@@ -294,10 +294,17 @@ On the VM a run of `tests/router-live.sh` sometimes fails because of missed fram
 machine has paused (F-86). Look for "overload" in the system log at that time. If it is not there, the
 machine is not the cause.
 
-Phase 2 adds (planned):
+The app has two kinds of tests, neither of which needs a daemon, and a visit on both machines (section 3.1):
 
-- M10: the app against a stand-in for the daemon, that it contains every file of `LICENSES/`, and a visit of
-  the app on both machines (section 3.1).
+- `app.model` tests the logic against a stand-in for the daemon (`app/fake`): refused, late and overtaken answers, a
+  daemon that goes and comes back, names of imported files, meters, the values from and to C; and the arrow keys and
+  buttons in the real window, which is never shown. It also looks for every message that the app translates in
+  the sources of router and daemon, and for a name for every file in `LICENSES/`.
+- `app.bundle` compares the licenses in the bundle with `LICENSES/`, and checks icon, name and code in it.
+
+`build/app/Virtual Speakers Demo.app` is the app with that stand-in, to look at. It needs no installation and plays
+nothing. Its menu Demo goes through the states, also those that are hard to produce. The options are at the top
+of `app/demo/main.swift`; `--accessibility` prints what VoiceOver gets.
 
 What each machine can show:
 

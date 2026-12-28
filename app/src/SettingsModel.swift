@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: BSL-1.0
+import Combine
+import Foundation
+import VspkControl
+
+/// What the main window shows and does, without the window. A change is shown at once and sent to the
+/// daemon. If that refuses it, what the daemon has is shown again, together with the reason.
+@MainActor
+final class SettingsModel: ObservableObject {
+    enum Phase: Equatable {
+        case connecting
+        case connected
+        case failed(Connection)
+    }
+
+    /// The tabs of the window. Each can have a message of its own.
+    enum Section: CaseIterable { case output, rendering, mode }
+
+    struct Delays {
+        // A daemon that crashed is back within a second; that is not worth a message.
+        var beforeFailure = 2.0
+        // The daemon's new state follows its answer. This is only for a state that never comes.
+        var beforeForgetting = 2.0
+        // While a slider moves.
+        var beforeRoom = 0.15
+        var beforeSlow = 1.0
+    }
+
+    struct OutputRow: Equatable, Identifiable {
+        var id: String { uid }
+        var uid: String
+        var name: String
+        var rate: UInt32
+        var connected: Bool
+    }
+
+    struct HRTFRow: Equatable, Identifiable {
+        var id: String  // the value of the setting
+        var title: String
+        var removable: Bool
+    }
+
+    private struct Pending {
+        var setting: Setting
+        var number: Int
+        var accepted = false
+    }
+
+    @Published var tab = Section.output
+    @Published private(set) var phase = Phase.connecting
+    @Published private(set) var state: ServiceState?
+    @Published private(set) var outputs: [Output]?
+    @Published private(set) var messages: [Section: String] = [:]
+    @Published private(set) var importing = false
+    /// Changes that the daemon has not answered for a while.
+    @Published private(set) var slow: Set<Section> = []
+    @Published private var pending: [Setting.Kind: Pending] = [:]
+
+    let levels = LevelsModel()
+    /// Reads a text out, for people who do not see it appear.
+    var announce: (String) -> Void = { _ in }
+
+    private let control: Control
+    private let delays: Delays
+    private var queue: [Setting.Kind] = []
+    private var sending = false
+    private var count = 0
+    private var connection: Connection?
+    private var failure: Task<Void, Never>?
+    private var roomTask: Task<Void, Never>?
+
+    init(control: Control, delays: Delays = Delays()) {
+        self.control = control
+        self.delays = delays
+    }
+
+    func start() {
+        failAfterDelay(.noService)
+        control.open { [weak self] event in self?.receive(event) }
+    }
+
+    /// The daemon measures levels only while somebody looks.
+    func setVisible(_ visible: Bool) {
+        control.wantLevels(visible)
+        if !visible { levels.reset() }
+    }
+
+    // ---- What is shown
+
+    /// The daemon's settings with the changes that are under way.
+    var settings: Settings {
+        var shown = state?.settings ?? Settings()
+        for change in pending.values { change.setting.apply(to: &shown) }
+        return shown
+    }
+
+    var outputRows: [OutputRow] {
+        var rows = (outputs ?? []).map {
+            OutputRow(uid: $0.uid, name: $0.name, rate: $0.rate, connected: true)
+        }
+        // What the daemon has, and not a change under way: only that has a name.
+        if let saved = state?.settings, let uid = saved.output, !rows.contains(where: { $0.uid == uid }) {
+            // Without a list nobody knows whether it is there.
+            rows.append(OutputRow(uid: uid, name: saved.outputName.flatMap { $0.isEmpty ? nil : $0 } ?? uid,
+                                  rate: 0, connected: outputs == nil))
+        }
+        return rows
+    }
+
+    var hrtfRows: [HRTFRow] {
+        let all = state?.hrtfs ?? []
+        let shipped = all.first { $0.shipped }
+        var rows = [HRTFRow(id: "", title: shipped.map { "\($0.name) (included)" } ?? "Included",
+                            removable: false)]
+        rows += all.filter { $0 != shipped }.map {
+            HRTFRow(id: $0.name, title: $0.name, removable: !$0.shipped)
+        }
+        if !rows.contains(where: { $0.id == selectedHRTF }) {
+            rows.append(HRTFRow(id: selectedHRTF, title: "\(selectedHRTF) (missing)", removable: false))
+        }
+        return rows
+    }
+
+    /// The shipped one can be set by its name too.
+    var selectedHRTF: String {
+        let name = settings.hrtf
+        return state?.hrtfs.first { $0.shipped }?.name == name ? "" : name
+    }
+
+    /// Set when something else plays than was chosen, although a router is there to play.
+    var otherRenderingUsed: Rendering? {
+        guard let state = state, state.router != nil, pending[.rendering] == nil,
+              state.renderingUsed != state.settings.rendering else { return nil }
+        return state.renderingUsed
+    }
+
+    // ---- What the user does
+
+    func choose(output uid: String?) { change(.output(uid)) }
+    func choose(mode: Mode) { change(.mode(mode)) }
+    func choose(rendering: Rendering) { change(.rendering(rendering)) }
+    func choose(hrtf name: String) { change(.hrtf(name)) }
+
+    func add(apps ids: [String]) {
+        var apps = settings.apps
+        for id in ids where !apps.contains(id) { apps.append(id) }
+        change(.apps(apps))
+    }
+
+    func remove(app id: String) { change(.apps(settings.apps.filter { $0 != id })) }
+
+    /// False if the text is not a hold time. Then the old one stays.
+    @discardableResult
+    func setHold(_ text: String) -> Bool {
+        guard let seconds = HoldTime.parse(text) else {
+            show("Enter a number of seconds from 0 to 86400 (one day).", in: .mode)
+            return false
+        }
+        change(.hold(seconds))
+        return true
+    }
+
+    /// Shown at once, sent when the slider rests for a moment: the daemon computes something for each.
+    func setRoom(_ amount: Double) {
+        let setting = Setting.room(min(max(amount, 0), 1))
+        guard !setting.isIn(settings) else { return }
+        let number = note(setting)
+        roomTask?.cancel()
+        roomTask = Task { [weak self, delays] in
+            await pause(delays.beforeRoom)
+            guard !Task.isCancelled else { return }
+            self?.send(setting, number)
+        }
+    }
+
+    func importHRTF(from file: URL) async {
+        guard !importing else { return }
+        messages[.rendering] = nil
+        importing = true
+        defer { importing = false }
+        let name = HRTFName.make(from: file.lastPathComponent, taken: state?.hrtfs.map(\.name) ?? [])
+        if let refusal = await control.importHRTF(name: name, from: file) {
+            return show("“\(file.lastPathComponent)” was not imported. \(Texts.refusal(refusal))",
+                        in: .rendering)
+        }
+        // Whoever imports one wants to hear it.
+        change(.hrtf(name))
+    }
+
+    func removeHRTF(_ name: String) async {
+        messages[.rendering] = nil
+        // The daemon should not be left with a choice that is gone.
+        if selectedHRTF == name, let refusal = await control.set(.hrtf("")) {
+            return show(Texts.refusal(refusal), in: .rendering)
+        }
+        if let refusal = await control.deleteHRTF(name: name) {
+            show("“\(name)” was not removed. \(Texts.refusal(refusal))", in: .rendering)
+        }
+    }
+
+    func show(_ message: String, in section: Section) {
+        messages[section] = message
+        announce(message)
+    }
+
+    func dismissMessage(in section: Section) { messages[section] = nil }
+
+    // ---- Changes. One is sent at a time; of several for one setting only the last.
+
+    private func change(_ setting: Setting) {
+        guard !setting.isIn(settings) else { return }
+        send(setting, note(setting))
+    }
+
+    private func note(_ setting: Setting) -> Int {
+        messages[setting.kind.section] = nil
+        count += 1
+        pending[setting.kind] = Pending(setting: setting, number: count)
+        return count
+    }
+
+    private func send(_ setting: Setting, _ number: Int) {
+        guard pending[setting.kind]?.number == number else { return }
+        if !queue.contains(setting.kind) { queue.append(setting.kind) }
+        sendNext()
+    }
+
+    private func sendNext() {
+        guard !sending, !queue.isEmpty else { return }
+        guard let next = pending[queue.removeFirst()] else { return sendNext() }
+        sending = true
+        let section = next.setting.kind.section
+        let slowly = Task { [weak self, delays] in
+            await pause(delays.beforeSlow)
+            if !Task.isCancelled { self?.slow.insert(section) }
+        }
+        Task {
+            let refusal = await control.set(next.setting)
+            slowly.cancel()
+            slow.remove(section)
+            sending = false
+            answered(next, refusal)
+            sendNext()
+        }
+    }
+
+    private func answered(_ sent: Pending, _ refusal: Refusal?) {
+        let kind = sent.setting.kind
+        // Otherwise the user has chosen something else meanwhile, and that is what counts.
+        guard pending[kind]?.number == sent.number else { return }
+        if let refusal = refusal {
+            pending[kind] = nil
+            return show(Texts.refusal(refusal), in: kind.section)
+        }
+        pending[kind]?.accepted = true
+        forgetArrived()
+        Task { [weak self, delays] in
+            await pause(delays.beforeForgetting)
+            guard let self = self, self.pending[kind]?.number == sent.number else { return }
+            self.pending[kind] = nil
+        }
+    }
+
+    /// A state that was on its way before the change must not make the control jump back and forth. So a
+    /// change is kept until the daemon's state has it.
+    private func forgetArrived() {
+        guard let settings = state?.settings else { return }
+        let arrived = pending.filter { $0.value.accepted && $0.value.setting.isIn(settings) }
+        for kind in arrived.keys { pending[kind] = nil }
+    }
+
+    // ---- What the daemon says
+
+    private func receive(_ event: ControlEvent) {
+        switch event {
+        case .connection(let new):
+            connection = new
+            if new == .connected {
+                failure?.cancel()
+                failure = nil
+                if state != nil { phase = .connected }
+            } else {
+                levels.reset()
+                if case .failed = phase { phase = .failed(new) } else { failAfterDelay(new) }
+            }
+        case .state(let new):
+            if new != state { state = new }
+            forgetArrived()
+            if connection == .connected, phase != .connected { phase = .connected }
+        case .outputs(let new):
+            if new != outputs { outputs = new }
+        case .levels(let new):
+            levels.receive(new)
+        }
+    }
+
+    private func failAfterDelay(_ why: Connection) {
+        failure?.cancel()
+        failure = Task { [weak self, delays] in
+            await pause(delays.beforeFailure)
+            guard !Task.isCancelled, let self = self else { return }
+            self.phase = .failed(why)
+            self.state = nil
+            self.outputs = nil
+        }
+    }
+}
+
+private func pause(_ seconds: Double) async {
+    try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+}
+
+extension Setting.Kind {
+    var section: SettingsModel.Section {
+        switch self {
+        case .output: return .output
+        case .mode, .apps, .hold: return .mode
+        case .rendering, .hrtf, .room: return .rendering
+        }
+    }
+}
+
+/// The hold time as text.
+enum HoldTime {
+    static func parse(_ text: String, locale: Locale = .current) -> Double? {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard let seconds = formatter.number(from: trimmed)?.doubleValue ?? Double(trimmed),
+              seconds >= 0, seconds <= 86400 else { return nil }
+        return seconds
+    }
+
+    static func text(_ seconds: Double, locale: Locale = .current) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.maximumFractionDigits = 3
+        return formatter.string(from: NSNumber(value: seconds)) ?? "\(seconds)"
+    }
+}
+
+/// Names for imported HRTFs, as the daemon accepts them: at most 128 bytes, no path, and not one that differs
+/// from another only in case. One of the same name would replace that one.
+enum HRTFName {
+    static let maxBytes = 128
+
+    static func make(from fileName: String, taken: [String]) -> String {
+        var base = (fileName as NSString).deletingPathExtension
+        base = String(base.map { c in
+            c == "/" || c == ":" || c.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+                ? "-" : c
+        })
+        while base.hasPrefix(".") { base.removeFirst() }
+        if base.isEmpty { base = "HRTF" }
+        var name = cut(base, to: maxBytes)
+        var number = 2
+        while taken.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+            let suffix = " \(number)"
+            name = cut(base, to: maxBytes - suffix.utf8.count) + suffix
+            number += 1
+        }
+        return name
+    }
+
+    private static func cut(_ text: String, to bytes: Int) -> String {
+        var short = text
+        while short.utf8.count > bytes { short.removeLast() }
+        return short
+    }
+}

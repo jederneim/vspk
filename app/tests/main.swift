@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: BSL-1.0
+//
+// Tests the app without its windows, against a stand-in for the daemon.
+//
+//   app_test SOURCE_DIR
+import AppKit
+import SwiftUI
+import VspkControl
+
+nonisolated(unsafe) var failures = 0
+
+func check(_ condition: Bool, _ what: String = "", line: Int = #line) {
+    if !condition {
+        print("FAIL line \(line) \(what)")
+        failures += 1
+    }
+}
+func equal<T: Equatable>(_ a: T, _ b: T, line: Int = #line) {
+    check(a == b, "\(a) is not \(b)", line: line)
+}
+
+let ear = HRTF(name: "Mine", shipped: false)
+
+@MainActor
+struct Fixture {
+    let control = FakeControl()
+    let model: SettingsModel
+
+    init(output: String? = "A", start: Bool = true) {
+        control.outputs = [Output(uid: "A", name: "First", rate: 48000),
+                           Output(uid: "B", name: "Second", rate: 44100)]
+        control.state.settings.output = output
+        control.state.settings.outputName = output.map { _ in "First" }
+        control.state.hrtfs = [HRTF(name: "KU100", shipped: true), ear]
+        model = SettingsModel(control: control, delays: SettingsModel.Delays(
+            beforeFailure: 0.1, beforeForgetting: 0.2, beforeRoom: 0.05, beforeSlow: 0.05))
+        if start { model.start() }
+    }
+    static func connected(output: String? = "A") async -> Fixture {
+        let f = Fixture(output: output)
+        await until { f.model.phase == .connected && f.model.outputs != nil }
+        return f
+    }
+}
+
+func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+
+@MainActor
+func until(line: Int = #line, _ condition: () -> Bool) async {
+    for _ in 0..<200 {
+        if condition() { return }
+        await wait(0.01)
+    }
+    check(false, "did not happen", line: line)
+}
+
+@MainActor
+func connecting() async {
+    let f = Fixture(start: false)
+    f.control.connection = .noService
+    f.model.start()
+    equal(f.model.phase, .connecting)
+    await until { f.model.phase == .failed(.noService) }
+    f.control.connection = .otherVersion
+    f.control.connect()
+    await until { f.model.phase == .failed(.otherVersion) }
+    f.control.connection = .connected
+    f.control.connect()
+    await until { f.model.phase == .connected }
+    equal(f.model.settings.output, "A")
+
+    // A daemon that is back at once is not worth a message; what is shown stays.
+    f.control.send(.connection(.noService))
+    await wait(0.03)
+    equal(f.model.phase, .connected)
+    f.control.connect()
+    await wait(0.2)
+    equal(f.model.phase, .connected)
+    // One that stays away is.
+    f.control.connection = .noService
+    f.control.connect()
+    await until { f.model.phase == .failed(.noService) }
+    check(f.model.state == nil && f.model.outputs == nil)
+}
+
+@MainActor
+func changes() async {
+    let f = await Fixture.connected()
+    f.control.delay = 0.05
+    f.model.choose(output: "B")
+    equal(f.model.settings.output, "B")  // at once
+    await until { f.control.state.settings.output == "B" }
+    await until { f.model.state?.settings.outputName == "Second" }
+    f.model.choose(output: "B")          // is so already
+    f.model.choose(mode: .always)
+    f.model.choose(rendering: .downmix)
+    check(f.model.setHold(" 2.5 "))
+    f.model.add(apps: ["x", "y", "x"])
+    f.model.remove(app: "x")
+    await until { f.control.state.settings.apps == ["y"] }
+    equal(f.control.changes, [.output("B"), .mode(.always), .rendering(.downmix), .hold(2.5), .apps(["y"])])
+    equal(f.model.settings, f.control.state.settings)
+    f.model.choose(output: nil)
+    await until { f.model.state?.router == nil && f.model.settings.output == nil }
+    equal(f.model.messages, [:])
+
+    // What others change, for instance with vspk set.
+    f.control.state.settings.mode = .apps
+    f.control.sendState()
+    equal(f.model.settings.mode, .apps)
+}
+
+@MainActor
+func refusals() async {
+    let f = await Fixture.connected()
+    var spoken: [String] = []
+    f.model.announce = { spoken.append($0) }
+    f.control.delay = 0.03
+    f.control.refusal = Refusal(result: VSPK_ERROR_OUTPUT, why: "the output device cannot be started")
+    f.model.choose(output: "B")
+    equal(f.model.settings.output, "B")
+    await until { f.model.messages[.output] != nil }
+    equal(f.model.settings.output, "A")
+    check(f.model.messages[.output]!.hasPrefix("The output could not be started."))
+    equal(spoken, [f.model.messages[.output]!])
+    equal(f.model.messages[.mode], nil)
+
+    // One that has gone meanwhile
+    f.control.refusal = nil
+    f.model.choose(output: "gone")
+    equal(f.model.messages[.output], nil)
+    await until { f.model.messages[.output] == "The output is not connected any more." }
+    equal(f.model.settings.output, "A")
+
+    // A refusal of what the user has replaced meanwhile says nothing.
+    f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
+    f.model.choose(mode: .always)
+    await wait(0.01)
+    f.control.refusal = nil
+    f.model.choose(mode: .apps)
+    await until { f.control.state.settings.mode == .apps }
+    equal(f.model.settings.mode, .apps)
+    equal(f.model.messages[.mode], nil)
+
+    // Not a hold time: nothing is sent.
+    let before = f.control.changes.count
+    for text in ["", "abc", "-1", "86401", "nan", "1 2"] { check(!f.model.setHold(text), text) }
+    check(f.model.messages[.mode] != nil)
+    equal(f.control.changes.count, before)
+    f.model.dismissMessage(in: .mode)
+    equal(f.model.messages[.mode], nil)
+
+    f.control.connection = .noService
+    f.model.choose(rendering: .downmix)
+    await until { f.model.messages[.rendering] == "The background service did not answer. Try again." }
+    equal(f.model.settings.rendering, .binaural)
+}
+
+/// A state from before a change may come after the answer. The control must not jump back for it.
+@MainActor
+func lateStates() async {
+    let f = await Fixture.connected()
+    f.control.holdsState = true
+    f.model.choose(mode: .always)
+    await until { f.control.state.settings.mode == .always }
+    var old = f.control.state
+    old.settings.mode = .onDemand
+    old.error = "something"
+    f.control.send(.state(old))
+    equal(f.model.settings.mode, .always)
+    f.control.sendState()
+    equal(f.model.settings.mode, .always)
+    // From here on others can change it again.
+    old.error = nil
+    f.control.send(.state(old))
+    equal(f.model.settings.mode, .onDemand)
+
+    // And if the state never comes, the daemon is right in the end.
+    f.model.choose(mode: .apps)
+    await wait(0.1)
+    equal(f.model.settings.mode, .apps)
+    await until { f.model.settings.mode == .onDemand }
+}
+
+@MainActor
+func slider() async {
+    let f = await Fixture.connected()
+    f.control.delay = 0.08
+    for i in 1...20 {
+        f.model.setRoom(Double(i) / 20)
+        equal(f.model.settings.room, Double(i) / 20)
+        await wait(0.005)
+    }
+    await until { f.control.state.settings.room == 1 }
+    check(f.control.changes.count <= 4, "\(f.control.changes.count) changes for one movement")
+    f.model.setRoom(7)
+    await wait(0.1)
+    equal(f.control.state.settings.room, 1)
+
+    // Slow answers are shown.
+    f.control.delay = 0.2
+    f.model.setRoom(0.25)
+    await until { f.model.slow == [.rendering] }
+    await until { f.model.slow == [] }
+    equal(f.control.state.settings.room, 0.25)
+}
+
+@MainActor
+func outputs() async {
+    let f = await Fixture.connected()
+    equal(f.model.outputRows.map(\.name), ["First", "Second"])
+    f.control.send(.outputs([Output(uid: "B", name: "Second", rate: 44100)]))
+    equal(f.model.outputRows.map(\.uid), ["B", "A"])
+    equal(f.model.outputRows.map(\.connected), [true, false])
+    equal(f.model.outputRows[1].name, "First")  // the name from when it was chosen
+    f.control.state.settings.outputName = nil
+    f.control.sendState()
+    equal(f.model.outputRows[1].name, "A")
+    // It leaves the list when another one is chosen.
+    f.model.choose(output: "B")
+    await until { f.model.outputRows.map(\.uid) == ["B"] }
+}
+
+@MainActor
+func hrtfs() async {
+    let f = await Fixture.connected()
+    equal(f.model.hrtfRows.map(\.title), ["KU100 (included)", "Mine"])
+    equal(f.model.hrtfRows.map(\.removable), [false, true])
+    f.control.state.settings.hrtf = "KU100"
+    f.control.sendState()
+    equal(f.model.selectedHRTF, "")
+
+    await f.model.importHRTF(from: URL(fileURLWithPath: "/x/Mine.sofa"))
+    equal(f.control.imported, ["Mine 2"])
+    await until { f.control.state.settings.hrtf == "Mine 2" }
+    equal(f.model.selectedHRTF, "Mine 2")
+    await f.model.removeHRTF("Mine 2")
+    equal(f.control.deleted, ["Mine 2"])
+    equal(f.control.state.settings.hrtf, "")
+    await f.model.removeHRTF("Mine")
+    equal(f.model.hrtfRows.count, 1)
+    await f.model.removeHRTF("Mine")
+    equal(f.model.messages[.rendering], "“Mine” was not removed. This HRTF is not there any more.")
+
+    // The answer of a daemon that has no import yet, and no list
+    f.control.state.hrtfs = []
+    f.control.sendState()
+    equal(f.model.hrtfRows.map(\.title), ["Included"])
+    f.control.importRefusal = Refusal(result: VSPK_ERROR_ARGUMENT, why: "there are too many HRTFs")
+    await f.model.importHRTF(from: URL(fileURLWithPath: "/x/a.sofa"))
+    equal(f.model.messages[.rendering], "“a.sofa” was not imported. There are too many HRTFs. Remove one first.")
+    check(!f.model.importing)
+    // One that is chosen but gone
+    f.control.state.settings.hrtf = "lost"
+    f.control.sendState()
+    equal(f.model.hrtfRows.last?.title, "lost (missing)")
+
+    // Something else plays than was chosen.
+    f.control.state.renderingUsed = .downmix
+    f.control.state.router = RouterStatus(state: .idle, attached: true, playing: false, rate: 48000,
+                                          latencyFrames: 1)
+    f.control.sendState()
+    equal(f.model.otherRenderingUsed, .downmix)
+    f.control.state.router = nil
+    f.control.sendState()
+    equal(f.model.otherRenderingUsed, nil)
+
+    equal(HRTFName.make(from: "a/b:c.sofa", taken: []), "a-b-c")
+    equal(HRTFName.make(from: "...", taken: []), "HRTF")
+    equal(HRTFName.make(from: ".x\u{7}y.sofa", taken: []), "x-y")
+    equal(HRTFName.make(from: "a.sofa", taken: ["a", "a 2"]), "a 3")
+    equal(HRTFName.make(from: "ku100.sofa", taken: ["KU100"]), "ku100 2")
+    let long = String(repeating: "耳", count: 60) + ".sofa"
+    let name = HRTFName.make(from: long, taken: [])
+    equal(name.utf8.count, 126)
+    check(HRTFName.make(from: long, taken: [name]).utf8.count <= 128)
+}
+
+@MainActor
+func meters() async {
+    let levels = LevelsModel()
+    equal(LevelsModel.decibels(1), 0)
+    equal(LevelsModel.decibels(0), -60)
+    equal(LevelsModel.decibels(.nan), -60)
+    check(abs(LevelsModel.decibels(2) - 6.02) < 0.01)
+    levels.receive([1, 0.1], at: 100)
+    equal(levels.shown.map { $0.rounded() }, [0, -20, -60, -60, -60, -60, -60, -60])
+    levels.receive([0, 0, 0, 0, 0, 0, 0, 0], at: 100)
+    levels.step(at: 100.25)
+    equal(levels.shown[0].rounded(), -10)  // falls slowly
+    levels.receive([1], at: 100.3)
+    levels.step(at: 100.3)
+    equal(levels.shown[0], 0)              // rises at once
+    levels.step(at: 100.7)
+    equal(levels.shown[0], 0)              // a steady sound stays
+    levels.step(at: 101)                   // no news any more
+    check(levels.shown[0] < 0)
+    levels.step(at: 110)
+    check(levels.isAtRest)
+    levels.receive([1], at: 200)
+    levels.reset()
+    check(levels.isAtRest)
+
+    let f = await Fixture.connected()
+    f.model.setVisible(true)
+    check(f.control.levelsWanted)
+    f.control.send(.levels([1]))
+    equal(f.model.levels.shown[0], 0)
+    f.model.setVisible(false)
+    check(!f.control.levelsWanted && f.model.levels.isAtRest)
+}
+
+/// The real window, never shown: every choice is there, has a label, and the arrow keys go through a group.
+@MainActor
+func keyboard() async {
+    _ = NSApplication.shared
+    let f = await Fixture.connected()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
+                          backing: .buffered, defer: true)
+    let view = NSHostingView(rootView: MainView(model: f.model))
+    window.contentView = view
+    func radios(_ view: NSView) -> [NSButton] {
+        if let button = view as? NSButton, button.cell?.accessibilityRole() == .radioButton { return [button] }
+        return view.subviews.flatMap(radios)
+    }
+    func named(_ name: String) -> NSButton? {
+        radios(view).first { $0.accessibilityLabel()?.hasPrefix(name) == true }
+    }
+    func press(_ key: NSEvent.SpecialKey, on button: NSButton?) {
+        let text = String(Character(key.unicodeScalar))
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+                                     timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                     charactersIgnoringModifiers: text, isARepeat: false,
+                                     keyCode: key == .downArrow ? 125 : 126)
+        button?.keyDown(with: event!)
+    }
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 3 }
+    equal(named("First")?.state, .on)
+    press(.downArrow, on: named("First"))
+    await until { f.control.state.settings.output == "B" && named("Second")?.state == .on }
+    equal(named("First")?.state, .off)
+    press(.upArrow, on: named("Second"))
+    await until { f.control.state.settings.output == "A" }
+    press(.upArrow, on: named("First"))   // nothing before it
+    f.model.tab = .mode
+    await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
+    equal(radios(view).count, 3)
+
+    // What was typed counts, also if the tab is left without return.
+    func field(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        return view.subviews.lazy.compactMap(field).first
+    }
+    window.makeFirstResponder(field(view))
+    (field(view)?.currentEditor() as? NSTextView)?.insertText("25", replacementRange: NSRange(location: 0, length: 2))
+    await wait(0.05)
+    f.model.tab = .rendering
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 2 }
+    await until { f.control.state.settings.hold == 25 }
+
+    f.model.tab = .mode
+    await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
+    press(.downArrow, on: named("On demand"))
+    await until { f.control.state.settings.mode == .always }
+    equal(f.control.state.settings.output, "A")
+    f.model.tab = .output
+    await until { view.layoutSubtreeIfNeeded(); return named("Second") != nil }
+
+    // A click that is refused does not leave two buttons on.
+    f.control.refusal = Refusal(result: VSPK_ERROR_OUTPUT)
+    named("Second")?.performClick(nil)
+    await until { f.model.messages[.output] != nil && named("Second")?.state == .off }
+    equal(named("First")?.state, .on)
+}
+
+/// Command-1 to 3, as the menu gets them.
+@MainActor
+func shortcuts() {
+    let delegate = AppDelegate(control: FakeControl())
+    let menu = delegate.makeMenu()
+    for (key, tab) in [("2", SettingsModel.Section.rendering), ("3", .mode), ("1", .output)] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                     windowNumber: 0, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)
+        check(menu.performKeyEquivalent(with: event!), "Command-\(key) does nothing")
+        equal(delegate.model.tab, tab)
+    }
+}
+
+func texts() {
+    var state = ServiceState()
+    equal(Texts.status(state).title, "No output chosen")
+    state.settings.output = "A"
+    state.settings.outputName = "First"
+    equal(Texts.status(state).title, "Not running")
+    state.error = "another router is running"
+    equal(Texts.status(state).detail,
+          "Another user or program plays Virtual Speakers now. This is tried again every few seconds.")
+    var router = RouterStatus(state: .running, attached: true, playing: true, rate: 44100, latencyFrames: 1323)
+    func title() -> String { state.router = router; return Texts.status(state).title }
+    equal(title(), "Playing")
+    router.playing = false
+    equal(title(), "Ready")
+    for (value, text) in [(RouterState.idle, "Ready"), (.missing, "Output not connected"),
+                          (.busy, "In use elsewhere"), (.starting, "Starting"), (.stopped, "Stopped")] {
+        router.state = value
+        equal(title(), text)
+    }
+    router.state = .running
+    router.attached = false
+    equal(title(), "Connecting to the audio driver")
+    equal(Texts.rate(44100), "44.1 kHz")
+    equal(Texts.rate(192000), "192 kHz")
+    equal(Texts.rate(11025), "11.025 kHz")
+    equal(Texts.latency(router), "30 ms")
+
+    equal(Texts.error("the output refuses 96000 Hz"), "The output refuses 96000 Hz.")
+    equal(Texts.error("the settings could not be read; the defaults are used. The file is now /a/b"),
+          "The saved settings could not be read, so everything is back to the defaults. The file is now /a/b.")
+    equal(Texts.error(""), "")
+    for code in 1...20 { check(Texts.refusal(Refusal(result: vspk_result(UInt32(code)))).hasSuffix(".")) }
+    // The daemon's texts may change, and nobody would notice here.
+    let source = URL(fileURLWithPath: CommandLine.arguments[1])
+    var code = ""
+    for folder in ["router/src", "daemon/src", "control/src", "dsp/src"] {
+        let directory = source.appendingPathComponent(folder)
+        for file in try! FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            code += (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        }
+    }
+    for message in Texts.plain.keys { check(code.contains("\"\(message)"), "nobody says: \(message)") }
+
+    let german = Locale(identifier: "de_DE"), english = Locale(identifier: "en_US")
+    equal(HoldTime.parse("2,5", locale: german), 2.5)
+    equal(HoldTime.parse("0", locale: english), 0)
+    equal(HoldTime.text(86400, locale: english), "86400")
+    equal(HoldTime.text(0.25, locale: german), "0,25")
+}
+
+func licenses() {
+    let source = URL(fileURLWithPath: CommandLine.arguments[1])
+    let files = try! FileManager.default.contentsOfDirectory(
+        atPath: source.appendingPathComponent("LICENSES").path)
+    let all = License.all(in: source)
+    equal(all.first?.id, "LICENSE")
+    equal(Set(all.map(\.id)), Set(files + ["LICENSE"]))
+    for license in all {
+        check(License.isKnown(license.id), "\(license.id) needs a name in Licenses.swift")
+        check(license.text.count > 500, license.id)
+    }
+    equal(License.all(in: source.appendingPathComponent("nowhere")), [])
+}
+
+func fromC() {
+    // Everything that may be null
+    var settings = vspk_settings()
+    settings.size = MemoryLayout<vspk_settings>.size
+    var state = vspk_control_state()
+    withUnsafePointer(to: &settings) {
+        state.settings = $0
+        let empty = ServiceState(state)
+        check(empty.settings.output == nil && empty.settings.apps.isEmpty && empty.router == nil)
+        check(empty.error == nil && empty.hrtfs.isEmpty)
+    }
+    // There and back
+    var out = Settings()
+    for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .rendering(.downmix),
+                    .hrtf("h"), .room(0.75), .apps([]), .output(nil)] {
+        withC(setting) { c, which in
+            check(which.rawValue != 0 && which.rawValue & (which.rawValue - 1) == 0)
+            var expected = Settings()
+            setting.apply(to: &expected)
+            out = Settings(c.pointee)
+            switch setting.kind {
+            case .output: equal(out.output, expected.output)
+            case .mode: equal(out.mode, expected.mode)
+            case .apps: equal(out.apps, expected.apps)
+            case .hold: equal(out.hold, expected.hold)
+            case .rendering: equal(out.rendering, expected.rendering)
+            case .hrtf: equal(out.hrtf, expected.hrtf)
+            case .room: equal(out.room, expected.room)
+            }
+        }
+    }
+    var status = vspk_status()
+    status.state = VSPK_STATE_BUSY
+    status.sample_rate = 96000
+    equal(RouterStatus(status), RouterStatus(state: .busy, attached: false, playing: false, rate: 96000,
+                                             latencyFrames: 0))
+    equal(Connection(VSPK_ERROR_VERSION), .otherVersion)
+    equal(Connection(VSPK_ERROR_NO_DAEMON), .noService)
+}
+
+Task { @MainActor in
+    fromC()
+    texts()
+    licenses()
+    await connecting()
+    await changes()
+    await refusals()
+    await lateStates()
+    await slider()
+    await outputs()
+    await hrtfs()
+    await meters()
+    await keyboard()
+    shortcuts()
+    print(failures == 0 ? "ok" : "\(failures) failed")
+    exit(failures == 0 ? 0 : 1)
+}
+RunLoop.main.run()

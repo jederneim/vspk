@@ -1,6 +1,6 @@
 # Icon
 
-`VirtualSpeakers.icon` is the icon of the device in Audio MIDI Setup, and will be that of the
+`VirtualSpeakers.icon` is the icon of the device in Audio MIDI Setup, and that of the
 settings app: one real speaker, with virtual ones of glass behind it.
 
 - `VirtualSpeakers.icon` is the source. Open it in Icon Composer (part of Xcode). Every shape is a
@@ -8,6 +8,7 @@ settings app: one real speaker, with virtual ones of glass behind it.
 - `VirtualSpeakers.icns` is compiled from it, for what takes no `.icon`: the driver, which has it in
   its bundle, and apps on macOS before 26. It is tracked so that the build does not depend on the
   version of Xcode.
+- The build compiles the source once more for the app, into `Assets.car`, which macOS 26 and later use.
 - `preview.png` shows its default look.
 - `alternatives/` holds two proposals that were not chosen. `overview.png` there shows all three.
 
