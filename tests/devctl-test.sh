@@ -236,6 +236,7 @@ support="$SYSTEM/Library/Application Support/$BASE"
 want=$(cat << EOF
 ./$APP/Contents/Info.plist
 ./$APP/Contents/MacOS/vspk
+./$APP/Contents/Resources/hrtf/KU100.vhrtf
 ./$APP/Contents/_CodeSignature/CodeResources
 ./Library/Application Support/$BASE/router.req
 ./Library/Audio/Plug-Ins/HAL/VirtualSpeakers.driver/Contents/Info.plist
