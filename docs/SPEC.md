@@ -44,7 +44,7 @@ Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
  physical device <── router library ──────────────┘
                      (user process: the daemon, or vspk run)
                                      ▲
- app, vspk set ───── XPC ────────────┘  settings, state, levels; never audio (planned, M8)
+ app, vspk set ───── XPC ────────────┘  settings, state, levels; never audio
 ```
 
 | Component | Language | Role |
@@ -52,8 +52,8 @@ Supported systems: macOS 12.0 and later, arm64 and x86_64, universal binaries.
 | Driver | C17 | Presents the device, writes audio to the ring, derives its clock from the router's request |
 | Broker | C17 | Owns the memory, checks who attaches, saves the configuration, forwards notifications |
 | Router library `libvspkrouter` | C++20 core (Objective-C++ for app watching), C API with a module map for Swift | Plays the ring on the physical device, controls clock and latency, implements the operating modes |
-| `vspk` | C++20, uses only the C API | One executable: the CLI that runs and inspects the router, and the daemon (planned, M8) |
-| Control client `libvspkcontrol` (planned, M8) | C API with a module map for Swift | What the app and the CLI use to talk to the daemon (12) |
+| `vspk` | C++20, uses only the C APIs | One executable: the CLI that runs and inspects the router, and the daemon (11) |
+| Control client `libvspkcontrol` | C API with a module map for Swift | What the app and the CLI use to talk to the daemon (12) |
 | App `Virtual Speakers` (planned, M10) | Swift, AppKit and SwiftUI | Settings, state, licenses (13). Not a client of the broker and without the router library |
 | Protocol header | C17 and C++20 | Memory layout, messages, ring functions; shared by all |
 
@@ -74,12 +74,12 @@ newer system than the deployment target are not used; availability warnings are 
 | Device UID | `io.github.jederneim.vspk.driver.speakers` |
 | Model UID | `io.github.jederneim.vspk.driver.model.speakers` |
 | Broker label and mach service | `io.github.jederneim.vspk.broker` |
-| CLI signing identifier | `io.github.jederneim.vspk.cli` |
+| CLI signing identifier | `io.github.jederneim.vspk.cli`; also that of the app's bundle while `vspk` is its only executable |
 | Test client signing identifier | `io.github.jederneim.vspk.testclient` (development only) |
 | Log subsystem | `io.github.jederneim.vspk` |
 | App name, also `CFBundleName` (planned, M10) | `Virtual Speakers` (one character more than Apple recommends, like Activity Monitor) |
-| App bundle ID (planned, M10) | `io.github.jederneim.vspk.app` |
-| Daemon label and mach service (planned, M8) | `io.github.jederneim.vspk.router` |
+| App bundle ID | `io.github.jederneim.vspk.app` |
+| Daemon label and mach service | `io.github.jederneim.vspk.router` |
 
 | Path | Content |
 |---|---|
@@ -89,9 +89,9 @@ newer system than the deployment target are not used; availability warnings are 
 | `/Library/Application Support/io.github.jederneim.vspk/router.req` | Code requirement for routers, root-owned |
 | `/Library/Application Support/io.github.jederneim.vspk/state.plist` | Saved configuration, written by the broker |
 | `~/Library/Application Support/io.github.jederneim.vspk/rate-offsets.plist` | Clock offsets per device and rate, written by the router |
-| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTFs in `Contents/Resources` (planned, M10; until then M8 installs a bundle with `vspk` only) |
-| `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon (planned, M8) |
-| `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon (planned, M8) |
+| `/Applications/Virtual Speakers.app` | App; contains `vspk` as `Contents/MacOS/vspk` and the shipped HRTFs in `Contents/Resources` (planned, M10; until then the bundle holds only `vspk`, as its main executable) |
+| `/Library/LaunchAgents/io.github.jederneim.vspk.router.plist` | Job of the daemon |
+| `~/Library/Application Support/io.github.jederneim.vspk/settings.plist` | Settings, written only by the daemon; `settings.plist.damaged` is one that could not be read |
 | `~/Library/Application Support/io.github.jederneim.vspk/hrtf/` | Imported HRTFs in the internal format (planned, M7) |
 
 A second virtual device, if it is ever added, gets its own suffix next to `speakers`.
@@ -629,20 +629,23 @@ vspk run --device UID [options]            run the router in the foreground
 vspk status [--json]                       configuration, attached clients, rates, latency, counters
 vspk dump --seconds S OUT.wav              record the ring (8 channels), also while a router runs
 vspk unconfigure                           hide Virtual Speakers; refused while a router runs
+vspk set [options]                         change the daemon's settings (11)
+vspk daemon                                the daemon; only launchd can start it
 ```
 
 Planned, M7: `vspk import-hrtf` (5.9), started by the daemon, and a development command that renders a WAV
-file with 8 channels to 2 offline. Planned, M8:
-
-```
-vspk daemon                                run by launchd (11)
-vspk set [options]                         change the daemon's settings
-vspk status [--json]                       also shows the daemon's settings and errors, if it runs
-```
+file with 8 channels to 2 offline.
 
 `set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
 `--rendering binaural|downmix`, `--hrtf`, `--room`, with the meanings below and in 5.9. What is not named
-stays as it is. `--hrtf FILE.sofa` imports the file first.
+stays as it is, and either all of it is changed or nothing. Every `--app` belongs to the new list, which
+replaces the old one; `--app none` empties it. `--buffer 0` leaves the buffer as the output has it.
+`--hrtf FILE.sofa` imports the file first, under its name without the suffix, and `--hrtf default` is the
+shipped one. If the settings are accepted but the router has a problem, `set` succeeds and prints a warning.
+
+`status` also shows the daemon's part: its version, all settings, the rendering in use, the router's state and the
+last error. In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
+lines begin with `daemon.`.
 
 ### 7.1 Development commands
 
@@ -677,14 +680,15 @@ Options of `run`:
 `--mode apps` needs at least one `--app`, and the other modes accept none.
 
 A command is a line: `mode always`, `mode on-demand`, `mode apps BUNDLE_ID...`, `hold SECONDS`, or `gain G`,
-which replaces the processor by a downmix with that gain (5.5). The result, or that it is no command, goes to standard error. Several writers may use the pipe one after the
-other.
+which replaces the processor by a downmix with that gain (5.5). The result, or that it is no command, goes to
+standard error. Several writers may use the pipe one after the other.
 
 Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is
 running, 5 device not found, 6 `--check` failed. SIGINT and SIGTERM stop cleanly.
 
 Every line of the statistics is an object with `event` and `time` (seconds since the start), an
-event's `message`, and the whole status: `mode`, `state` (`stopped`, `starting`, `running`, `missing`, `idle`), `attached`,
+event's `message`, and the whole status: `mode`, `state` (`stopped`, `starting`, `running`, `missing`, `idle`,
+`busy`), `attached`,
 `playing`, `rate`, `buffer`, `target`, `reported`, `latency` (mean of the last second, or null),
 `offset_ppm`, `offset_source` (`none`, `saved`, `measured`), `correction_ppm`, `callbacks`, `start`
 (the sound's number), `placements`, `spare`, `ahead` (the fewest frames that were already written beyond those a callback
@@ -714,9 +718,10 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Sleep, dark wake | 5.6; no restarts while system audio is unavailable (F-30). |
 | Client jumps in sample time | Heard as silence for the gap; the time line is kept (3.5). |
 | Mismatched versions | The broker refuses the attach; the driver and a running router keep retrying once a second. A router that is being started fails. |
-| Daemon crashes (planned, M8) | launchd starts it again; it attaches as a new router and goes on with the saved settings. |
-| The chosen output is missing when the daemon starts (planned, M8) | As for an unplugged output: it waits. |
-| Settings or HRTF unusable (planned, M8) | 11 and 5.9: defaults or the shipped HRTF, and an error in the status. |
+| Daemon crashes | launchd starts it again; it attaches as a new router and goes on with the saved settings. |
+| The chosen output is missing when the daemon starts | As for an unplugged output: it waits. |
+| There is no broker when the daemon starts | It tries again every 3 s and shows the error in its state. |
+| Settings unusable, or HRTF (planned, M9) | 11 and 5.9: defaults or the shipped HRTF, and an error in the status. |
 
 ## 9. Targets
 
@@ -766,7 +771,7 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   sounds are on a USB DAC (F-101). This is accepted, for system sounds too: there will
   be no separate device for them. Where it matters, `always` or `apps` avoids it.
 
-## 11. Daemon (planned, M8)
+## 11. Daemon
 
 `vspk daemon` is a LaunchAgent: it runs in the user's session, for the reasons in 5.8 and R-8, and owns the one router.
 
@@ -775,38 +780,68 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   background items. `SMAppService` is not used (R-12).
 - It runs the main run loop (5.6, `apps`).
 - Without a chosen output it runs no router and waits for a setting. The virtual device then stays hidden, as
-  before the first use. `--device none` returns to this state and hides the device.
+  before the first use. `--device none` returns to this state and hides the device, unless another router
+  uses it.
 - An output that is missing at the start, and a router in another session (fast user switching), are waited for (5.7).
-- **Settings** are in `settings.plist`, a property list with `Version` (1) and: `Output` (UID) and
-  `OutputName` (to show a device that is unplugged), `Mode`, `Apps`, `Hold`, `Buffer`, `Margin`, `Rendering`,
-  `HRTF` (a name), `Room`. The daemon alone writes it, as a whole, to a temporary file that is then renamed.
-  Unknown keys are kept; a value that is missing or out of range counts as its default, and a file that cannot
-  be read is set aside, reported, and replaced by the defaults at the next change.
+- **Settings** are in `settings.plist`, a property list. The daemon alone writes it, as a whole, to a
+  temporary file that is then renamed. Unknown keys are kept; a value that is missing or out of range counts as
+  its default. A file that cannot be read, or that has another version, is renamed to `settings.plist.damaged`
+  and reported, and the defaults are used.
+
+  | Key | Values, default |
+  |---|---|
+  | `Version` | 1 |
+  | `Output`, `OutputName` | UID, and the name to show while the device is unplugged; none |
+  | `Mode` | `always`, `on-demand`, `apps`; `on-demand` |
+  | `Apps` | up to 256 bundle identifiers; none |
+  | `Hold` | 0 to 86400 s; 10 |
+  | `Buffer` | 14 to 16384 frames, or 0 = as it is; 0 |
+  | `Margin` | 0 to 16384 frames; 256 |
+  | `Rendering` | `binaural`, `downmix`; `binaural` |
+  | `HRTF` | a name, or empty = the shipped one; empty |
+  | `Room` | 0 to 1; 0.5 (final value: M9) |
+
 - A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
-  the output cannot be used, the old value stays and the client gets the reason.
-- The imported HRTFs belong to the daemon too: it names, stores, lists and deletes them.
+  the output cannot be used, or if it cannot be saved, everything stays as it was and the client gets the
+  reason. A new output must exist at that moment. Another buffer or margin needs a new router, which
+  interrupts the sound.
+- What is not the fault of the settings does not make them refused: if there is no broker, they are saved, the
+  error is shown, and the daemon tries to start the router every 3 s.
+- The last error stays in the state until the router starts, a setting is changed, or all has been well again
+  for 30 s.
+- The rendering settings are stored and shown, but until M9 the router always plays the downmix, and the state
+  says so. The imported HRTFs belong to the daemon too: it names, stores, lists and deletes them (planned, M9;
+  until then an import is answered with "not available yet").
 - It logs to the unified log, errors and changes of state only.
 
-## 12. Control protocol (planned, M8)
+## 12. Control protocol
 
 XPC messages (dictionaries) to the daemon's mach service. `vspk/control.h` is the only code that knows them;
 the app and the CLI use its C API.
 
 | Request | Reply |
 |---|---|
-| state | version, settings, router status (as `vspk_status`), last error, HRTFs |
+| state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs |
 | outputs | what `vspk_list_outputs` gives |
-| set | the changed settings, or an error and its reason |
-| import HRTF, delete HRTF | the name, or an error |
-| subscribe | from then on: changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
+| set | done, or an error and its reason; all of the changes or none |
+| import HRTF, delete HRTF | done, or an error and its reason |
+| subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
+
+A request carries the protocol's version (1) and its name; a reply has a result, the values of `vspk_result`, and
+for an error a text in English.
 
 - **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an
   import the client opens the file and sends the descriptor. This also avoids a permission dialog for the
   daemon when the file is in a protected folder.
-- Every message is checked like foreign data: types, ranges, sizes. A client with another protocol version is told so.
+- Every message is checked like foreign data on both sides: types, ranges, sizes, UTF-8. A client with another
+  protocol version is told so.
+- The state can be asked for at any time, also while the audio system does not answer: what may take long
+  happens on queues of its own. A client may have 8 requests open, and 64 clients may be connected.
 - Any program of the same user may connect; a mach service of a LaunchAgent is only reachable in that user's
   session. The daemon does not check the client's signature (section 10).
-- A client that does not read is not waited for: it gets no more levels until it has taken the last ones.
+- A client that does not read is not waited for: it gets nothing more until it has taken the last message, and
+  then the newest state and the highest levels since. While a router runs, the state comes once a second.
+- The client library connects again by itself when the daemon comes back, and says so.
 - The daemon reads and sends levels only while somebody subscribes to them.
 
 ## 13. App (planned, M10)

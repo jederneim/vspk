@@ -1,7 +1,5 @@
 # Testing and deployment
 
-Sections 1 and 2 describe the tools built in milestone M0, with version 3 of `devctl` as planned for M8.
-
 ## 1. Passwordless deployment
 
 Installing the driver, managing the broker and restarting coreaudiod need root. For unattended
@@ -22,7 +20,7 @@ contains one.
 
 | Subcommand | Effect |
 |---|---|
-| `install` | Install driver, broker and `router.req` from the staging directory; restart the broker, and coreaudiod unless the same driver is installed already |
+| `install` | Install driver, broker, `router.req`, the app and the daemon's job from the staging directory; restart the broker, coreaudiod unless the same driver is installed already, and the daemon |
 | `uninstall` | Remove everything `install` and the broker created; restart coreaudiod |
 | `restart-audio` | `killall -9 coreaudiod` (F-2), on systems after macOS 12 together with AirPlayXPCHelper (F-80) |
 | `pause-audio SECONDS` | Stop coreaudiod for 1-60 s, as if it did not answer, then let it go on |
@@ -35,9 +33,10 @@ contains one.
 The saved power settings are in `devctl-power.txt` next to `router.req`. `uninstall` restores
 them if they are still there. A scheduled wake cannot be cancelled.
 
-Version 3 (planned, M8) also installs and removes the app and the daemon's job (SPEC 2.1): the staging
-directory then holds the app bundle, with the CLI inside, and the job as well. The job is loaded into and
-removed from the session of the user that was fixed at setup. `uninstall` leaves the user's settings alone.
+Since version 3 the app and the daemon's job belong to it (SPEC 2.1). The job is loaded into and removed from
+the session of the user who ran the setup; if that user is not logged in, it loads at the next login.
+`uninstall` leaves the user's settings alone. An app of the same name with another bundle ID is neither
+replaced nor removed.
 
 Rules for the wrapper:
 
@@ -45,11 +44,10 @@ Rules for the wrapper:
   not exist. It refuses executables signed with `get-task-allow`.
 - No other arguments, no paths, no environment: it sets its own `PATH` and ignores the rest.
 - The staging directory is fixed at setup time to one path in the user's home,
-  `~/.vspk-staging`. It holds exactly the driver bundle, the broker, its job, the CLI and the
-  test client. Its content is
-  copied to a root-owned temporary directory first; symlinks are refused, and names, bundle IDs
+  `~/.vspk-staging`. It holds exactly the driver bundle, the broker, its job, the app bundle with
+  the CLI inside, the daemon's job and the test client. Its content is copied to a root-owned temporary directory first; symlinks are refused, and names, bundle IDs
   and signing identifiers are checked on the copy.
-- `router.req` is generated from the staged CLI and test client, listing the code directory hash
+- `router.req` is generated from the CLI in the app bundle and the test client, listing the code directory hash
   of **every architecture** in them (SPEC 6).
 - The only files it changes are those in SPEC 2.1 and its own saved power settings. Other
   drivers are left alone.
@@ -78,7 +76,7 @@ and the wrapper.
   comes from the environment variable `VSPK_REMOTE`; without it only the local machine is used.
   `--local` and `--remote` select one of the two.
 - After installing it checks that the files are in place, the broker's job is loaded, coreaudiod
-  runs, the driver's process exists and the broker answers, and watches for 12 s that neither
+  runs, the driver's process exists, the broker and the daemon answer, and watches for 12 s that neither
   coreaudiod nor the driver's process restarts. From M2 on it also checks that the broker
   granted the driver's attach. After uninstalling it checks that no file, job or process is left.
 - If audio breaks: `devctl uninstall`. It must work even when coreaudiod keeps crashing.
@@ -109,7 +107,8 @@ VSPK_REMOTE_LOAD=4,8
 | Unit (CTest) | nothing | Ring, time line, estimator, controller, downmix, gain; simulated clocks |
 | Broker | `devctl` for the installed one | Policy, state, restart, notifications |
 | Device | `devctl`, audio | Properties, channel order, presence, rates, volume |
-| Router | `devctl`, audio | Starts, latency, recovery, modes |
+| Router | `devctl`, audio | Starts, latency, change of the processor, recovery, modes |
+| Daemon | `devctl`, audio | Settings, clients, playing again after everything that can stop it |
 | Endurance | `devctl`, audio | 30 min, on the test Mac with drift; CPU load, IO buffer sizes, many starts, sleep |
 
 A ThreadSanitizer test can end with a crash in `__tsan::MetaMap`, right after the shared memory was mapped (twice in
@@ -207,6 +206,31 @@ tests/modes-live.sh --local -- --output AVIODevice --other 96000
 tests/modes-live.sh --remote -- --rate 44100 --other 48000 --wander 20
 ```
 
+The daemon and its client library have two kinds of tests:
+
+- `control/tests` tests the messages with damaged and foreign ones, and the C API from C and from Swift.
+  `daemon/tests` tests the settings file, and the daemon with its server and real clients against a real broker
+  and a simulated output, also under ThreadSanitizer.
+- `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, a crash, a
+  new start of the job, a start without the output, a killed broker, another router in its place, the `apps`
+  mode, and no output at all. It sets the user's settings aside and restores them. It takes about two minutes;
+  `--only` selects parts.
+
+A new start of the job (`launchctl bootout` and `bootstrap`) does what launchd does at a login, but it is not a
+login: whether audio is ready that early shows only when somebody logs out and in, or restarts the Mac.
+
+The other live tests run routers of their own. They stop the daemon first and start it again at the end
+(`stop_daemon` in `tests/checks-lib.sh`).
+
+```
+tests/daemon-live.sh --local -- --output AVIODevice
+tests/daemon-live.sh --remote -- --rate 44100
+```
+
+The build without the development commands (SPEC 7.1) has the preset `release`: `cmake --preset release`,
+`cmake --build --preset release`, `ctest --preset release`. The live tests need the other build, since they use
+`vspk run` and `vspk dump`.
+
 Acceptance adds one:
 
 - `tests/endurance-live.sh` plays one sound for 30 min; sounds while other threads compute, which it
@@ -246,9 +270,6 @@ Phase 2 adds (planned):
 
 - M7: the convolver against a direct computation, the IR builder, the import of SOFA files including damaged
   ones, and the time a render callback takes, on both architectures at 44.1 to 192 kHz.
-- M8: the daemon and its control protocol against a real broker and a simulated output; a live test of the
-  installed daemon; the build without development commands (SPEC 7.1). The live tests of Phase 1 run the
-  router themselves, so they stop the daemon first and start it again at the end.
 - M10: the app against a stand-in for the daemon, that it contains every file of `LICENSES/`, and a visit of
   the app on both machines (section 3.1).
 
