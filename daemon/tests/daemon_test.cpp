@@ -954,6 +954,36 @@ void end_under_load() {
     }
 }
 
+// It ends while clients take their updates and more news waits for them.
+void end_with_subscribers() {
+    World2 w;
+    w.driver->play(Driver::Signal::kNumbers);
+    w.world->use(true);
+    for (int round = 0; round < 40; round++) {
+        w.start();
+        CHECK(w.set_output("a") == VSPK_OK);
+        std::vector<std::unique_ptr<Seen>> seen;
+        std::vector<vspk_control *> clients;
+        for (int i = 0; i < 60; i++) {
+            seen.push_back(std::make_unique<Seen>());
+            clients.push_back(w.open(seen.back().get()));
+            vspk_control_want_levels(clients.back(), true);
+        }
+        for (const auto &one : seen) EVENTUALLY(one->state_count() > 0);
+        std::atomic<bool> quit{false};
+        std::thread setter([&] {
+            for (int i = 0; !quit; i++)
+                (void)w.set([i](vspk_settings *v) { v->hold_seconds = i % 5; }, VSPK_SETTING_HOLD);
+        });
+        sleep_seconds(0.03 + 0.001 * round);
+        w.stop();
+        quit = true;
+        setter.join();
+        for (vspk_control *client : clients) vspk_control_close(client);
+        for (const auto &one : seen) one->closed = true;
+    }
+}
+
 }  // namespace
 
 //   daemon_test TEST_BROKER VSPK DIRECTORY_OF_THE_HRTFS [SCENARIO]
@@ -975,6 +1005,6 @@ int main(int argc, char **argv) {
             {"", {{"busy", another_router}, {"hangs", audio_system_hangs}}},
             {"", {{"subscription", subscription}}},
             {"", {{"foreign", foreign_messages}, {"end", end_under_load}}},
-            {"", {{"at_once", at_once}}},
+            {"", {{"at_once", at_once}, {"subscribers", end_with_subscribers}}},
         });
 }

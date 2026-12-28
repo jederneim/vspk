@@ -58,7 +58,7 @@ private:
     void read_levels();
 
     const dispatch_queue_t queue_;  // for everything
-    const std::shared_ptr<Server *> self_;  // to null when this goes away; on queue_
+    const std::shared_ptr<Server *> self_;  // to null when the end begins; on queue_
     XpcRef listener_;
     std::list<PeerRef> peers_;
     dispatch_source_t levels_timer_ = nullptr;
