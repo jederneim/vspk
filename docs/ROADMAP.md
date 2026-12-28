@@ -116,6 +116,7 @@ no menu bar app (FINDINGS R-10, R-11).
 | M8 | Daemon, control protocol, one executable | done 2026-12-28 |
 | M9 | Voicing: HRTF, room, LFE, level | done 2026-12-28 |
 | M10 | App | done 2026-12-28 |
+| M10b | Angles of the speakers | open |
 | M11 | Acceptance | open |
 
 ```
@@ -123,6 +124,8 @@ M7 ──> M9 ──┐
 M8 ──┬─^────┼──> M11      M9 needs M7 and M8
      └> M10 ┘             M7 and M8 can run in parallel
 ```
+
+M10b was added after M9 and M10 and comes before M11, so that the acceptance covers it.
 
 While M7 and M8 run in parallel, the machines belong to M8. M7 measures only when M8 does not use them. M7
 stays within new files under `dsp/`, `third_party/` and the import command; M8 changes the library, the CLI
@@ -180,6 +183,17 @@ SPEC 13, TESTING 3.1.
 **Done when** every item of SPEC 13 works on macOS 12 and on the VM, the first by a visit through Screen
 Sharing; the app survives a daemon that restarts or is not there; and the user has seen it.
 
+### M10b Angles of the speakers
+
+SPEC 5.9 (angles), 7, 11, 13. The user tuned the angles by ear in M9 and wants to be able to do so in the app.
+
+- The three angles as settings from end to end: settings file, control protocol, `vspk set` and `status`, daemon, app.
+- The defaults go back from those of one listener (F-116) to 30/100/145°.
+- A settings file without the angles is read as before, with the defaults for them.
+
+**Done when**, on both machines, a change in the app or by `vspk set` during a sound is heard without a lost
+frame or a click, survives a new start of the daemon, and can be reset; and the user has tried it.
+
 ### M11 Acceptance
 
 - `tests/acceptance.sh` covers the daemon and binaural rendering.
@@ -196,6 +210,12 @@ Not specified yet.
   `vspk` on the `PATH`.
 - **Release requirement for routers**: team and signing identifier, only for builds without development
   commands (SPEC 7.1), and without the test client.
+- **Settings of the rendering as a file**: export and import in JSON, with a version of the format, so that later versions
+  can read old files; what is missing gets its default. It holds the angles, the room and which HRTF: the shipped one, or
+  the SHA-256 of the SOFA file. The hash decides; the path is only a hint where to look, since files move and a path contains the
+  user's name. The daemon has to keep both when it imports a SOFA file, which it does not do yet. The daemon's own
+  `settings.plist` stays what it starts with.
+- **Angles for left and right separately**, if there is a need.
 
 Withdrawn: a second virtual device for system sounds, which would never cut off the beginning but
 give no latency guarantee (FINDINGS R-9).
