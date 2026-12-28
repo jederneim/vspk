@@ -769,8 +769,11 @@ the daemon that meant that it went on after `launchctl bootout`; once it was sti
 killed it. With a handler that writes to a pipe none of 1500 was lost, and the job ended within 3 s in 20 of 20 tries, 0 to
 0.19 s after its start (both).
 
-One of two runs of `tests/daemon-live.sh` with these changes on the VM lost frames in one sound, when the player and the daemon
-skipped a cycle in the same millisecond (F-86); that part passed three times when repeated.
+On the VM two of three whole runs of `tests/daemon-live.sh` with these changes lost frames in one sound, each in another part. In the
+first the player and the daemon skipped a cycle in the same millisecond (F-86); for the second, with 512 late frames, the log
+shows no cause. The part that failed there ran 8 times each with the daemon before and after the changes, in turns: 1 failure
+before, none after. So nothing points to the changes, but so few runs would not show a small difference. On the Mac the one
+whole run passed.
 
 ## Listening
 
