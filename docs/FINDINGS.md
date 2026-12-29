@@ -1358,6 +1358,13 @@ at or below 1.0000 in the ring when `afplay` played it. VLC 3.0.24 with its defa
 Its own resampling is the likely reason, but this was not isolated. The levels are right, but so small an excess in float samples says little: the router clips only what is above
 full scale after rendering. A tolerance of 1 dB was considered; the user decided to keep red from 0 dB on.
 
+## Acceptance of Phase 3
+
+**F-180 A program that starts at the moment a device appears can miss it for good** (Mac, macOS 12.7, 2026-12-29). `vspk-tone --wait-present` did not
+see Virtual Speakers for 5 s, though coreaudiod had activated it 0.5 s after the setting. In the system log the program's own HAL was still being set up
+then, for about 20 ms ("HALC_Object_PropertyListener: not initialized"), and the device came within that time. The notification was lost, and the program's
+list of devices stayed as it was. Neither the driver nor the daemon can do anything about that in a foreign program. The test tool now lets a new process take over every second.
+
 ## Rejected alternatives
 
 | | Alternative | Why not |
