@@ -158,6 +158,30 @@ func refusals() async {
     check(f.model.hasMessage(in: .output) && !f.model.hasMessage(in: .speakers))
 }
 
+@MainActor
+func buffer() async {
+    let f = await Fixture.connected()
+    equal(f.model.settings.buffer, .step(.standard))
+    f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
+    f.model.choose(buffer: .stable)
+    equal(f.model.settings.buffer, .step(.stable))  // at once
+    await until { f.model.messages[.buffer] != nil }
+    equal(f.model.settings.buffer, .step(.standard))
+    check(f.model.hasMessage(in: .operation) && f.model.messages[.mode] == nil)
+    // A number of frames, as from the command line: none of the steps, until one is chosen, also the default one.
+    f.control.refusal = nil
+    f.control.state.settings.buffer = .frames(128)
+    f.control.sendState()
+    equal(f.model.settings.buffer, .frames(128))
+    f.model.choose(buffer: .standard)
+    equal(f.model.messages[.buffer], nil)
+    await until { f.control.state.settings.buffer == .step(.standard) }
+    let count = f.control.changes.count
+    f.model.choose(buffer: .standard)  // is so already
+    await wait(0.05)
+    equal(f.control.changes.count, count)
+}
+
 /// A state from before a change may come after the answer. The control must not jump back for it.
 @MainActor
 func lateStates() async {
@@ -621,7 +645,13 @@ func keyboard() async {
     press(.upArrow, on: named("First"))   // nothing before it
     f.model.tab = .operation
     await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
-    equal(radios(view).count, 3)
+    equal(radios(view).count, 6)
+    // The buffer is a question of its own.
+    press(.downArrow, on: named("Standard"))
+    await until { f.control.state.settings.buffer == .step(.stable) && named("Stable")?.state == .on }
+    press(.downArrow, on: named("For certain apps"))
+    await wait(0.05)
+    equal(f.control.state.settings.mode, .onDemand)
 
     // What was typed counts, also if the tab is left without return.
     func field(_ view: NSView) -> NSTextField? {
@@ -755,6 +785,13 @@ func texts() {
     equal(Texts.rate(192000), "192 kHz")
     equal(Texts.rate(11025), "11.025 kHz")
     equal(Texts.latency(router), "30 ms")
+    equal(Texts.latency(.stable, router), "")
+    router.stepLatencies = [.lowLatency: 926, .stable: 2461]
+    equal(BufferStep.allCases.map { Texts.latency($0, router) }, ["about 21 ms", "", "about 56 ms"])
+    equal(Texts.latency(.stable, nil), "")
+    router.rate = 0
+    equal(Texts.latency(.stable, router), "")
+    check(Texts.buffer(frames: 128).contains("128 frames"))
 
     equal(Texts.error("the output refuses 96000 Hz"), "The output refuses 96000 Hz.")
     equal(Texts.error("the settings could not be read; the defaults are used. The file is now /a/b"),
@@ -832,7 +869,7 @@ func fromC() {
     }
     // There and back
     var out = Settings()
-    for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .rendering(.downmix),
+    for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .buffer(.lowLatency), .buffer(.stable), .rendering(.downmix),
                     .hrtf("h"), .room(0.75, of: ""), .angles([.side: 70], of: ""),
                     .angles([.front: 10, .side: 80, .rear: 130], of: "h"), .apps([]), .output(nil)] {
         withC(setting) { c, which in
@@ -856,6 +893,9 @@ func fromC() {
             case .mode: equal(out.mode, expected.mode)
             case .apps: equal(out.apps, expected.apps)
             case .hold: equal(out.hold, expected.hold)
+            case .buffer:
+                equal(out.buffer, expected.buffer)
+                equal(c.pointee.buffer_frames, 0)
             case .rendering: equal(out.rendering, expected.rendering)
             case .hrtf: equal(out.hrtf, expected.hrtf)
             case .room: equal(out.room, expected.room)
@@ -870,6 +910,11 @@ func fromC() {
     status.sample_rate = 96000
     equal(RouterStatus(status), RouterStatus(state: .busy, attached: false, playing: false, rate: 96000,
                                              latencyFrames: 0))
+    status.step_latency_frames = (1018, 0, 2554)
+    equal(RouterStatus(status).stepLatencies, [.lowLatency: 1018, .stable: 2554])
+    settings.buffer = VSPK_BUFFER_FRAMES
+    settings.buffer_frames = 128
+    equal(Settings(settings).buffer, .frames(128))
     equal(Connection(VSPK_ERROR_VERSION), .otherVersion)
     equal(Connection(VSPK_ERROR_NO_DAEMON), .noService)
 }
@@ -882,6 +927,7 @@ Task { @MainActor in
     await connecting()
     await changes()
     await refusals()
+    await buffer()
     await lateStates()
     await slider()
     await angles()

@@ -121,6 +121,9 @@ func withC<Result>(_ setting: Setting,
     case .hold(let seconds):
         settings.hold_seconds = seconds
         return body(&settings, VSPK_SETTING_HOLD)
+    case .buffer(let step):
+        settings.buffer = vspk_buffer(step.rawValue)
+        return body(&settings, VSPK_SETTING_BUFFER)
     case .rendering(let rendering):
         settings.rendering = vspk_rendering(rendering.rawValue)
         return body(&settings, VSPK_SETTING_RENDERING)
@@ -172,6 +175,11 @@ extension RouterStatus {
     init(_ c: vspk_status) {
         self.init(state: RouterState(rawValue: c.state.rawValue) ?? .stopped, attached: c.attached,
                   playing: c.playing, rate: c.sample_rate, latencyFrames: c.reported_latency_frames)
+        let latencies = withUnsafeBytes(of: c.step_latency_frames) { Array($0.bindMemory(to: UInt32.self)) }
+        for step in BufferStep.allCases {
+            let frames = latencies[Int(step.rawValue - VSPK_BUFFER_LOW_LATENCY.rawValue)]
+            if frames > 0 { stepLatencies[step] = frames }
+        }
     }
 }
 
@@ -182,6 +190,7 @@ extension Settings {
         mode = Mode(rawValue: c.mode.rawValue) ?? .onDemand
         apps = UnsafeBufferPointer(start: c.apps, count: c.app_count).compactMap(text)
         hold = c.hold_seconds
+        buffer = BufferStep(rawValue: c.buffer.rawValue).map(Buffer.step) ?? .frames(c.buffer_frames)
         rendering = Rendering(rawValue: c.rendering.rawValue) ?? .binaural
         hrtf = text(c.hrtf) ?? ""
         room = c.room

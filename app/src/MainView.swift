@@ -43,7 +43,9 @@ struct MainView: View {
                         PlayAsSection(model: model)
                         SettingsSection(title: "Levels") { MetersView(levels: model.levels) }
                     case .speakers: SpeakersSection(model: model)
-                    case .operation: ModeSection(model: model)
+                    case .operation:
+                        ModeSection(model: model)
+                        BufferSection(model: model)
                     }
                 }
                 .padding(20)
@@ -403,6 +405,34 @@ private struct HoldField: View {
                 .labelsHidden()
             Text("seconds after the last sound").lineLimit(2)
             Spacer(minLength: 0)
+        }
+    }
+}
+
+// ---- Buffer
+
+private struct BufferSection: View {
+    @ObservedObject var model: SettingsModel
+    @StateObject private var group = RadioGroup()
+
+    var body: some View {
+        let buffer = model.settings.buffer
+        let router = model.state?.router
+        SettingsSection(title: "Buffer", busy: model.slow.contains(.buffer),
+                        message: model.messages[.buffer],
+                        dismiss: { model.dismissMessage(in: .buffer) }) {
+            if case .frames(let count) = buffer {
+                Label(Texts.buffer(frames: count), systemImage: "info.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(BufferStep.allCases.enumerated()), id: \.element) { index, step in
+                RadioRow(group: group, index: index, title: Texts.name(step), note: Texts.latency(step, router),
+                         explanation: Texts.explanation(step),
+                         selected: buffer == .step(step)) { model.choose(buffer: step) }
+            }
+            let known = router.map { !$0.stepLatencies.isEmpty } ?? false
+            Explanation((known ? "The time is the whole latency with the present output. " : "")
+                + "A change interrupts the sound for a moment.")
         }
     }
 }

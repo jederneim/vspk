@@ -84,8 +84,16 @@ enum Texts {
             ? "\(Int(kilohertz)) kHz" : "\((kilohertz * 1000).rounded() / 1000) kHz"
     }
 
-    static func latency(_ router: RouterStatus) -> String {
-        "\(Int((Double(router.latencyFrames) * 1000 / Double(router.rate)).rounded())) ms"
+    static func latency(_ router: RouterStatus) -> String { milliseconds(router.latencyFrames, router.rate) }
+
+    /// Empty if it is not known.
+    static func latency(_ step: BufferStep, _ router: RouterStatus?) -> String {
+        guard let router = router, router.rate > 0, let frames = router.stepLatencies[step] else { return "" }
+        return "about \(milliseconds(frames, router.rate))"
+    }
+
+    private static func milliseconds(_ frames: UInt32, _ rate: UInt32) -> String {
+        "\(Int((Double(frames) * 1000 / Double(rate)).rounded())) ms"
     }
 
     // ---- Errors
@@ -210,6 +218,26 @@ enum Texts {
             return "The output is on as long as one of the apps you list is open, so their sounds are complete. "
                 + "For everything else it works as on demand. Good for games and calls."
         }
+    }
+
+    static func name(_ step: BufferStep) -> String {
+        switch step {
+        case .lowLatency: return "Low latency"
+        case .standard: return "Standard"
+        case .stable: return "Stable"
+        }
+    }
+
+    static func explanation(_ step: BufferStep) -> String {
+        switch step {
+        case .lowLatency: return "For games and playing instruments. The sound may break up when the Mac is busy."
+        case .standard: return "Good for nearly everything."
+        case .stable: return "If the sound breaks up with Standard, as it can at high sample rates on a busy Mac."
+        }
+    }
+
+    static func buffer(frames: UInt32) -> String {
+        "The buffer is set to \(frames) frames, which is none of these steps. Choosing one replaces it."
     }
 
     static func name(_ rendering: Rendering) -> String {

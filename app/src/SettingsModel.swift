@@ -17,13 +17,13 @@ final class SettingsModel: ObservableObject {
 
     /// The boxes in the tabs. Each can have a message of its own.
     enum Section: CaseIterable {
-        case output, rendering, speakers, mode
+        case output, rendering, speakers, mode, buffer
 
         var tab: Tab {
             switch self {
             case .output, .rendering: return .output
             case .speakers: return .speakers
-            case .mode: return .operation
+            case .mode, .buffer: return .operation
             }
         }
     }
@@ -152,6 +152,7 @@ final class SettingsModel: ObservableObject {
 
     func choose(output uid: String?) { change(.output(uid)) }
     func choose(mode: Mode) { change(.mode(mode)) }
+    func choose(buffer step: BufferStep) { change(.buffer(step)) }
     func choose(rendering: Rendering) { change(.rendering(rendering)) }
     func choose(hrtf name: String) { change(.hrtf(name)) }
 
@@ -388,6 +389,7 @@ extension Setting.Kind {
         switch self {
         case .output: return .output
         case .mode, .apps, .hold: return .mode
+        case .buffer: return .buffer
         case .rendering: return .rendering
         case .hrtf, .room, .angles: return .speakers
         }

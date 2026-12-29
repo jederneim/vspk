@@ -70,6 +70,9 @@ final class FakeControl: Control, @unchecked Sendable {
             state.router = RouterStatus(state: .idle, attached: true, playing: false, rate: 48000,
                                         latencyFrames: 1500)
         }
+        if case .buffer(let step) = setting, let frames = state.router?.stepLatencies[step] {
+            state.router?.latencyFrames = frames
+        }
         state.renderingUsed = state.settings.rendering
         if !holdsState { sendState() }
         return nil

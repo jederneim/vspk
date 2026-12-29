@@ -19,7 +19,7 @@ final class Demo: NSObject {
     private var playing = false
 
     static let scenarios = ["playing", "idle", "apps", "no-output", "unplugged", "busy", "error", "refused",
-                            "many-outputs", "no-service", "other-version"]
+                            "many-outputs", "buffer-frames", "no-service", "other-version"]
 
     private static let outputs = [
         Output(uid: "BuiltIn", name: "MacBook Pro Speakers", rate: 48000),
@@ -27,7 +27,8 @@ final class Demo: NSObject {
         Output(uid: "HDMI", name: "DELL U2723QE", rate: 48000),
     ]
     private static let playingRouter = RouterStatus(state: .running, attached: true, playing: true, rate: 44100,
-                                                    latencyFrames: 1412)
+                                                    latencyFrames: 1436,
+                                                    stepLatencies: [.lowLatency: 924, .standard: 1436, .stable: 2460])
 
     func prepare(_ scenario: String) {
         var state = ServiceState()
@@ -59,6 +60,7 @@ final class Demo: NSObject {
             playing = false
         case "unplugged":
             state.router?.state = .missing
+            state.router?.stepLatencies = [:]
             state.router?.playing = false
             control.outputs.remove(at: 1)
             playing = false
@@ -84,6 +86,9 @@ final class Demo: NSObject {
             state.hrtfs.append(HRTF(name: String(repeating: "A rather long name of an HRTF ", count: 4),
                                     shipped: false))
             state.settings.hrtf = state.hrtfs.last!.name
+        case "buffer-frames":
+            state.settings.buffer = .frames(128)
+            state.router?.latencyFrames = 668
         case "no-service":
             control.connection = .noService
         case "other-version":
