@@ -36,6 +36,8 @@ final class SettingsModel: ObservableObject {
         // While a slider moves.
         var beforeSlider = 0.15
         var beforeSlow = 1.0
+        // A new router, as after a change of the buffer, takes less.
+        var beforeInterruption = 1.5
     }
 
     struct OutputRow: Equatable, Identifiable {
@@ -60,7 +62,10 @@ final class SettingsModel: ObservableObject {
 
     @Published var tab = Tab.output
     @Published private(set) var phase = Phase.connecting
-    @Published private(set) var state: ServiceState?
+    @Published private(set) var state: ServiceState? { didSet { keepSteady() } }
+    /// The state for what tells of the router. It keeps the last router while the daemon replaces it, so that nothing
+    /// flickers when a setting needs a new one.
+    @Published private(set) var steady: ServiceState?
     @Published private(set) var outputs: [Output]?
     @Published private(set) var messages: [Section: String] = [:]
     @Published private(set) var importing = false
@@ -81,6 +86,7 @@ final class SettingsModel: ObservableObject {
     private var count = 0
     private var connection: Connection?
     private var failure: Task<Void, Never>?
+    private var interruption: Task<Void, Never>?
     private var resting: [Setting.Kind: Task<Void, Never>] = [:]
 
     init(control: Control, delays: Delays = Delays()) {
@@ -382,6 +388,38 @@ final class SettingsModel: ObservableObject {
             if new != outputs { outputs = new }
         case .levels(let new):
             levels.receive(new)
+        }
+    }
+
+    private func keepSteady() {
+        guard let new = state, let old = steady?.router, let known = steady,
+              known.settings.output == new.settings.output, new.error == nil,
+              Self.interrupts(new.router, old, already: interruption != nil) else {
+            interruption?.cancel()
+            interruption = nil
+            if steady != state { steady = state }
+            return
+        }
+        var kept = new
+        kept.router = old
+        if steady != kept { steady = kept }
+        guard interruption == nil else { return }
+        interruption = Task { [weak self, delays] in
+            await pause(delays.beforeInterruption)
+            guard !Task.isCancelled, let self = self else { return }
+            self.interruption = nil
+            self.steady = self.state
+        }
+    }
+
+    /// Whether `new` is on its way to what `old` was. A new router plays only some time after it is there.
+    private static func interrupts(_ new: RouterStatus?, _ old: RouterStatus, already: Bool) -> Bool {
+        guard old.attached, old.state == .running || old.state == .idle else { return false }
+        guard let new = new else { return true }
+        switch new.state {
+        case .stopped, .starting: return true
+        case .missing, .busy: return false
+        case .running, .idle: return !new.attached || (already && old.playing && !new.playing)
         }
     }
 

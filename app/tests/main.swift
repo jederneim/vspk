@@ -34,7 +34,7 @@ struct Fixture {
         control.state.settings.outputName = output.map { _ in "First" }
         control.state.hrtfs = [HRTF(name: "KU100", shipped: true), ear]
         model = SettingsModel(control: control, delays: SettingsModel.Delays(
-            beforeFailure: 0.1, beforeForgetting: 0.2, beforeSlider: 0.05, beforeSlow: 0.05))
+            beforeFailure: 0.1, beforeForgetting: 0.2, beforeSlider: 0.05, beforeSlow: 0.05, beforeInterruption: 0.2))
         if start { model.start() }
     }
     static func connected(output: String? = "A") async -> Fixture {
@@ -180,6 +180,59 @@ func buffer() async {
     f.model.choose(buffer: .standard)  // is so already
     await wait(0.05)
     equal(f.control.changes.count, count)
+}
+
+/// A change of the buffer needs a new router. What tells of it must not flicker meanwhile.
+@MainActor
+func interruptions() async {
+    let f = await Fixture.connected()
+    func tell(_ router: RouterStatus?, error: String? = nil) {
+        f.control.state.router = router
+        f.control.state.error = error
+        f.control.sendState()
+    }
+    let old = RouterStatus(state: .running, attached: true, playing: true, rate: 48000, latencyFrames: 1404)
+    var new = old
+    new.latencyFrames = 892
+    tell(old)
+    equal(f.model.steady?.router, old)
+
+    tell(nil)
+    equal(f.model.state?.router, nil)
+    equal(f.model.steady?.router, old)
+    for (state, playing) in [(RouterState.stopped, false), (.starting, false), (.idle, false), (.running, false)] {
+        var step = new
+        (step.state, step.playing) = (state, playing)
+        tell(step)
+        equal(f.model.steady?.router, old)
+    }
+    tell(new)
+    equal(f.model.steady?.router, new)
+    await wait(0.25)
+    equal(f.model.steady?.router, new)
+
+    // Without a new router a sound that ends is shown at once.
+    new.playing = false
+    tell(new)
+    equal(f.model.steady?.router, new)
+
+    // Not for ever, and not if something is wrong.
+    tell(nil)
+    equal(f.model.steady?.router, new)
+    await until { f.model.steady?.router == nil }
+    tell(new)
+    tell(nil, error: "no output device")
+    equal(f.model.steady, f.model.state)
+    tell(new)
+    var missing = new
+    missing.state = .missing
+    tell(missing)
+    equal(f.model.steady?.router, missing)
+    // Another output is another thing.
+    tell(new)
+    f.control.state.settings.output = "B"
+    tell(nil)
+    equal(f.model.steady?.router, nil)
 }
 
 /// The hint about the setup in Audio MIDI Setup.
@@ -982,6 +1035,7 @@ Task { @MainActor in
     await changes()
     await refusals()
     await buffer()
+    await interruptions()
     await speakerSetup()
     await lateStates()
     await slider()

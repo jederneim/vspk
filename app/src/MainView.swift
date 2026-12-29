@@ -29,7 +29,7 @@ struct MainView: View {
     private var settings: some View {
         VStack(spacing: 0) {
             VStack(spacing: 14) {
-                if let state = model.state { StateView(state: state) }
+                if let state = model.steady { StateView(state: state) }
                 tabs
             }
             .padding(EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20))
@@ -439,7 +439,7 @@ private struct BufferSection: View {
 
     var body: some View {
         let buffer = model.settings.buffer
-        let router = model.state?.router
+        let router = model.steady?.router
         SettingsSection(title: "Buffer", busy: model.slow.contains(.buffer),
                         message: model.messages[.buffer],
                         dismiss: { model.dismissMessage(in: .buffer) }) {

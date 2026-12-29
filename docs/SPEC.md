@@ -1017,7 +1017,8 @@ affect the sound.
   that is not known. "Stable" is for sound that breaks up, as it can at high sample rates on a busy Mac (F-162). A sentence says that a change
   interrupts the sound for a moment. If the buffer is set to a number of frames, by the CLI or an older
   settings file, no step is chosen, and the app shows the number. Choosing a step replaces it; the app cannot set a number itself.
-- **State**: what the router does now, rate and latency, the last error in plain words. A **level meter
+- **State**: what the router does now, rate and latency, the last error in plain words. While the daemon replaces the router,
+  as after a change of the buffer, the app goes on showing the old one until the new one is there, for 1.5 s at most. A **level meter
   for each of the 8 channels**, in "Output", so that one can see which speakers an app uses. They show the ring, before volume and
   rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. The glow in "Speakers"
   follows the same values. Levels are asked for only while the window can be seen.
