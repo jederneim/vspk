@@ -21,6 +21,7 @@ public:
     Settings load(std::string *problem);
 
     // Replaces the file. Keys that load() did not know stay as they were.
+    // Nothing has changed if it fails.
     bool save(const Settings &settings);
 
 private:

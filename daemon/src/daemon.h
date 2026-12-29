@@ -59,13 +59,14 @@ public:
     // `done` comes on the daemon's queue.
     using Done = std::function<void(vspk_result, std::string why)>;
     void set(Changes changes, Done done);
-    // If it is the chosen one, the shipped one is chosen from now on.
+    // With its values. If it is the chosen one, the shipped one is chosen from now on.
     void delete_hrtf(std::string name, Done done);
-    // Replaces one with the same name. Closes the file.
+    // Replaces one with the same name, whose values stay. Closes the file.
     void import_hrtf(std::string name, int file, Done done);
 
 private:
     vspk_result change(const Changes &changes, std::string *why);
+    vspk_result take(Settings next, std::string *why);
     vspk_result apply(const Settings &from, const Settings &to, std::string *why);
     vspk_result keep_hrtf(const std::string &name, const Hrtf &hrtf, std::string *why);
     vspk_result drop_hrtf(const std::string &name, std::string *why);

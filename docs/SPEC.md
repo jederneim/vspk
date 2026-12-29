@@ -601,6 +601,12 @@ Everything that is a matter of taste is a number with a name, a range and a defa
 `dsp/src/render_settings.h`. The defaults of the LFE, the level and the room were chosen by listening (F-114, F-117,
 F-118).
 
+**What belongs to an HRTF.** The angles of the speakers and the amount of room, both below, are tuned by ear for one
+head and do not suit another. So each HRTF has its own, the shipped one too, and choosing another one brings back
+what was set for it. One that is used for the first time starts with the defaults. The values go when the HRTF is deleted
+and stay when it is imported again under the same name. Everything else is common to all: output, mode, buffer,
+margin, and the choice between binaural and downmix.
+
 **Angles of the speakers.** The user can set three angles, each for the left and the right speaker of a
 pair alike. The center stays at 0°, and the elevation too. The ranges do not overlap, so the order of the speakers stays.
 
@@ -641,12 +647,13 @@ other candidate (F-114, R-13).
   allocated; all values finite, no sample beyond ±1e6, and not silent. An HRTF that does not pass is refused
   with a message, and the router goes on with the one it has.
 - If the chosen HRTF is missing or damaged at the start, or gives no result at a rate, the shipped one is used,
-  and if that fails too, the downmix. The daemon reports either as an error; there is always sound. The setting
-  keeps the name.
+  and if that fails too, the downmix. The shipped one is then rendered with its own angles and room, not with
+  those of the one it stands in for. The daemon reports either as an error; there is always sound. The setting
+  keeps the name and the values.
 - An import replaces an HRTF of the same name, and at once if it is the chosen one, but does not choose it.
   Names that differ only in case are refused, since the file system takes them for the same, and so is the name
   of the shipped one. There can be 200.
-- If the chosen HRTF is deleted, the shipped one is chosen.
+- If the chosen HRTF is deleted, the shipped one is chosen. If a deletion fails, everything stays as it was.
 
 ## 6. Broker
 
@@ -691,7 +698,8 @@ vspk render --hrtf FILE [options] IN.wav OUT.wav   render a file offline (7.1)
 `set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
 `--rendering binaural|downmix`, `--hrtf`, `--room`, and `--angles FRONT,SIDE,REAR` or `--angles default`,
 with the meanings below and in 5.9. What is not named
-stays as it is, and either all of it is changed or nothing. Every `--app` belongs to the new list, which
+stays as it is, and either all of it is changed or nothing. `--room` and `--angles` are for the HRTF that `--hrtf` names
+in the same command, else for the chosen one; `--hrtf` without them brings back the HRTF's own. Every `--app` belongs to the new list, which
 replaces the old one; `--app none` empties it. `--buffer 0` leaves the buffer as the output has it.
 `--hrtf FILE.sofa` imports the file first, under its name without the suffix, and `--hrtf default` is the
 shipped one. If the settings are accepted but the router has a problem, `set` succeeds and prints a warning.
@@ -863,8 +871,12 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `Margin` | 0 to 16384 frames; 256 |
   | `Rendering` | `binaural`, `downmix`; `binaural` |
   | `HRTF` | a name, or empty = the shipped one; empty |
-  | `Room` | 0 to 1; 0.5 |
-  | `FrontAngle`, `SideAngle`, `RearAngle` | degrees, ranges and defaults in 5.9 |
+  | `Room` | of the chosen HRTF: 0 to 1; 0.5 |
+  | `FrontAngle`, `SideAngle`, `RearAngle` | of the chosen HRTF: degrees, ranges and defaults in 5.9 |
+  | `HRTFSettings` | a dictionary with the last four keys for each of the other HRTFs, by name, the shipped one as `KU100`; none |
+
+  In a file from before there was `HRTFSettings` the values belong to the HRTF that is chosen in it. An entry whose name
+  is not one for an HRTF is ignored. Unknown keys in an entry stay with it, and go when the HRTF is deleted.
 
 - A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
   the output cannot be used, or if it cannot be saved, everything stays as it was and the client gets the

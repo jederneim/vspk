@@ -3,7 +3,7 @@ add_executable(settings_test settings_test.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../s
   "${CMAKE_SOURCE_DIR}/control/src/messages.cpp" "${CMAKE_SOURCE_DIR}/common/plist_file.cpp")
 target_include_directories(settings_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src"
   "${CMAKE_SOURCE_DIR}/control/src" "${CMAKE_SOURCE_DIR}/control/include" "${CMAKE_SOURCE_DIR}/common"
-  "${CMAKE_SOURCE_DIR}/router/include" "${CMAKE_SOURCE_DIR}/protocol/tests")
+  "${CMAKE_SOURCE_DIR}/router/include" "${CMAKE_SOURCE_DIR}/dsp/src" "${CMAKE_SOURCE_DIR}/protocol/tests")
 target_link_libraries(settings_test PRIVATE vspk-protocol "-framework CoreFoundation")
 target_compile_options(settings_test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(settings_test PRIVATE -fsanitize=address,undefined)

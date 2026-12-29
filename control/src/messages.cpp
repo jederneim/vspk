@@ -149,10 +149,10 @@ XpcRef encode(const Settings &s) {
     xpc_dictionary_set_int64(to.get(), "margin", s.margin);
     xpc_dictionary_set_int64(to.get(), "rendering", s.rendering);
     xpc_dictionary_set_string(to.get(), "hrtf", s.hrtf.c_str());
-    xpc_dictionary_set_double(to.get(), "room", s.room);
-    xpc_dictionary_set_double(to.get(), "front-angle", s.front_angle);
-    xpc_dictionary_set_double(to.get(), "side-angle", s.side_angle);
-    xpc_dictionary_set_double(to.get(), "rear-angle", s.rear_angle);
+    xpc_dictionary_set_double(to.get(), "room", s.values.room);
+    xpc_dictionary_set_double(to.get(), "front-angle", s.values.front_angle);
+    xpc_dictionary_set_double(to.get(), "side-angle", s.values.side_angle);
+    xpc_dictionary_set_double(to.get(), "rear-angle", s.values.rear_angle);
     return to;
 }
 
@@ -218,6 +218,22 @@ bool valid_rear_angle(double degrees) {
     return degrees >= VSPK_REAR_ANGLE_MIN && degrees <= VSPK_REAR_ANGLE_MAX;
 }
 
+// ---- The values of the HRTFs
+
+HrtfValues Settings::values_of(const std::string &name) const {
+    if (name == hrtf) return values;
+    const auto found = others.find(name);
+    return found == others.end() ? HrtfValues() : found->second;
+}
+void Settings::choose_hrtf(const std::string &name) {
+    if (name == hrtf) return;
+    const HrtfValues next = values_of(name);
+    others[hrtf] = values;
+    others.erase(name);
+    hrtf = name;
+    values = next;
+}
+
 // ---- Changes
 
 void Changes::apply(Settings *s) const {
@@ -228,11 +244,12 @@ void Changes::apply(Settings *s) const {
     if (buffer) s->buffer = *buffer;
     if (margin) s->margin = *margin;
     if (rendering) s->rendering = *rendering;
-    if (hrtf) s->hrtf = *hrtf;
-    if (room) s->room = *room;
-    if (front_angle) s->front_angle = *front_angle;
-    if (side_angle) s->side_angle = *side_angle;
-    if (rear_angle) s->rear_angle = *rear_angle;
+    if (hrtf) s->choose_hrtf(*hrtf);
+    HrtfValues &values = s->values;
+    if (room) values.room = *room;
+    if (front_angle) values.front_angle = *front_angle;
+    if (side_angle) values.side_angle = *side_angle;
+    if (rear_angle) values.rear_angle = *rear_angle;
 }
 
 XpcRef encode(const Changes &c) {
@@ -344,10 +361,10 @@ bool decode(xpc_object_t from, State *out) {
         read(at(settings, "margin"), &margin) && valid_margin(margin) &&
         read(at(settings, "rendering"), VSPK_RENDERING_DOWNMIX, &s.rendering) &&
         read(at(settings, "hrtf"), kMaxHrtfName, &s.hrtf) && valid_hrtf(s.hrtf) &&
-        read(at(settings, "room"), &s.room) && valid_room(s.room) &&
-        read(at(settings, "front-angle"), &s.front_angle) && valid_front_angle(s.front_angle) &&
-        read(at(settings, "side-angle"), &s.side_angle) && valid_side_angle(s.side_angle) &&
-        read(at(settings, "rear-angle"), &s.rear_angle) && valid_rear_angle(s.rear_angle);
+        read(at(settings, "room"), &s.values.room) && valid_room(s.values.room) &&
+        read(at(settings, "front-angle"), &s.values.front_angle) && valid_front_angle(s.values.front_angle) &&
+        read(at(settings, "side-angle"), &s.values.side_angle) && valid_side_angle(s.values.side_angle) &&
+        read(at(settings, "rear-angle"), &s.values.rear_angle) && valid_rear_angle(s.values.rear_angle);
     if (!good) return false;
     s.buffer = static_cast<std::uint32_t>(buffer);
     s.margin = static_cast<std::uint32_t>(margin);

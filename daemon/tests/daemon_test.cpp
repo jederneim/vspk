@@ -21,6 +21,8 @@ using vspk::XpcRef;
 namespace {
 
 constexpr vspk::OutputTiming kSmall = {64, 73, 31};
+constexpr unsigned kValues = VSPK_SETTING_ROOM | VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE |
+                             VSPK_SETTING_REAR_ANGLE;
 std::string program, hrtf_files;  // vspk, and the directory with the shipped HRTFs
 
 // What a client got from its callbacks.
@@ -57,10 +59,10 @@ vspk::State copy(const vspk_control_state *s) {
     to.settings.margin = from.margin_frames;
     to.settings.rendering = from.rendering;
     to.settings.hrtf = from.hrtf;
-    to.settings.room = from.room;
-    to.settings.front_angle = from.front_angle;
-    to.settings.side_angle = from.side_angle;
-    to.settings.rear_angle = from.rear_angle;
+    to.settings.values.room = from.room;
+    to.settings.values.front_angle = from.front_angle;
+    to.settings.values.side_angle = from.side_angle;
+    to.settings.values.rear_angle = from.rear_angle;
     if (s->status) to.status = *s->status;
     to.rendering_used = s->rendering_used;
     to.error = s->error ? s->error : "";
@@ -168,6 +170,10 @@ struct World2 {
         };
         s.render = [this](vspk_router *, const vspk::Settings &settings, vspk::RenderingUsed used) {
             rendered++;
+            {
+                const std::lock_guard guard(log_lock);
+                rendered_with = settings;
+            }
             if (settings.rendering == VSPK_RENDERING_BINAURAL && !binaural)
                 return used(VSPK_RENDERING_DOWNMIX, "no HRTF");
             used(settings.rendering, "");
@@ -287,6 +293,21 @@ struct World2 {
     vspk_result set_hrtf(const char *name) {
         return set([name](vspk_settings *s) { s->hrtf = name; }, VSPK_SETTING_HRTF);
     }
+    // For the HRTF that is chosen then, or for hrtf and with it if that is not null.
+    vspk_result set_values(const vspk::HrtfValues &v, const char *hrtf = nullptr) {
+        return set([&](vspk_settings *s) {
+            s->hrtf = hrtf;
+            s->room = v.room, s->front_angle = v.front_angle;
+            s->side_angle = v.side_angle, s->rear_angle = v.rear_angle;
+        }, kValues | (hrtf ? VSPK_SETTING_HRTF : 0u));
+    }
+    // What the settings are, and what is rendered with.
+    bool has(const std::string &hrtf, const vspk::HrtfValues &values) {
+        const vspk::Settings now = state().settings;
+        const std::lock_guard guard(log_lock);
+        return now.hrtf == hrtf && now.values == values && rendered_with.hrtf == hrtf &&
+               rendered_with.values == values;
+    }
     std::vector<std::string> hrtf_names() {
         std::vector<std::string> names;
         for (const vspk::HrtfInfo &h : state().hrtfs) names.push_back(h.name);
@@ -307,6 +328,7 @@ struct World2 {
     std::function<void()> outputs_changed;
     std::function<void()> at_once;  // as soon as clients can connect
     std::vector<std::string> log;
+    vspk::Settings rendered_with;  // the last time, by the stand-in
     XpcRef endpoint;
     std::unique_ptr<vspk::Server> server;
     vspk_control *control = nullptr;
@@ -446,7 +468,7 @@ void rendering() {
                 VSPK_SETTING_RENDERING) == VSPK_OK);
     CHECK(w.state().rendering_used == VSPK_RENDERING_BINAURAL);
     CHECK(w.set([](vspk_settings *v) { v->room = 0.1; }, VSPK_SETTING_ROOM) == VSPK_OK);
-    CHECK(w.rendered == 4 && w.created == 1 && w.state().settings.room == 0.1);
+    CHECK(w.rendered == 4 && w.created == 1 && w.state().settings.values.room == 0.1);
 
     // Three angles at once are one change, and one bad one spoils them all.
     constexpr unsigned kAngles =
@@ -457,7 +479,7 @@ void rendering() {
         }, kAngles);
     };
     const auto are = [&w](double front, double side, double rear) {
-        const vspk::Settings now = w.state().settings;
+        const vspk::HrtfValues now = w.state().settings.values;
         return now.front_angle == front && now.side_angle == side && now.rear_angle == rear;
     };
     CHECK(are(30, 100, 145));
@@ -477,7 +499,7 @@ void rendering() {
     CHECK(are(22, 100, 150));
     CHECK(angles(30, 100, 145) == VSPK_OK && are(30, 100, 145));
 
-    vspk::Settings other;
+    vspk::HrtfValues other;
     other.front_angle = 10, other.side_angle = 70, other.rear_angle = 130;
     const vspk::RenderSettings r = vspk::render_settings(other);
     CHECK(r.front_angle == 10 && r.side_angle == 70 && r.rear_angle == 130);
@@ -534,7 +556,7 @@ void binaural() {
     CHECK(w.set([](vspk_settings *v) { v->front_angle = 5; }, VSPK_SETTING_FRONT_ANGLE) == VSPK_OK);
     CHECK(loudest(w, 0.6) > 0);
     s = w.state();
-    CHECK(s.settings.front_angle == 5 && s.settings.side_angle == 60 && s.settings.rear_angle == 175);
+    CHECK(s.settings.values == (vspk::HrtfValues{1, 5, 60, 175}));
     CHECK(s.rendering_used == VSPK_RENDERING_BINAURAL && s.status->reported_latency_frames == with);
     CHECK(s.status->late_frames == late && s.status->lost_frames == lost);
     CHECK(s.status->output_restarts == restarts && s.status->state == VSPK_STATE_RUNNING);
@@ -578,6 +600,33 @@ void hrtf_fallback() {
     CHECK(w.import("Mine", example_sofa().bytes()) == VSPK_OK);
     CHECK(w.state().error.empty());
     CHECK(w.set_hrtf("") == VSPK_OK);
+    w.stop();
+
+    // One that stands in is rendered with its own values. The levels of a constant sound tell them apart.
+    w.start();
+    w.driver->play(Driver::Signal::kConstant);
+    w.world->use(true);
+    EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
+    const auto level = [&w] {
+        sleep_seconds(1.5);  // until the old room has died away
+        return loudest(w, 0.4);
+    };
+    const vspk::HrtfValues dry = {0, 10, 90, 170}, wet = {1, 60, 60, 120};
+    CHECK(w.set_values(wet, "Mine") == VSPK_OK && w.set_values(wet, "") == VSPK_OK);
+    const float with_the_others = level();
+    CHECK(w.set_values(dry) == VSPK_OK);
+    const float own = level();
+    CHECK(std::fabs(own - with_the_others) > 0.05f * own);
+    CHECK(w.set_hrtf("Mine") == VSPK_OK && w.state().error.empty());
+    // Damaged while it plays, and noticed with the next change.
+    CHECK(truncate((w.hrtfs() + "/Mine.vhrtf").c_str(), 100) == 0);
+    CHECK(w.set([](vspk_settings *v) { v->room = 0.9; }, VSPK_SETTING_ROOM) == VSPK_OK);
+    s = w.state();
+    CHECK(s.error.find("default one") != std::string::npos && s.settings.hrtf == "Mine");
+    CHECK(s.settings.values == (vspk::HrtfValues{0.9, 60, 60, 120}));
+    CHECK(std::fabs(level() - own) < 0.005f * own);
+    CHECK(w.set_hrtf("") == VSPK_OK && w.state().settings.values == dry);
+    w.world->use(false);
     w.stop();
 
     // Without the shipped one.
@@ -649,6 +698,84 @@ void hrtf_import() {
     w.import_hangs = false;
     CHECK(slow.result() == VSPK_ERROR_ARGUMENT);
     vspk_control_close(other);
+}
+
+// The angles and the room belong to an HRTF.
+void hrtf_values() {
+    World2 w;
+    w.start();
+    CHECK(w.set_output("a") == VSPK_OK);
+    const std::string sofa = example_sofa().bytes();
+    CHECK(w.import("One", sofa) == VSPK_OK && w.import("Two", sofa) == VSPK_OK);
+    const vspk::HrtfValues normal, shipped = {0.1, 20, 90, 130}, one = {0.9, 40, 110, 170},
+                                   two = {0, 5, 60, 120};
+    CHECK(w.set_values(shipped) == VSPK_OK && w.has("", shipped));
+    // The first time with the defaults, afterwards as it was.
+    CHECK(w.set_hrtf("One") == VSPK_OK && w.has("One", normal));
+    CHECK(w.set_values(one) == VSPK_OK && w.has("One", one));
+    // Together they are one change, and the values are for the new one.
+    int rendered = w.rendered;
+    CHECK(w.set_values(two, "Two") == VSPK_OK && w.has("Two", two) && w.rendered == ++rendered);
+    CHECK(w.set_hrtf("One") == VSPK_OK && w.has("One", one) && w.rendered == ++rendered);
+    CHECK(w.set_hrtf(vspk::kShippedHrtf) == VSPK_OK && w.has("", shipped));
+    // What is not named comes from the HRTF that is chosen with it.
+    CHECK(w.set([](vspk_settings *s) { s->hrtf = "Two", s->room = 0.3; },
+                VSPK_SETTING_HRTF | VSPK_SETTING_ROOM) == VSPK_OK);
+    const vspk::HrtfValues two_now = {0.3, 5, 60, 120};
+    CHECK(w.has("Two", two_now));
+    // The rest is common to all.
+    CHECK(w.set([](vspk_settings *s) { s->hold_seconds = 3; }, VSPK_SETTING_HOLD) == VSPK_OK);
+    CHECK(w.set_hrtf("One") == VSPK_OK && w.state().settings.hold == 3);
+
+    // What is refused or cannot be saved leaves everything as it was, also those of the others.
+    const auto unchanged = [&] {
+        CHECK(w.has("One", one));
+        CHECK(w.set_hrtf("Two") == VSPK_OK && w.has("Two", two_now));
+        CHECK(w.set_hrtf("") == VSPK_OK && w.has("", shipped));
+        CHECK(w.set_hrtf("One") == VSPK_OK && w.has("One", one));
+    };
+    CHECK(w.set_values(normal, "Nobody's") == VSPK_ERROR_ARGUMENT);
+    CHECK(w.set_values({0.5, 30, 100, 180}, "Two") == VSPK_ERROR_ARGUMENT);
+    CHECK(w.set([](vspk_settings *s) { s->hrtf = "Two", s->room = 1, s->output = "nowhere"; },
+                VSPK_SETTING_HRTF | VSPK_SETTING_ROOM | VSPK_SETTING_OUTPUT) == VSPK_ERROR_DEVICE_NOT_FOUND);
+    unchanged();
+    char text[200];
+    const auto remove = [&](const char *name) {
+        return vspk_control_delete_hrtf(w.control, name, text, sizeof text);
+    };
+    CHECK(chmod(w.directory.c_str(), 0500) == 0);
+    CHECK(w.set_values(normal, "Two") == VSPK_ERROR_SAVE && w.has("One", one));
+    CHECK(w.set_hrtf("") == VSPK_ERROR_SAVE && w.has("One", one));
+    CHECK(remove("One") == VSPK_ERROR_SAVE && w.has("One", one));
+    CHECK(remove("Two") == VSPK_ERROR_SAVE);
+    CHECK(chmod(w.directory.c_str(), 0700) == 0);
+    unchanged();
+    // The same if only the file of the HRTF stays.
+    CHECK(chmod(w.hrtfs().c_str(), 0500) == 0);
+    CHECK(remove("One") == VSPK_ERROR_SAVE && w.has("One", one) && remove("Two") == VSPK_ERROR_SAVE);
+    CHECK(chmod(w.hrtfs().c_str(), 0700) == 0);
+    CHECK(w.hrtf_names().size() == 3);
+    unchanged();
+
+    // They survive a new start and another import, but not that the HRTF is deleted.
+    w.stop();
+    w.start();
+    EVENTUALLY(w.in_state(VSPK_STATE_IDLE));
+    unchanged();
+    CHECK(w.import("One", sofa) == VSPK_OK && w.import("Two", sofa) == VSPK_OK);
+    unchanged();
+    CHECK(remove("One") == VSPK_OK && w.has("", shipped));
+    CHECK(remove("Two") == VSPK_OK && w.has("", shipped));
+    w.stop();
+    w.start();
+    CHECK(w.import("One", sofa) == VSPK_OK && w.import("Two", sofa) == VSPK_OK);
+    CHECK(w.set_hrtf("One") == VSPK_OK && w.has("One", normal));
+    CHECK(w.set_hrtf("Two") == VSPK_OK && w.has("Two", normal));
+    CHECK(w.set_hrtf("") == VSPK_OK && w.has("", shipped));
+
+    // One whose file has gone can be deleted too.
+    CHECK(w.set_hrtf("One") == VSPK_OK && unlink((w.hrtfs() + "/One.vhrtf").c_str()) == 0);
+    CHECK(remove("One") == VSPK_OK && w.has("", shipped));
 }
 
 void missing_at_the_start() {
@@ -1050,7 +1177,7 @@ int main(int argc, char **argv) {
             {"", {{"missing", missing_at_the_start}, {"no_daemon", no_daemon}}},
             {"", {{"broker", without_a_broker}}},
             {"", {{"binaural", binaural}, {"fallback", hrtf_fallback}}},
-            {"", {{"import", hrtf_import}}},
+            {"", {{"import", hrtf_import}, {"values", hrtf_values}}},
             {"", {{"busy", another_router}, {"hangs", audio_system_hangs}}},
             {"", {{"subscription", subscription}}},
             {"", {{"foreign", foreign_messages}, {"end", end_under_load}}},

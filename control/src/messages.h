@@ -7,6 +7,7 @@
 #include <xpc/xpc.h>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,6 +53,15 @@ inline constexpr double kMaxHold = 86400;
 inline constexpr std::uint32_t kMinBuffer = 14;
 inline constexpr std::uint32_t kMaxFramesSetting = 16384;  // buffer and margin
 
+// What belongs to one HRTF, and changes with it.
+struct HrtfValues {
+    double room = 0.5;
+    double front_angle = VSPK_FRONT_ANGLE_DEFAULT;
+    double side_angle = VSPK_SIDE_ANGLE_DEFAULT;
+    double rear_angle = VSPK_REAR_ANGLE_DEFAULT;
+    friend bool operator==(const HrtfValues &, const HrtfValues &) = default;
+};
+
 struct Settings {
     std::string output;  // empty = none
     std::string output_name;
@@ -62,10 +72,15 @@ struct Settings {
     std::uint32_t margin = 256;
     vspk_rendering rendering = VSPK_RENDERING_BINAURAL;
     std::string hrtf;  // empty = the one that is shipped
-    double room = 0.5;
-    double front_angle = VSPK_FRONT_ANGLE_DEFAULT;
-    double side_angle = VSPK_SIDE_ANGLE_DEFAULT;
-    double rear_angle = VSPK_REAR_ANGLE_DEFAULT;
+    HrtfValues values;  // of this one
+    // Of the others that have been in use. Only the daemon and its file have them; a message has them in
+    // State::hrtfs.
+    std::map<std::string, HrtfValues> others;
+
+    // The defaults for one that has never been in use.
+    HrtfValues values_of(const std::string &name) const;
+    // Its values come with it, and those of the present one are kept.
+    void choose_hrtf(const std::string &name);
     friend bool operator==(const Settings &, const Settings &) = default;
 };
 
@@ -84,7 +99,8 @@ bool valid_side_angle(double degrees);
 bool valid_rear_angle(double degrees);
 bool valid_utf8(const std::string &text);
 
-// What a client wants to change. An output that is an empty string means none.
+// What a client wants to change. An output that is an empty string means none. The room and the angles are
+// for the HRTF that is chosen then.
 struct Changes {
     std::optional<std::string> output;
     std::optional<vspk_mode> mode;
@@ -159,10 +175,10 @@ void with_c_state(const State &s, Take take) {
     settings.margin_frames = s.settings.margin;
     settings.rendering = s.settings.rendering;
     settings.hrtf = s.settings.hrtf.c_str();
-    settings.room = s.settings.room;
-    settings.front_angle = s.settings.front_angle;
-    settings.side_angle = s.settings.side_angle;
-    settings.rear_angle = s.settings.rear_angle;
+    settings.room = s.settings.values.room;
+    settings.front_angle = s.settings.values.front_angle;
+    settings.side_angle = s.settings.values.side_angle;
+    settings.rear_angle = s.settings.values.rear_angle;
     vspk_control_state state{};
     state.size = sizeof state;
     state.version = s.version.c_str();

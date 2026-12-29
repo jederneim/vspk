@@ -18,7 +18,7 @@ State example() {
     State s;
     s.version = "1.2.3";
     s.settings = {"uid \xC3\xA9", "Name", VSPK_MODE_APPS, {"com.example.a", "b"}, 2.5, 128, 0,
-                  VSPK_RENDERING_DOWNMIX, "Mine", 0.25, 22, 60, 170.5};
+                  VSPK_RENDERING_DOWNMIX, "Mine", {0.25, 22, 60, 170.5}, {}};
     vspk_status status{};
     status.size = sizeof status;
     status.state = VSPK_STATE_BUSY;
@@ -111,8 +111,19 @@ void test_changes() {
     CHECK(decode(encode(all).get(), &back, &why));
     Settings s = example().settings;
     back.apply(&s);
-    CHECK(s == (Settings{"", "Name", VSPK_MODE_ALWAYS, {}, 0, 0, 16384, VSPK_RENDERING_DOWNMIX, "", 1,
-                         5, 120, 175}));
+    // The values are for the HRTF that is chosen with them; those of the old one stay with it.
+    CHECK(s == (Settings{"", "Name", VSPK_MODE_ALWAYS, {}, 0, 0, 16384, VSPK_RENDERING_DOWNMIX, "",
+                         {1, 5, 120, 175}, {{"Mine", {0.25, 22, 60, 170.5}}}}));
+    Changes choice;
+    choice.hrtf = "Mine";
+    choice.room = 0.75;
+    choice.apply(&s);
+    CHECK(s.hrtf == "Mine" && s.values == (HrtfValues{0.75, 22, 60, 170.5}));
+    CHECK(s.others == (std::map<std::string, HrtfValues>{{"", {1, 5, 120, 175}}}));
+    choice.hrtf = "New";
+    choice.room.reset();
+    choice.apply(&s);
+    CHECK(s.values == HrtfValues() && s.others.size() == 2 && s.values_of("Mine").room == 0.75);
 
     const auto refused = [](const std::function<void(Changes *)> &make) {
         Changes c, result;
