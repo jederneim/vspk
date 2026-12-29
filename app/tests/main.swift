@@ -790,7 +790,7 @@ func pointer() async {
     f.model.tab = .speakers
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
                           backing: .buffered, defer: true)
-    let view = NSHostingView(rootView: MainView(model: f.model))
+    let view = WindowContent(rootView: MainView(model: f.model))
     window.contentView = view
     func areas(_ view: NSView) -> [Hand.Area] {
         (view as? Hand.Area).map { [$0] } ?? view.subviews.flatMap(areas)
@@ -825,6 +825,12 @@ func pointer() async {
     equal(NSCursor.current, .closedHand)
     check(!window.areCursorRectsEnabled)
     two[0].mouseExited(with: event(.mouseMoved, .zero))
+    equal(NSCursor.current, .closedHand)
+    // What a view without a pointer of its own does.
+    let update = NSEvent.enterExitEvent(with: .cursorUpdate, location: .zero, modifierFlags: [], timestamp: 0,
+                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                        trackingNumber: 0, userData: nil)!
+    two[0].superview?.cursorUpdate(with: update)
     equal(NSCursor.current, .closedHand)
     two[0].closed = false
     equal(NSCursor.current, .arrow)

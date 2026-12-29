@@ -1398,10 +1398,16 @@ daemon, and after a change to 96 kHz in the part recovery the output did not cal
 - "Out of bounds host time" of coreaudiod is no sign of trouble on the VM: it comes from the virtual output's clock, with a period of 260 ms where the driver's
   is 16384 frames, and as often in parts that passed.
 
-**F-183 A cursor rectangle did not give the hand over the speakers** (Mac, macOS 12.7, 2026-12-30, seen by the user). In the view from above the pointer
-became an open hand only over the speaker that had been clicked. Over the others, and during every drag, it was the arrow. The view had a cursor rectangle
-(`addCursorRect`) over each speaker; why AppKit did not follow it was not looked into. The app now sets the pointer itself at every movement
-over a speaker, and turns the window's cursor rectangles off while one is held.
+**F-183 A cursor rectangle did not give the hand over the speakers, and SwiftUI's views bring back the arrow** (Mac, macOS 12.7, 2026-12-30, seen by the
+user). In the view from above the pointer became an open hand only over the speaker that had been clicked. Over the others, and during every drag, it was the
+arrow.
+
+- The view had a cursor rectangle (`addCursorRect`) over each speaker. Why AppKit did not follow it was not looked into. The app now sets the pointer itself at
+  every movement over a speaker, and turns the window's cursor rectangles off while one is held.
+- That was not enough for a drag. In a trace of `-[NSCursor set]` during a real one, AppKit sent `cursorUpdate` at nearly every step. A view that does not handle it
+  passes it on to the view around it, and at the end the arrow is set. The content view of the window now stops it there while a hand is shown. In the same drag
+  the system's pointer (`NSCursor.currentSystem`) then stayed the closed hand, also away from the speaker.
+- Mouse events that the program sends to itself do not show this, since the window server sends no `cursorUpdate` for them.
 
 ## Rejected alternatives
 

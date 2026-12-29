@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = title
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        let view = NSHostingView(rootView: content)
+        let view = WindowContent(rootView: content)
         window.contentView = view
         window.contentMinSize = minimum
         if let screen = NSScreen.main {

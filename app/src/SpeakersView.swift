@@ -180,7 +180,7 @@ private extension ArrowKey {
 
 /// The pointer over what can be dragged: an open hand, and a closed one while it is held. It is set at every movement.
 /// A cursor rectangle of the window is not enough: over speakers that had not been clicked, and during a drag, the
-/// arrow showed (F-183).
+/// arrow showed (F-183). It needs `WindowContent` around it.
 struct Hand: NSViewRepresentable {
     let closed: Bool
 
@@ -208,6 +208,12 @@ struct Hand: NSViewRepresentable {
         private var isUnderPointer: Bool {
             guard let window = window else { return false }
             return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
+
+        /// Whether there is one to show.
+        static func showAgain() -> Bool {
+            shown?.show()
+            return shown != nil
         }
 
         private func show() {
@@ -249,6 +255,14 @@ struct Hand: NSViewRepresentable {
     }
     func makeNSView(context: Context) -> Area { Area() }
     func updateNSView(_ area: Area, context: Context) { area.closed = closed }
+}
+
+/// The content of a window with speakers. A view that has no pointer of its own passes `cursorUpdate` on to the one around it,
+/// and at the end AppKit sets the arrow. SwiftUI's views do so, also when they move along with a speaker that is held.
+final class WindowContent<Content: View>: NSHostingView<Content> {
+    override func cursorUpdate(with event: NSEvent) {
+        if !Hand.Area.showAgain() { super.cursorUpdate(with: event) }
+    }
 }
 
 /// Alone, so that the levels draw nothing else again.
