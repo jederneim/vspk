@@ -39,6 +39,7 @@ struct MainView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     switch model.tab {
                     case .output:
+                        if let setup = model.poorSetup { SetupSection(model: model, setup: setup) }
                         OutputSection(model: model)
                         PlayAsSection(model: model)
                         SettingsSection(title: "Levels") { MetersView(levels: model.levels) }
@@ -212,6 +213,27 @@ struct MetersView: View {
         }
         .frame(maxWidth: 36)
         .frame(height: Self.height)
+    }
+}
+
+// ---- The speaker setup of macOS, if it takes channels away
+
+private struct SetupSection: View {
+    @ObservedObject var model: SettingsModel
+    let setup: SpeakerSetup
+
+    var body: some View {
+        SettingsSection(title: "Speaker setup", busy: model.resettingSetup, message: model.messages[.setup],
+                        dismiss: { model.dismissMessage(in: .setup) }) {
+            Label {
+                Text(Texts.setup(setup)).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+            }
+            Button("Use \(Texts.fullSetup)") { Task { await model.resetSpeakerSetup() } }
+                .disabled(model.resettingSetup)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 

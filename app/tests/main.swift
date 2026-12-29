@@ -182,6 +182,56 @@ func buffer() async {
     equal(f.control.changes.count, count)
 }
 
+/// The hint about the setup in Audio MIDI Setup.
+@MainActor
+func speakerSetup() async {
+    let f = await Fixture.connected()
+    var spoken: [String] = []
+    f.model.announce = { spoken.append($0) }
+    func tell(_ setup: SpeakerSetup) {
+        f.control.state.speakerSetup = setup
+        f.control.sendState()
+    }
+    // Not while it is not known, and not for 5.1.
+    for setup in [SpeakerSetup.unknown, .rear71, .surround51] {
+        tell(setup)
+        equal(f.model.poorSetup, nil)
+    }
+    for setup in SpeakerSetup.allCases.dropFirst(3) {
+        tell(setup)
+        equal(f.model.poorSetup, setup)
+    }
+
+    f.control.delay = 0.03
+    f.control.setupRefusal = Refusal(result: VSPK_ERROR_DEVICE_REFUSED, why: "macOS refuses the speaker setup")
+    await f.model.resetSpeakerSetup()
+    check(f.model.messages[.setup]?.hasPrefix("macOS did not accept") == true)
+    check(f.model.hasMessage(in: .output) && !f.model.resettingSetup)
+    equal(spoken.count, 1)
+    // Set right in Audio MIDI Setup: the message goes with the hint, and its sign on the tab too.
+    tell(.rear71)
+    equal(f.model.messages, [:])
+
+    // It becomes right, or the device is hidden, while the answer is on its way.
+    tell(.stereo)
+    let reset = Task { await f.model.resetSpeakerSetup() }
+    await until { f.model.resettingSetup }
+    tell(.unknown)
+    await reset.value
+    equal(f.model.messages, [:])
+
+    f.control.setupRefusal = nil
+    tell(.stereo)
+    await f.model.resetSpeakerSetup()
+    equal(f.model.poorSetup, nil)
+    equal(spoken.last, "The speaker setup is “7.1 Rear Surround” now.")
+
+    equal(SpeakerSetup.surround71.name, "7.1 Surround")
+    equal(SpeakerSetup.allCases.filter { $0.name == nil }, [.unknown, .other])
+    check(Texts.setup(.stereo).hasPrefix("In Audio MIDI Setup, Virtual Speakers is set to “Stereo”. "))
+    check(!Texts.setup(.other).contains("other"))
+}
+
 /// A state from before a change may come after the answer. The control must not jump back for it.
 @MainActor
 func lateStates() async {
@@ -856,6 +906,8 @@ func fromC() {
     var state = vspk_control_state()
     withUnsafePointer(to: &settings) {
         state.settings = $0
+        state.speaker_setup = VSPK_SPEAKERS_OCTAGONAL
+        equal(ServiceState(state).speakerSetup, .octagonal)
         let empty = ServiceState(state)
         check(empty.settings.output == nil && empty.settings.apps.isEmpty && empty.router == nil)
         check(empty.error == nil && empty.hrtfs.isEmpty)
@@ -928,6 +980,7 @@ Task { @MainActor in
     await changes()
     await refusals()
     await buffer()
+    await speakerSetup()
     await lateStates()
     await slider()
     await angles()

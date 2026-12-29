@@ -74,6 +74,10 @@ final class DaemonControl: Control, @unchecked Sendable {
         }
     }
 
+    func resetSpeakerSetup() async -> Refusal? {
+        await call(on: changes) { control, why, size in vspk_control_reset_speaker_setup(control, why, size) }
+    }
+
     private func call(on queue: DispatchQueue,
                       _ body: @escaping @Sendable (OpaquePointer, UnsafeMutablePointer<CChar>, Int)
                           -> vspk_result) async -> Refusal? {
@@ -205,6 +209,8 @@ extension ServiceState {
         router = c.status.map { RouterStatus($0.pointee) }
         renderingUsed = Rendering(rawValue: c.rendering_used.rawValue) ?? .downmix
         error = text(c.error)
+        // One of a later version is not known here either.
+        speakerSetup = SpeakerSetup(rawValue: c.speaker_setup.rawValue) ?? .unknown
         hrtfs = UnsafeBufferPointer(start: c.hrtfs, count: c.hrtf_count).map {
             HRTF(name: text($0.name) ?? "", shipped: $0.shipped, room: $0.room,
                  angles: Angles(front: $0.front_angle, side: $0.side_angle, rear: $0.rear_angle))

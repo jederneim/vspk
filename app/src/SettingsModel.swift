@@ -17,11 +17,11 @@ final class SettingsModel: ObservableObject {
 
     /// The boxes in the tabs. Each can have a message of its own.
     enum Section: CaseIterable {
-        case output, rendering, speakers, mode, buffer
+        case setup, output, rendering, speakers, mode, buffer
 
         var tab: Tab {
             switch self {
-            case .output, .rendering: return .output
+            case .setup, .output, .rendering: return .output
             case .speakers: return .speakers
             case .mode, .buffer: return .operation
             }
@@ -64,6 +64,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var outputs: [Output]?
     @Published private(set) var messages: [Section: String] = [:]
     @Published private(set) var importing = false
+    @Published private(set) var resettingSetup = false
     /// Changes that the daemon has not answered for a while.
     @Published private(set) var slow: Set<Section> = []
     @Published private var pending: [Setting.Kind: Pending] = [:]
@@ -256,6 +257,21 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// The setup that apps should not have, if it is one.
+    var poorSetup: SpeakerSetup? { state.map(\.speakerSetup).flatMap { $0.losesChannels ? $0 : nil } }
+
+    func resetSpeakerSetup() async {
+        guard !resettingSetup else { return }
+        messages[.setup] = nil
+        resettingSetup = true
+        let refusal = await control.resetSpeakerSetup()
+        resettingSetup = false
+        // It may have become right by itself, or Virtual Speakers is hidden now.
+        if let refusal = refusal, poorSetup != nil { show(Texts.refusal(refusal), in: .setup) }
+        // The box goes, with the button in it.
+        if refusal == nil { announce("The speaker setup is \(Texts.fullSetup) now.") }
+    }
+
     private static func concerns(_ setting: Setting, _ hrtf: String) -> Bool {
         setting.kind.owner == hrtf || setting == .hrtf(hrtf)
     }
@@ -359,6 +375,7 @@ final class SettingsModel: ObservableObject {
             }
         case .state(let new):
             if new != state { state = new }
+            if poorSetup == nil, messages[.setup] != nil { messages[.setup] = nil }
             forgetArrived()
             if connection == .connected, phase != .connected { phase = .connected }
         case .outputs(let new):

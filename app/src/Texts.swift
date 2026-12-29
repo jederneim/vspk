@@ -96,6 +96,16 @@ enum Texts {
         "\(Int((Double(frames) * 1000 / Double(rate)).rounded())) ms"
     }
 
+    // ---- The speaker setup of macOS
+
+    static let fullSetup = "“\(SpeakerSetup.rear71.name!)”"
+
+    static func setup(_ setup: SpeakerSetup) -> String {
+        let what = setup.name.map { "is set to “\($0)”" } ?? "has speakers that were assigned by hand"
+        return "In Audio MIDI Setup, Virtual Speakers \(what). With this, apps leave channels out of surround sound or "
+            + "mix them together. \(fullSetup) lets them play all of them."
+    }
+
     // ---- Errors
 
     /// The daemon's and the router's own texts, in words for people who do not know what a router is. What is
@@ -126,6 +136,9 @@ enum Texts {
         "the import crashed": "The file is probably damaged.",
         "there are too many HRTFs": "There are too many HRTFs. Remove one first.",
         "there is no such HRTF": "This HRTF is not there any more.",
+        "Virtual Speakers is hidden": "Virtual Speakers is hidden from other apps at the moment.",
+        "macOS refuses the speaker setup":
+            "macOS did not accept the speaker setup. Try it in Audio MIDI Setup, under Configure Speakers.",
         "no answer from the daemon": "The background service did not answer. Try again.",
         "the daemon has another version":
             "The app and its background service have different versions. Quit the app and open it again.",

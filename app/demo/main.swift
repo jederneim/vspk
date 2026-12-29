@@ -19,7 +19,8 @@ final class Demo: NSObject {
     private var playing = false
 
     static let scenarios = ["playing", "idle", "apps", "no-output", "unplugged", "busy", "error", "refused",
-                            "many-outputs", "buffer-frames", "no-service", "other-version"]
+                            "many-outputs", "buffer-frames", "stereo-setup",
+                            "custom-setup", "no-service", "other-version"]
 
     private static let outputs = [
         Output(uid: "BuiltIn", name: "MacBook Pro Speakers", rate: 48000),
@@ -37,12 +38,14 @@ final class Demo: NSObject {
         state.settings.outputName = "USB Headphone Amplifier"
         state.router = Self.playingRouter
         state.renderingUsed = .binaural
+        state.speakerSetup = .rear71
         state.hrtfs = [HRTF(name: "KU100", shipped: true), HRTF(name: "My ears 2026", shipped: false, room: 0.3,
                             angles: Angles(front: 22, side: 100, rear: 150))]
         control.outputs = Self.outputs
         control.connection = .connected
         control.refusal = nil
         control.importRefusal = nil
+        control.setupRefusal = nil
         control.delay = 0.1
         playing = true
         switch scenario {
@@ -89,6 +92,11 @@ final class Demo: NSObject {
         case "buffer-frames":
             state.settings.buffer = .frames(128)
             state.router?.latencyFrames = 668
+        case "stereo-setup":
+            state.speakerSetup = .stereo
+        case "custom-setup":
+            state.speakerSetup = .other
+            control.setupRefusal = Refusal(result: VSPK_ERROR_DEVICE_REFUSED, why: "macOS refuses the speaker setup")
         case "no-service":
             control.connection = .noService
         case "other-version":

@@ -15,6 +15,7 @@ final class FakeControl: Control, @unchecked Sendable {
     var refusal: Refusal?
     var importRefusal: Refusal?
     var deleteRefusal: Refusal?
+    var setupRefusal: Refusal?
     /// The new state comes only with sendState().
     var holdsState = false
 
@@ -97,6 +98,14 @@ final class FakeControl: Control, @unchecked Sendable {
         deleted.append(name)
         if state.settings.hrtf == name { state.apply(.hrtf("")) }
         state.hrtfs.removeAll { $0.name == name }
+        sendState()
+        return nil
+    }
+
+    @MainActor func resetSpeakerSetup() async -> Refusal? {
+        await wait()
+        if let refusal = setupRefusal { return refusal }
+        state.speakerSetup = .rear71
         sendState()
         return nil
     }

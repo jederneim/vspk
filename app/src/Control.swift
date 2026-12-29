@@ -138,6 +138,19 @@ struct RouterStatus: Equatable, Sendable {
     var stepLatencies: [BufferStep: UInt32] = [:]
 }
 
+/// The speakers that Audio MIDI Setup has for Virtual Speakers (docs/SPEC.md 11).
+enum SpeakerSetup: UInt32, CaseIterable, Sendable {
+    case unknown = 0, rear71, surround51, stereo, quadraphonic, surround61, surround71, hexagonal, octagonal, other
+
+    /// As Audio MIDI Setup calls it. Nil: it has no name.
+    var name: String? {
+        self == .other ? nil : vspk_speaker_setup_name(vspk_speaker_setup(rawValue)).map { String(cString: $0) }
+    }
+
+    /// Apps leave out or mix together what would be sound of its own. 5.1 can be a sensible choice (F-147).
+    var losesChannels: Bool { ![.unknown, .rear71, .surround51].contains(self) }
+}
+
 struct ServiceState: Equatable, Sendable {
     var version = ""
     var settings = Settings()
@@ -145,6 +158,7 @@ struct ServiceState: Equatable, Sendable {
     var renderingUsed = Rendering.downmix
     var error: String?
     var hrtfs: [HRTF] = []
+    var speakerSetup = SpeakerSetup.unknown
 
     /// The chosen HRTF, "" for the shipped one also if it was set by its name.
     var chosenHRTF: String {
@@ -222,4 +236,6 @@ protocol Control: AnyObject, Sendable {
     func set(_ setting: Setting) async -> Refusal?
     func importHRTF(name: String, from file: URL) async -> Refusal?
     func deleteHRTF(name: String) async -> Refusal?
+    /// To "7.1 Rear Surround"
+    func resetSpeakerSetup() async -> Refusal?
 }
