@@ -74,6 +74,10 @@ final class DaemonControl: Control, @unchecked Sendable {
         }
     }
 
+    func resetSpeakerSetup() async -> Refusal? {
+        await call(on: changes) { control, why, size in vspk_control_reset_speaker_setup(control, why, size) }
+    }
+
     private func call(on queue: DispatchQueue,
                       _ body: @escaping @Sendable (OpaquePointer, UnsafeMutablePointer<CChar>, Int)
                           -> vspk_result) async -> Refusal? {
@@ -121,6 +125,9 @@ func withC<Result>(_ setting: Setting,
     case .hold(let seconds):
         settings.hold_seconds = seconds
         return body(&settings, VSPK_SETTING_HOLD)
+    case .buffer(let step):
+        settings.buffer = vspk_buffer(step.rawValue)
+        return body(&settings, VSPK_SETTING_BUFFER)
     case .rendering(let rendering):
         settings.rendering = vspk_rendering(rendering.rawValue)
         return body(&settings, VSPK_SETTING_RENDERING)
@@ -172,6 +179,11 @@ extension RouterStatus {
     init(_ c: vspk_status) {
         self.init(state: RouterState(rawValue: c.state.rawValue) ?? .stopped, attached: c.attached,
                   playing: c.playing, rate: c.sample_rate, latencyFrames: c.reported_latency_frames)
+        let latencies = withUnsafeBytes(of: c.step_latency_frames) { Array($0.bindMemory(to: UInt32.self)) }
+        for step in BufferStep.allCases {
+            let frames = latencies[Int(step.rawValue - VSPK_BUFFER_LOW_LATENCY.rawValue)]
+            if frames > 0 { stepLatencies[step] = frames }
+        }
     }
 }
 
@@ -182,6 +194,7 @@ extension Settings {
         mode = Mode(rawValue: c.mode.rawValue) ?? .onDemand
         apps = UnsafeBufferPointer(start: c.apps, count: c.app_count).compactMap(text)
         hold = c.hold_seconds
+        buffer = BufferStep(rawValue: c.buffer.rawValue).map(Buffer.step) ?? .frames(c.buffer_frames)
         rendering = Rendering(rawValue: c.rendering.rawValue) ?? .binaural
         hrtf = text(c.hrtf) ?? ""
         room = c.room
@@ -196,6 +209,8 @@ extension ServiceState {
         router = c.status.map { RouterStatus($0.pointee) }
         renderingUsed = Rendering(rawValue: c.rendering_used.rawValue) ?? .downmix
         error = text(c.error)
+        // One of a later version is not known here either.
+        speakerSetup = SpeakerSetup(rawValue: c.speaker_setup.rawValue) ?? .unknown
         hrtfs = UnsafeBufferPointer(start: c.hrtfs, count: c.hrtf_count).map {
             HRTF(name: text($0.name) ?? "", shipped: $0.shipped, room: $0.room,
                  angles: Angles(front: $0.front_angle, side: $0.side_angle, rear: $0.rear_angle))

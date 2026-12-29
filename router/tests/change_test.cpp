@@ -222,6 +222,22 @@ void slow_preparation() {
     EVENTUALLY(plays_constant(rig, 0.5f));
 }
 
+// start() waits for the processor, also if the output is looked at again meanwhile. Whoever asks after it gets the
+// whole latency.
+void starts_idle_when_ready() {
+    Rig rig(Mode{VSPK_MODE_ON_DEMAND, 0});
+    Seen seen;
+    seen.hold = true;
+    rig.router->set_processor(make(seen, 0.25f, 40));
+    Call call([&] { return rig.router->start(); });
+    EVENTUALLY(rig.state() == VSPK_STATE_IDLE);
+    sleep_seconds(1.3);  // it looks once a second
+    CHECK(!call.returned());
+    seen.hold = false;
+    CHECK(call.result() == VSPK_OK);
+    CHECK(rig.router->status().reported_latency_frames == kTarget + kTiming.latency + 40);
+}
+
 // While the output is off, a change is published at once and opens nothing. A processor that has played
 // is prepared again right away, so that the next sound need not wait for it.
 void while_idle() {
@@ -414,7 +430,7 @@ void fails_without_the_flag() {
 
 const std::vector<List> kLists = {
     {"", {{"fades", fades_during_a_sound}, {"latency", another_latency}, {"levels", levels}}},
-    {"", {{"many", many_changes}, {"idle", while_idle}}},
+    {"", {{"many", many_changes}, {"idle", while_idle}, {"start", starts_idle_when_ready}}},
     {"", {{"slow", slow_preparation}}},
     {"", {{"silent", without_callbacks}, {"flag", fails_without_the_flag}}},
     {"", {{"missing", waits_for_the_output}}},

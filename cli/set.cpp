@@ -64,6 +64,7 @@ void add_fields(void *context, const vspk_control_state *state) {
         latencies += (i ? "," : "") + (frames ? std::to_string(frames) : "null");
     }
     add("step_latency", state->status ? "[" + latencies + "]" : "null");
+    add("speaker_setup", text(vspk_speaker_setup_name(state->speaker_setup)));
     add("state", state->status ? json_string(state_name(state->status->state)) : "null");
     add("error", text(state->error));
     add("error_time", state->error ? json_number(state->error_time, 0) : "null");

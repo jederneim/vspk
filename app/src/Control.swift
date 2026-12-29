@@ -13,6 +13,16 @@ enum Rendering: UInt32, CaseIterable, Sendable {
     case binaural = 0, downmix
 }
 
+/// How large the IO buffer of the output is (docs/SPEC.md 5.1).
+enum BufferStep: UInt32, CaseIterable, Sendable {
+    case lowLatency = 1, standard, stable
+}
+
+enum Buffer: Equatable, Sendable {
+    case step(BufferStep)
+    case frames(UInt32)  // from the command line or an old settings file; the app only shows it
+}
+
 /// Two speakers with the same angle, one on each side.
 enum SpeakerPair: CaseIterable, Sendable {
     case front, side, rear
@@ -56,6 +66,7 @@ struct Settings: Equatable, Sendable {
     var mode = Mode.onDemand
     var apps: [String] = []
     var hold = 10.0
+    var buffer = Buffer.step(.standard)
     var rendering = Rendering.binaural
     var hrtf = ""  // "" = the one that is shipped
     var room = 0.5
@@ -64,7 +75,7 @@ struct Settings: Equatable, Sendable {
 
 /// One change of one setting. HRTFs have the names of the setting: "" = the shipped one.
 enum Setting: Equatable, Sendable {
-    case output(String?), mode(Mode), apps([String]), hold(Double)
+    case output(String?), mode(Mode), apps([String]), hold(Double), buffer(BufferStep)
     case rendering(Rendering), hrtf(String)
     // These belong to an HRTF, which need not be the chosen one by the time the daemon gets them.
     case room(Double, of: String)
@@ -72,7 +83,7 @@ enum Setting: Equatable, Sendable {
 
     /// Of several changes of one kind only the last counts.
     enum Kind: Hashable, Sendable {
-        case output, mode, apps, hold, rendering, hrtf, room(of: String), angles(of: String)
+        case output, mode, apps, hold, buffer, rendering, hrtf, room(of: String), angles(of: String)
 
         /// The HRTF that it belongs to.
         var owner: String? {
@@ -89,6 +100,7 @@ enum Setting: Equatable, Sendable {
         case .mode: return .mode
         case .apps: return .apps
         case .hold: return .hold
+        case .buffer: return .buffer
         case .rendering: return .rendering
         case .hrtf: return .hrtf
         case .room(_, let hrtf): return .room(of: hrtf)
@@ -122,6 +134,21 @@ struct RouterStatus: Equatable, Sendable {
     var playing: Bool
     var rate: UInt32           // Hz, 0 = not known
     var latencyFrames: UInt32
+    /// What the latency is or would be with each step. Those that are not known are missing.
+    var stepLatencies: [BufferStep: UInt32] = [:]
+}
+
+/// The speakers that Audio MIDI Setup has for Virtual Speakers (docs/SPEC.md 11).
+enum SpeakerSetup: UInt32, CaseIterable, Sendable {
+    case unknown = 0, rear71, surround51, stereo, quadraphonic, surround61, surround71, hexagonal, octagonal, other
+
+    /// As Audio MIDI Setup calls it. Nil: it has no name.
+    var name: String? {
+        self == .other ? nil : vspk_speaker_setup_name(vspk_speaker_setup(rawValue)).map { String(cString: $0) }
+    }
+
+    /// Apps leave out or mix together what would be sound of its own. 5.1 can be a sensible choice (F-147).
+    var losesChannels: Bool { ![.unknown, .rear71, .surround51].contains(self) }
 }
 
 struct ServiceState: Equatable, Sendable {
@@ -131,6 +158,7 @@ struct ServiceState: Equatable, Sendable {
     var renderingUsed = Rendering.downmix
     var error: String?
     var hrtfs: [HRTF] = []
+    var speakerSetup = SpeakerSetup.unknown
 
     /// The chosen HRTF, "" for the shipped one also if it was set by its name.
     var chosenHRTF: String {
@@ -141,6 +169,10 @@ struct ServiceState: Equatable, Sendable {
         hrtfs.firstIndex { hrtf.isEmpty ? $0.shipped : $0.name == hrtf && !$0.shipped }
     }
 
+    func angles(of hrtf: String) -> Angles {
+        hrtf == chosenHRTF ? settings.angles : index(of: hrtf).map { hrtfs[$0].angles } ?? Angles()
+    }
+
     /// Changes it as the daemon would.
     mutating func apply(_ setting: Setting) {
         switch setting {
@@ -148,6 +180,7 @@ struct ServiceState: Equatable, Sendable {
         case .mode(let mode): settings.mode = mode
         case .apps(let apps): settings.apps = apps
         case .hold(let seconds): settings.hold = seconds
+        case .buffer(let step): settings.buffer = .step(step)
         case .rendering(let rendering): settings.rendering = rendering
         case .hrtf(let name):
             guard name != settings.hrtf else { return }
@@ -203,4 +236,6 @@ protocol Control: AnyObject, Sendable {
     func set(_ setting: Setting) async -> Refusal?
     func importHRTF(name: String, from file: URL) async -> Refusal?
     func deleteHRTF(name: String) async -> Refusal?
+    /// To "7.1 Rear Surround"
+    func resetSpeakerSetup() async -> Refusal?
 }

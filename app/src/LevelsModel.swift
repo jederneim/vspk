@@ -55,6 +55,9 @@ final class LevelsModel: ObservableObject {
         timer = nil
     }
 
+    /// How much of a meter is filled, 0 to 1.
+    nonisolated static func part(_ decibels: Double) -> Double { min(max(1 - decibels / floor, 0), 1) }
+
     static func decibels(_ linear: Float) -> Double {
         guard linear.isFinite, linear > 0 else { return floor }
         return max(20 * log10(Double(linear)), floor)

@@ -727,7 +727,8 @@ shipped one. If the settings are accepted but the router has a problem, `set` su
 
 `status` also shows the daemon's part: its version, all settings, the rendering in use, the router's state and the
 last error. `buffer` is the name of the step or the number of frames, and `step_latency` lists what the three steps give in reported
-latency, in frames, with the present output and rate (5.2; null if it is not known). In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
+latency, in frames, with the present output and rate (5.2; null if it is not known). `speaker_setup` is the setup of 11,
+as Audio MIDI Setup names it, `other` for one without a name, or null if there is none to read. In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
 lines begin with `daemon.`.
 
 ### 7.1 Development commands
@@ -914,6 +915,13 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   be chosen if its file is in order.
 - The imported HRTFs belong to the daemon too: it stores, lists and deletes them. It waits for the process that
   reads a SOFA file on a queue of its own, one import at a time.
+- **Speaker setup.** Audio MIDI Setup keeps one for Virtual Speakers, in macOS and not in the driver (F-140). Every setup
+  but "7.1 Rear Surround" takes channels away from the apps before the sound gets here (F-143 to F-145). The daemon does
+  not follow it (F-146), but reads it as any client of the audio system can, listens for changes, registers again after a restart
+  of coreaudiod, and names it in its state: one of those of F-143, "other", or unknown while the device is
+  hidden or the audio system does not say. It sets "7.1 Rear Surround" when a client asks for that, and never by itself. The daemon
+  does it and not the app, so that the app needs no audio system of its own and hears of the result in the same way as of
+  every other change. Only the layout is set; the pair for stereo stays.
 - It logs to the unified log, errors and changes of state only.
 
 ## 12. Control protocol
@@ -923,13 +931,14 @@ the app and the CLI use its C API.
 
 | Request | Reply |
 |---|---|
-| state | version, settings, router status (as `vspk_status`, with the latency that each step of the buffer gives), rendering in use, last error, HRTFs, each with its angles and room |
+| state | version, settings, router status (as `vspk_status`, with the latency that each step of the buffer gives), rendering in use, last error, HRTFs, each with its angles and room, the speaker setup (11) |
 | outputs | what `vspk_list_outputs` gives |
 | set | done, or an error and its reason; all of the changes or none |
 | import HRTF, delete HRTF (5.9) | done, or an error and its reason |
+| reset speaker setup (11) | done, or an error and its reason |
 | subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
 
-A request carries the protocol's version (3) and its name; a reply has a result, the values of `vspk_result`, and
+A request carries the protocol's version (4) and its name; a reply has a result, the values of `vspk_result`, and
 for an error a text in English.
 
 - **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an
@@ -958,29 +967,64 @@ An ordinary app with one main window, for macOS 12 and later, in English. It sho
 holds, and keeps no settings of its own about the sound. Closing the window or quitting the app does not
 affect the sound.
 
-- The window fits a small screen: what the router does now is always at the top, and the rest is in three **tabs**,
-  "Output" (with the level meters), "Rendering" and "Operation" (the operating mode). The menu View has them too, with
-  Command-1 to Command-3. A tab whose change was refused while another one is shown gets a warning sign.
+- The window fits a small screen: what the router does now is always at the top, and the rest is in three **tabs**: "Output"
+  (the device, binaural or plain stereo, the level meters), "Speakers" (the HRTF and all that belongs to it) and "Operation" (the
+  operating mode and the buffer). The menu View has them too, with Command-1 to Command-3. The window opens with
+  580 x 660, in which the whole tab "Speakers" can be seen, and can be made as small as 440 x 360, where the tabs scroll.
+- **Speaker setup**, at the top of "Output" and only if there is something to say: if Audio MIDI Setup has something else than "7.1 Rear
+  Surround" or "5.1 Surround" for Virtual Speakers (11), the app names it, says that apps leave channels out or mix them
+  together then, and has a button that sets "7.1 Rear Surround". 5.1 can be a sensible choice (F-147). The hint comes and goes
+  as the setup changes, also while the app is open. There is none while the setup is unknown, as with a hidden device. The app never
+  sets it without the button.
 - **Output**: a list of the devices that can be used. A chosen device that is unplugged stays in the list,
   marked as such. The last entry is "None": nothing is played, and the virtual device is hidden (11).
+- **Play as**, in "Output", since it depends on what is connected there: binaural for headphones or plain stereo for
+  loudspeakers, each with a sentence. If the router plays something else than was chosen, the app says so here.
+- **Speakers** is one box, because all in it belongs to the HRTF at its top: the angles and the room change with it (5.9), and a
+  sentence says that each HRTF keeps its own. From top to bottom:
+  - the HRTF, as a pop-up menu, and beside it a menu "…" with "Import…" and "Remove…". An imported HRTF gets the name of its
+    file, with a number if there is one of that name, and is chosen at once. Removing asks first, and says that the angles and
+    the room go too; if it was in use, the shipped one takes its place. The shipped one cannot be removed.
+  - the view from above, and beside it the numbers (both below)
+  - the amount of room
+  - With plain stereo, all of this is dimmed and cannot be used. A line above says why, with a button "Use Binaural".
+- Room and angles of another HRTF are shown as soon as it is chosen, also if the
+  daemon takes its time. Every change of them names the HRTF whose values were shown when it was made. So a slider that
+  has just been moved, or a number that is still being typed, counts for that one, whatever is chosen meanwhile. If the HRTF
+  changes while a speaker is dragged, as by the CLI, the drag ends there; the new HRTF keeps its angles.
+- **View from above**: the listener in the middle, looking up, and the seven speakers on a circle around them.
+  - Dragging a speaker moves its partner on the other side too, in whole degrees. It does not jump to the pointer when it is
+    taken hold of, and beyond the end of its range it stays at that end, also if the pointer goes past 0 or 180°.
+  - The ranges are drawn on the circle as bands, with gaps where two meet. Those of the pair under the pointer, being dragged,
+    or with the keyboard focus are strong, its speakers have the accent color, and its angle is shown in the listener's
+    head. Beside the speakers there would be no room for it at 5 and 175°.
+  - C stands at 0° and cannot be moved. LFE has no direction: it is a plain square inside the circle, to the left in front of the
+    listener. Straight in front would look like a direction.
+  - Each speaker glows with the level of its channel, larger and stronger the louder it is, red above 0 dB. That shows where
+    the sound is; how loud it is can be read from the meters in "Output".
+  - A speaker that was clicked, or reached with the tab key, is moved by the arrow keys, 1° each, **to where the arrow
+    points** on the screen: on the left side, the left arrow makes the front angle larger, on the right side smaller. The
+    side speakers take only up and down, because left and right would turn around at 90°.
+  - The open hand over the speakers belongs to the view and goes with it, also if the tab changes under the pointer.
+- **Numbers**: for front, side and rear a field, also with decimals, a stepper of 1°, and the range below. "Reset" sets the
+  three angles back to their defaults, and nothing else. It is off while they have them. The reset is one change, and so are
+  changes of several pairs that are under way together.
 - **Operating mode**: the three modes of 5.6, each with a sentence that says when the output runs, what
   happens to the beginning of a sound, and whom it suits. With `apps`, the list of apps, chosen in the file
   dialog or from the running apps with a Dock icon, and shown with name and icon. With `on-demand` and `apps`, the hold time.
-- **Rendering**: binaural or plain downmix; for binaural, the HRTF with import and removal, and the amount of room.
-  If the router plays something else than was chosen, the app says so. An imported HRTF gets the name of its file,
-  with a number if there is one of that name, and is chosen at once. Removing one asks first; if it was in use, the
-  shipped one takes its place.
-- Room and angles belong to the HRTF (5.9), and the app shows those of another one as soon as it is chosen, also if the
-  daemon takes its time. Every change of them names the HRTF whose values were shown when it was made. So a slider that
-  has just been moved, or a number that is still being typed, counts for that one, whatever is chosen meanwhile.
-- **Angles**, in the same tab and only for binaural: front, side and rear, each with a slider in whole degrees and a field
-  for the number, also with decimals, and one button that sets the three back to their defaults, and nothing else. It is
-  off while they have them. The reset is one change, and so are changes of several pairs that are under way together.
-- **State**: what the router does now, rate and latency, the last error in plain words, and a **level meter
-  for each of the 8 channels**, so that one can see which speakers an app uses. They show the ring, before volume and
-  rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for
-  only while the window can be seen.
-- Changes take effect at once; there is no Apply button. A refused change jumps back and says why, next to the setting.
+- **Buffer**, in "Operation": the steps of 5.1, "Low latency", "Standard" and "Stable", each with a sentence that says whom it
+  suits, and with the whole latency that it gives with the present output, as the router reports it (12); without a number while
+  that is not known. "Stable" is for sound that breaks up, as it can at high sample rates on a busy Mac (F-162). A sentence says that a change
+  interrupts the sound for a moment. If the buffer is set to a number of frames, by the CLI or an older
+  settings file, no step is chosen, and the app shows the number. Choosing a step replaces it; the app cannot set a number itself.
+- **State**: what the router does now, rate and latency, the last error in plain words. While the daemon replaces the router,
+  as after a change of the buffer, the app goes on showing the old one until the new one is there, for 1.5 s at most. A **level meter
+  for each of the 8 channels**, in "Output", so that one can see which speakers an app uses. They show the ring, before volume and
+  rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. The glow in "Speakers"
+  follows the same values. Levels are asked for only while the window can be seen.
+- Changes take effect at once; there is no Apply button. A refused change jumps back and says why, at the top of the box with the
+  setting. A tab whose change was refused while another one is shown gets a warning sign. "Use Binaural" belongs to "Play as",
+  but its refusal is shown in "Speakers" too, where the button is.
   One change is sent at a time, and of several for one setting (of one HRTF) only the last, so that a slider does
   not leave a queue behind. A change stays visible until the daemon's state has it.
 - If the daemon does not answer for 2 s, the app says so and what to do, and connects by itself when the daemon is back.
@@ -993,4 +1037,6 @@ affect the sound.
   works without the daemon. A test compares the bundle with `LICENSES/`.
 - **Icon**: that of the driver, from `design/icons/`: compiled from `VirtualSpeakers.icon` for macOS 26 and
   later, `VirtualSpeakers.icns` before.
-- Usable with the keyboard and VoiceOver; every control has a label.
+- Usable with the keyboard and VoiceOver; every control has a label. In the view from above VoiceOver finds one slider for
+  each pair, "Angle of the front speakers", with steps of 1° (F-124). The drawings, C and LFE are hidden from it, and
+  so are the steppers, which would say the same again; the fields are not.

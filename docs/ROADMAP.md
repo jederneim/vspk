@@ -221,11 +221,11 @@ Decided by the user on 2026-12-29:
 |---|---|---|---|---|
 | S1 | Study: buffers and the cost of rendering | | test Mac | done 2026-12-29 (F-132 to F-136) |
 | S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | done 2026-12-29 (F-140 to F-148) |
-| S3 | Study: design of the app | | none | done 2026-12-29, design in `design/app` |
+| S3 | Study: design of the app | | none | done 2026-12-29, now SPEC 13 |
 | M12 | Settings for each HRTF | | both, after S1 and S2 | done 2026-12-29 (F-150 to F-153) |
 | M13 | Silent channels, three buffer steps | S1, M12 | both | done 2026-12-29 (F-160 to F-163) |
 | M14 | Following the speaker setup | | | withdrawn 2026-12-29 (F-146) |
-| M15 | New design of the app, hint about the speaker setup | S2, S3, M13 | both | |
+| M15 | New design of the app, hint about the speaker setup | S2, S3, M13 | both | done 2026-12-29 (F-170 to F-173) |
 | M16 | Acceptance | all | both | |
 
 ```
@@ -309,7 +309,10 @@ sound gets to the driver, so following it gives the user nothing (F-146). What r
 
 ### M15 New design of the app
 
-- The design chosen in S3: `design/app/SPEC-13-draft.md`, with what it lists as open.
+- The design that the user chose in S3 out of three, as a prototype to try: the tabs "Output", "Speakers" and "Operation", with "Speakers"
+  as the settings of the chosen HRTF and a view from above (SPEC 13). Not chosen: a list of the HRTFs beside a smaller circle, and one
+  page with the output, a large circle and the HRTF together.
+- The three steps of the buffer, with the latency of each.
 - **Hint about the speaker setup**: if the setup stored for Virtual Speakers is neither "7.1 Rear Surround" nor "5.1 Surround", the
   app says so, with a button that sets "7.1 Rear Surround". 5.1 is left out because it has a use with VLC (F-147). Nothing is set back
   without the user. The daemon reads the setup as a client of the HAL, listens for changes, also after a restart of coreaudiod (F-141),

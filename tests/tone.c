@@ -9,6 +9,7 @@
 #include <CoreAudio/CoreAudio.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,8 @@ static const char usage_text[] =
     "                 [--only K]               a tone on client channel K alone\n"
     "       vspk-tone [--device UID] --show | --wait-present S | --wait-absent S\n"
     "       vspk-tone [--device UID] --set-rate HZ | --set-volume V | --set-mute 0|1\n"
+    "       vspk-tone [--device UID] --set-layout LABEL,...   the speaker setup: AudioChannelLabels, as --show prints\n"
+    "                                them, 4294967295 for a channel without a speaker\n"
     "       vspk-tone --default              print the UID of the default output\n"
     "       vspk-tone [--device UID] --set-default\n"
     "       vspk-tone --device UID --wrap NEW_UID     make an aggregate that holds only the device\n"
@@ -168,6 +171,27 @@ static void show(AudioObjectID device) {
     AudioObjectGetPropertyData(device, &address, 0, NULL, &size, &decibels);
     printf("\nvolume=%.4f\nvolume_db=%.2f\n", (double)volume, (double)decibels);
     printf("muted=%u\n", get_u32(device, output(kAudioDevicePropertyMute)));
+}
+
+static void set_layout(AudioObjectID device, const char *labels) {
+    union {
+        AudioChannelLayout layout;
+        char bytes[1024];
+    } all = {.layout = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions}};
+    AudioChannelDescription *const descriptions = all.layout.mChannelDescriptions;
+    UInt32 count = 0;
+    for (const char *at = labels; count < MAX_CHANNELS; at++) {
+        char *end = NULL;
+        descriptions[count++].mChannelLabel = (AudioChannelLabel)strtoul(at, &end, 10);
+        if (end == at || (*end && *end != ',')) usage();
+        at = end;
+        if (!*at) break;
+    }
+    all.layout.mNumberChannelDescriptions = count;
+    const AudioObjectPropertyAddress address = output(kAudioDevicePropertyPreferredChannelLayout);
+    const UInt32 size =
+        (UInt32)(offsetof(AudioChannelLayout, mChannelDescriptions) + count * sizeof *descriptions);
+    check("set the layout", AudioObjectSetPropertyData(device, &address, 0, NULL, size, &all));
 }
 
 static double now(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9; }
@@ -403,6 +427,8 @@ int main(int argc, char **argv) {
         unwrap(uid, device);
     } else if (!strcmp(action, "--set-rate")) {
         set_rate(device, number(value, 1, 1e6));
+    } else if (!strcmp(action, "--set-layout")) {
+        set_layout(device, value);
     } else if (!strcmp(action, "--set-volume")) {
         const AudioObjectPropertyAddress address = output(kAudioDevicePropertyVolumeScalar);
         const Float32 volume = (Float32)number(value, 0, 1);

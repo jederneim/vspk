@@ -15,6 +15,7 @@
 
 #include "import_process.h"
 #include "plist_file.h"
+#include "speaker_setup.h"
 
 namespace vspk {
 namespace {
@@ -99,6 +100,10 @@ DaemonSystem real_daemon_system() {
                 [](void *context) { static_cast<Watch *>(context)->changed(); }, watch.get(),
                 &watch->handle);
     };
+    const auto setup = std::make_shared<SpeakerSetup>();
+    s.read_setup = [setup] { return setup->read(); };
+    s.watch_setup = [setup](std::function<void()> changed) { setup->watch(std::move(changed)); };
+    s.reset_setup = [setup] { return setup->reset(); };
     // The executable lies in the app, at Contents/MacOS/vspk.
     const std::string program = own_path();
     const std::string contents = program.substr(0, program.rfind("/MacOS/"));
@@ -147,13 +152,16 @@ Daemon::Daemon(DaemonSystem system, std::function<void(unsigned)> changed)
     // The audio system may not answer, and clients should not wait for it.
     dispatch_async(listing_, ^{
       system_.watch_outputs([this] { look_at_outputs(); });
+      system_.watch_setup([this] { look_at_setup(); });
     });
     look_at_outputs();
+    look_at_setup();
 }
 
 Daemon::~Daemon() {
     dispatch_sync(listing_, ^{
       system_.watch_outputs(nullptr);
+      system_.watch_setup(nullptr);
     });
     dispatch_sync(imports_, ^{
     });
@@ -178,6 +186,7 @@ State Daemon::state() {
         const std::lock_guard guard(lock_);
         s.settings = settings_;
         s.rendering_used = rendering_used_;
+        s.speaker_setup = setup_;
         s.settings.others.clear();
         s.hrtfs.push_back({kShippedHrtf, true, settings_.values_of("")});
         for (const std::string &name : hrtfs_)
@@ -224,6 +233,31 @@ void Daemon::look_at_outputs() {
             outputs_ = std::move(found);
         }
         changed_(kOutputsPart);
+    });
+}
+
+void Daemon::look_at_setup() {
+    dispatch_async(listing_, ^{
+      const vspk_speaker_setup now = system_.read_setup();
+      {
+          const std::lock_guard guard(lock_);
+          if (now == setup_) return;
+          setup_ = now;
+      }
+      changed_(kStatePart);
+    });
+}
+
+void Daemon::reset_setup(Done done) {
+    dispatch_async(listing_, ^{
+      const vspk_result result = system_.reset_setup();
+      if (result == VSPK_ERROR_DEVICE_NOT_FOUND) return done(result, "Virtual Speakers is hidden");
+      if (result != VSPK_OK) return done(result, "macOS refuses the speaker setup");
+      // So that whoever asked finds it in the state.
+      look_at_setup();
+      dispatch_async(listing_, ^{
+        done(VSPK_OK, "");
+      });
     });
 }
 

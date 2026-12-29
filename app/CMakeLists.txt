@@ -4,7 +4,8 @@
 # Swift, so swiftc is called here, once for each architecture.
 
 set(app_sources AppCatalog.swift AppDelegate.swift Control.swift DaemonControl.swift LevelsModel.swift
-  Licenses.swift LicensesView.swift MainView.swift RadioRow.swift SettingsModel.swift Texts.swift)
+  Licenses.swift LicensesView.swift MainView.swift NumberField.swift RadioRow.swift SettingsModel.swift
+  SpeakerCircle.swift SpeakersSection.swift SpeakersView.swift Texts.swift)
 list(TRANSFORM app_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/src/")
 set(fake_source "${CMAKE_CURRENT_SOURCE_DIR}/fake/FakeControl.swift")
 

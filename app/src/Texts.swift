@@ -11,11 +11,11 @@ enum Texts {
         var detail: String
     }
 
-    static func name(_ tab: SettingsModel.Section) -> String {
+    static func name(_ tab: SettingsModel.Tab) -> String {
         switch tab {
         case .output: return "Output"
-        case .rendering: return "Rendering"
-        case .mode: return "Operation"
+        case .speakers: return "Speakers"
+        case .operation: return "Operation"
         }
     }
 
@@ -29,6 +29,8 @@ enum Texts {
         }
     }
 
+    static func angle(_ pair: SpeakerPair) -> String { "Angle of the \(name(pair).lowercased()) speakers" }
+
     static func angleRange(_ pair: SpeakerPair) -> String {
         "Enter an angle from \(Int(pair.range.lowerBound)) to \(Int(pair.range.upperBound)) degrees for the "
             + "\(name(pair).lowercased()) speakers."
@@ -41,12 +43,15 @@ enum Texts {
             return Status(kind: .waiting, title: "No output chosen",
                           detail: "Choose one under Output. Until then, Virtual Speakers is hidden from other apps.")
         }
-        guard let router = state.router else {
-            let why = state.error.map(error) ?? "The sound cannot be played at the moment."
-            return Status(kind: .problem, title: "Not running",
-                          detail: "\(why) This is tried again every few seconds.")
-        }
         let output = state.settings.outputName.flatMap { $0.isEmpty ? nil : "“\($0)”" } ?? "The output"
+        guard let router = state.router else {
+            // Another output or buffer needs a new one, which takes a moment.
+            guard let why = state.error else {
+                return Status(kind: .waiting, title: "Starting", detail: "\(output) is being started.")
+            }
+            return Status(kind: .problem, title: "Not running",
+                          detail: "\(error(why)) This is tried again every few seconds.")
+        }
         switch router.state {
         case .missing:
             return Status(kind: .waiting, title: "Output not connected",
@@ -82,8 +87,26 @@ enum Texts {
             ? "\(Int(kilohertz)) kHz" : "\((kilohertz * 1000).rounded() / 1000) kHz"
     }
 
-    static func latency(_ router: RouterStatus) -> String {
-        "\(Int((Double(router.latencyFrames) * 1000 / Double(router.rate)).rounded())) ms"
+    static func latency(_ router: RouterStatus) -> String { milliseconds(router.latencyFrames, router.rate) }
+
+    /// Empty if it is not known.
+    static func latency(_ step: BufferStep, _ router: RouterStatus?) -> String {
+        guard let router = router, router.rate > 0, let frames = router.stepLatencies[step] else { return "" }
+        return "about \(milliseconds(frames, router.rate))"
+    }
+
+    private static func milliseconds(_ frames: UInt32, _ rate: UInt32) -> String {
+        "\(Int((Double(frames) * 1000 / Double(rate)).rounded())) ms"
+    }
+
+    // ---- The speaker setup of macOS
+
+    static let fullSetup = "“\(SpeakerSetup.rear71.name!)”"
+
+    static func setup(_ setup: SpeakerSetup) -> String {
+        let what = setup.name.map { "is set to “\($0)”" } ?? "has speakers that were assigned by hand"
+        return "In Audio MIDI Setup, Virtual Speakers \(what). With this, apps leave channels out of surround sound or "
+            + "mix them together. \(fullSetup) lets them play all of them."
     }
 
     // ---- Errors
@@ -116,6 +139,9 @@ enum Texts {
         "the import crashed": "The file is probably damaged.",
         "there are too many HRTFs": "There are too many HRTFs. Remove one first.",
         "there is no such HRTF": "This HRTF is not there any more.",
+        "Virtual Speakers is hidden": "Virtual Speakers is hidden from other apps at the moment.",
+        "macOS refuses the speaker setup":
+            "macOS did not accept the speaker setup. Try it in Audio MIDI Setup, under Configure Speakers.",
         "no answer from the daemon": "The background service did not answer. Try again.",
         "the daemon has another version":
             "The app and its background service have different versions. Quit the app and open it again.",
@@ -208,6 +234,26 @@ enum Texts {
             return "The output is on as long as one of the apps you list is open, so their sounds are complete. "
                 + "For everything else it works as on demand. Good for games and calls."
         }
+    }
+
+    static func name(_ step: BufferStep) -> String {
+        switch step {
+        case .lowLatency: return "Low latency"
+        case .standard: return "Standard"
+        case .stable: return "Stable"
+        }
+    }
+
+    static func explanation(_ step: BufferStep) -> String {
+        switch step {
+        case .lowLatency: return "For games and playing instruments. The sound may break up when the Mac is busy."
+        case .standard: return "Good for nearly everything."
+        case .stable: return "If the sound breaks up with Standard, as it can at high sample rates on a busy Mac."
+        }
+    }
+
+    static func buffer(frames: UInt32) -> String {
+        "The buffer is set to \(frames) frames, which is none of these steps. Choosing one replaces it."
     }
 
     static func name(_ rendering: Rendering) -> String {

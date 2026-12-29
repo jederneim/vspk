@@ -404,6 +404,7 @@ XpcRef encode(const State &s) {
         set_values(item.get(), h.values);
         return item;
     });
+    xpc_dictionary_set_int64(to.get(), "speaker-setup", s.speaker_setup);
     return to;
 }
 
@@ -434,6 +435,7 @@ bool decode(xpc_object_t from, State *out) {
     }
     return read(at(from, "daemon"), kMaxText, &out->version) &&
            read(at(from, "rendering-used"), VSPK_RENDERING_DOWNMIX, &out->rendering_used) &&
+           read(at(from, "speaker-setup"), VSPK_SPEAKERS_OTHER, &out->speaker_setup) &&
            read(at(from, "error"), kMaxText, &out->error) &&
            read(at(from, "error-time"), &out->error_time) &&
            read_list(at(from, "hrtfs"), kMaxList, &out->hrtfs, [](xpc_object_t item, HrtfInfo *h) {

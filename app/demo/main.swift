@@ -4,7 +4,7 @@
 // plays nothing.
 //
 //   open "build/app/Virtual Speakers Demo.app" [--args OPTION...]
-//     --scenario NAME, --dark, --light, --size WxH, --licenses, --tab output|rendering|mode, --choose UID (an
+//     --scenario NAME, --dark, --light, --size WxH, --licenses, --tab output|speakers|operation, --choose UID (an
 //     output), --bottom (scrolled),
 //     --accessibility (prints what VoiceOver gets, and ends)
 //
@@ -19,7 +19,8 @@ final class Demo: NSObject {
     private var playing = false
 
     static let scenarios = ["playing", "idle", "apps", "no-output", "unplugged", "busy", "error", "refused",
-                            "many-outputs", "no-service", "other-version"]
+                            "many-outputs", "buffer-frames", "stereo-setup",
+                            "custom-setup", "no-service", "other-version"]
 
     private static let outputs = [
         Output(uid: "BuiltIn", name: "MacBook Pro Speakers", rate: 48000),
@@ -27,7 +28,8 @@ final class Demo: NSObject {
         Output(uid: "HDMI", name: "DELL U2723QE", rate: 48000),
     ]
     private static let playingRouter = RouterStatus(state: .running, attached: true, playing: true, rate: 44100,
-                                                    latencyFrames: 1412)
+                                                    latencyFrames: 1436,
+                                                    stepLatencies: [.lowLatency: 924, .standard: 1436, .stable: 2460])
 
     func prepare(_ scenario: String) {
         var state = ServiceState()
@@ -36,12 +38,14 @@ final class Demo: NSObject {
         state.settings.outputName = "USB Headphone Amplifier"
         state.router = Self.playingRouter
         state.renderingUsed = .binaural
+        state.speakerSetup = .rear71
         state.hrtfs = [HRTF(name: "KU100", shipped: true), HRTF(name: "My ears 2026", shipped: false, room: 0.3,
                             angles: Angles(front: 22, side: 100, rear: 150))]
         control.outputs = Self.outputs
         control.connection = .connected
         control.refusal = nil
         control.importRefusal = nil
+        control.setupRefusal = nil
         control.delay = 0.1
         playing = true
         switch scenario {
@@ -59,6 +63,7 @@ final class Demo: NSObject {
             playing = false
         case "unplugged":
             state.router?.state = .missing
+            state.router?.stepLatencies = [:]
             state.router?.playing = false
             control.outputs.remove(at: 1)
             playing = false
@@ -84,6 +89,14 @@ final class Demo: NSObject {
             state.hrtfs.append(HRTF(name: String(repeating: "A rather long name of an HRTF ", count: 4),
                                     shipped: false))
             state.settings.hrtf = state.hrtfs.last!.name
+        case "buffer-frames":
+            state.settings.buffer = .frames(128)
+            state.router?.latencyFrames = 668
+        case "stereo-setup":
+            state.speakerSetup = .stereo
+        case "custom-setup":
+            state.speakerSetup = .other
+            control.setupRefusal = Refusal(result: VSPK_ERROR_DEVICE_REFUSED, why: "macOS refuses the speaker setup")
         case "no-service":
             control.connection = .noService
         case "other-version":
@@ -149,7 +162,7 @@ func launched() {
         delegate.mainWindow.center()
     }
     if arguments.contains("--licenses") { delegate.showLicenses(nil) }
-    if let name = value("--tab"), let tab = SettingsModel.Section.allCases.first(where: { "\($0)" == name }) {
+    if let name = value("--tab"), let tab = SettingsModel.Tab.allCases.first(where: { "\($0)" == name }) {
         delegate.model.tab = tab
     }
     if let uid = value("--choose") {

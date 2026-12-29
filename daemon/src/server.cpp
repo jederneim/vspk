@@ -183,6 +183,9 @@ void Server::handle(const PeerRef &peer, xpc_object_t message) {
             return invalid(why);
         begin();
         daemon_->set(std::move(changes), finish);
+    } else if (*request == kRequestResetSetup) {
+        begin();
+        daemon_->reset_setup(finish);
     } else if (*request == kRequestImport || *request == kRequestDelete) {
         const std::optional<std::string> name = string_entry(message, kName, kMaxHrtfName);
         if (!name || name->empty() || !valid_hrtf(*name)) return invalid("not a valid name");

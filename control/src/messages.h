@@ -18,7 +18,7 @@
 namespace vspk {
 
 inline constexpr const char *kDaemonService = "io.github.jederneim.vspk.router";
-inline constexpr std::uint64_t kControlVersion = 3;
+inline constexpr std::uint64_t kControlVersion = 4;
 
 // Every message has the version. A request has kRequest and is answered with kResult (a vspk_result) and,
 // if that is not VSPK_OK, kMessage. A subscriber gets messages with kState, kOutputs or kLevels, any of
@@ -41,6 +41,7 @@ inline constexpr const char *kRequestOutputs = "outputs";
 inline constexpr const char *kRequestSet = "set";
 inline constexpr const char *kRequestImport = "import-hrtf";
 inline constexpr const char *kRequestDelete = "delete-hrtf";
+inline constexpr const char *kRequestResetSetup = "reset-speaker-setup";
 inline constexpr const char *kRequestSubscribe = "subscribe";
 
 inline constexpr std::size_t kMaxUid = 1024;  // bytes, and so on
@@ -145,6 +146,7 @@ struct State {
     std::string error;  // empty = none
     double error_time = 0;
     std::vector<HrtfInfo> hrtfs;
+    vspk_speaker_setup speaker_setup = VSPK_SPEAKERS_UNKNOWN;
 };
 
 struct OutputInfo {
@@ -206,6 +208,7 @@ void with_c_state(const State &s, Take take) {
     state.error_time = s.error_time;
     state.hrtfs = hrtfs.data();
     state.hrtf_count = hrtfs.size();
+    state.speaker_setup = s.speaker_setup;
     take(&state);
 }
 template <typename Take>

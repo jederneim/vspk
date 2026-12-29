@@ -34,7 +34,7 @@ struct Fixture {
         control.state.settings.outputName = output.map { _ in "First" }
         control.state.hrtfs = [HRTF(name: "KU100", shipped: true), ear]
         model = SettingsModel(control: control, delays: SettingsModel.Delays(
-            beforeFailure: 0.1, beforeForgetting: 0.2, beforeSlider: 0.05, beforeSlow: 0.05))
+            beforeFailure: 0.1, beforeForgetting: 0.2, beforeSlider: 0.05, beforeSlow: 0.05, beforeInterruption: 0.2))
         if start { model.start() }
     }
     static func connected(output: String? = "A") async -> Fixture {
@@ -155,6 +155,134 @@ func refusals() async {
     f.model.choose(rendering: .downmix)
     await until { f.model.messages[.rendering] == "The background service did not answer. Try again." }
     equal(f.model.settings.rendering, .binaural)
+    check(f.model.hasMessage(in: .output) && !f.model.hasMessage(in: .speakers))
+}
+
+@MainActor
+func buffer() async {
+    let f = await Fixture.connected()
+    equal(f.model.settings.buffer, .step(.standard))
+    f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
+    f.model.choose(buffer: .stable)
+    equal(f.model.settings.buffer, .step(.stable))  // at once
+    await until { f.model.messages[.buffer] != nil }
+    equal(f.model.settings.buffer, .step(.standard))
+    check(f.model.hasMessage(in: .operation) && f.model.messages[.mode] == nil)
+    // A number of frames, as from the command line: none of the steps, until one is chosen, also the default one.
+    f.control.refusal = nil
+    f.control.state.settings.buffer = .frames(128)
+    f.control.sendState()
+    equal(f.model.settings.buffer, .frames(128))
+    f.model.choose(buffer: .standard)
+    equal(f.model.messages[.buffer], nil)
+    await until { f.control.state.settings.buffer == .step(.standard) }
+    let count = f.control.changes.count
+    f.model.choose(buffer: .standard)  // is so already
+    await wait(0.05)
+    equal(f.control.changes.count, count)
+}
+
+/// A change of the buffer needs a new router. What tells of it must not flicker meanwhile.
+@MainActor
+func interruptions() async {
+    let f = await Fixture.connected()
+    func tell(_ router: RouterStatus?, error: String? = nil) {
+        f.control.state.router = router
+        f.control.state.error = error
+        f.control.sendState()
+    }
+    let old = RouterStatus(state: .running, attached: true, playing: true, rate: 48000, latencyFrames: 1404)
+    var new = old
+    new.latencyFrames = 892
+    tell(old)
+    equal(f.model.steady?.router, old)
+
+    tell(nil)
+    equal(f.model.state?.router, nil)
+    equal(f.model.steady?.router, old)
+    for (state, playing) in [(RouterState.stopped, false), (.starting, false), (.idle, false), (.running, false)] {
+        var step = new
+        (step.state, step.playing) = (state, playing)
+        tell(step)
+        equal(f.model.steady?.router, old)
+    }
+    tell(new)
+    equal(f.model.steady?.router, new)
+    await wait(0.25)
+    equal(f.model.steady?.router, new)
+
+    // Without a new router a sound that ends is shown at once.
+    new.playing = false
+    tell(new)
+    equal(f.model.steady?.router, new)
+
+    // Not for ever, and not if something is wrong.
+    tell(nil)
+    equal(f.model.steady?.router, new)
+    await until { f.model.steady?.router == nil }
+    tell(new)
+    tell(nil, error: "no output device")
+    equal(f.model.steady, f.model.state)
+    tell(new)
+    var missing = new
+    missing.state = .missing
+    tell(missing)
+    equal(f.model.steady?.router, missing)
+    // Another output is another thing.
+    tell(new)
+    f.control.state.settings.output = "B"
+    tell(nil)
+    equal(f.model.steady?.router, nil)
+}
+
+/// The hint about the setup in Audio MIDI Setup.
+@MainActor
+func speakerSetup() async {
+    let f = await Fixture.connected()
+    var spoken: [String] = []
+    f.model.announce = { spoken.append($0) }
+    func tell(_ setup: SpeakerSetup) {
+        f.control.state.speakerSetup = setup
+        f.control.sendState()
+    }
+    // Not while it is not known, and not for 5.1.
+    for setup in [SpeakerSetup.unknown, .rear71, .surround51] {
+        tell(setup)
+        equal(f.model.poorSetup, nil)
+    }
+    for setup in SpeakerSetup.allCases.dropFirst(3) {
+        tell(setup)
+        equal(f.model.poorSetup, setup)
+    }
+
+    f.control.delay = 0.03
+    f.control.setupRefusal = Refusal(result: VSPK_ERROR_DEVICE_REFUSED, why: "macOS refuses the speaker setup")
+    await f.model.resetSpeakerSetup()
+    check(f.model.messages[.setup]?.hasPrefix("macOS did not accept") == true)
+    check(f.model.hasMessage(in: .output) && !f.model.resettingSetup)
+    equal(spoken.count, 1)
+    // Set right in Audio MIDI Setup: the message goes with the hint, and its sign on the tab too.
+    tell(.rear71)
+    equal(f.model.messages, [:])
+
+    // It becomes right, or the device is hidden, while the answer is on its way.
+    tell(.stereo)
+    let reset = Task { await f.model.resetSpeakerSetup() }
+    await until { f.model.resettingSetup }
+    tell(.unknown)
+    await reset.value
+    equal(f.model.messages, [:])
+
+    f.control.setupRefusal = nil
+    tell(.stereo)
+    await f.model.resetSpeakerSetup()
+    equal(f.model.poorSetup, nil)
+    equal(spoken.last, "The speaker setup is “7.1 Rear Surround” now.")
+
+    equal(SpeakerSetup.surround71.name, "7.1 Surround")
+    equal(SpeakerSetup.allCases.filter { $0.name == nil }, [.unknown, .other])
+    check(Texts.setup(.stereo).hasPrefix("In Audio MIDI Setup, Virtual Speakers is set to “Stereo”. "))
+    check(!Texts.setup(.other).contains("other"))
 }
 
 /// A state from before a change may come after the answer. The control must not jump back for it.
@@ -201,7 +329,7 @@ func slider() async {
     // Slow answers are shown.
     f.control.delay = 0.2
     f.model.setRoom(0.25)
-    await until { f.model.slow == [.rendering] }
+    await until { f.model.slow == [.speakers] }
     await until { f.model.slow == [] }
     equal(f.control.state.settings.room, 0.25)
 }
@@ -234,18 +362,31 @@ func angles() async {
     await until { f.model.state?.settings.angles.front == 25 }
     let before = f.control.changes.count
     for text in ["", "4", "61", "x", "-30", "nan"] { check(!f.model.setAngle(.front, text: text), text) }
-    equal(f.model.messages[.rendering], "Enter an angle from 5 to 60 degrees for the front speakers.")
+    equal(f.model.messages[.speakers], "Enter an angle from 5 to 60 degrees for the front speakers.")
     equal(f.control.changes.count, before)
     equal(f.model.settings.angles.front, 25)
 
     // Refused: back to what the daemon has.
     f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
     f.model.setAngle(.side, 70)
-    equal(f.model.messages[.rendering], nil)
+    equal(f.model.messages[.speakers], nil)
     equal(f.model.settings.angles.side, 70)
-    await until { f.model.messages[.rendering] != nil }
+    await until { f.model.messages[.speakers] != nil }
     equal(f.model.settings.angles, Angles(front: 25, side: 90, rear: 175))
     f.control.refusal = nil
+
+    // By a key or the stepper: to the next whole degree, also faster than the daemon answers.
+    f.model.setAngle(.front, text: "22.5")
+    f.model.stepAngle(.front, 1, of: "")
+    equal(f.model.settings.angles.front, 23)
+    for _ in 0..<3 { f.model.stepAngle(.front, -1, of: "") }
+    equal(f.model.settings.angles.front, 20)
+    f.model.setAngle(.front, text: "22.5")
+    f.model.stepAngle(.front, -1, of: "")
+    equal(f.model.settings.angles.front, 22)
+    for _ in 0..<70 { f.model.stepAngle(.front, 1, of: "") }
+    equal(f.model.settings.angles.front, 60)
+    await until { f.control.state.settings.angles.front == 60 }
 
     // The reset is one change of the three and of nothing else, also while a slider still moves.
     f.model.setRoom(0.25)
@@ -303,7 +444,7 @@ func hrtfs() async {
     await f.model.removeHRTF("Mine")
     equal(f.model.hrtfRows.count, 1)
     await f.model.removeHRTF("Mine")
-    equal(f.model.messages[.rendering], "“Mine” was not removed. This HRTF is not there any more.")
+    equal(f.model.messages[.speakers], "“Mine” was not removed. This HRTF is not there any more.")
 
     // The answer of a daemon that has no import yet, and no list
     f.control.state.hrtfs = []
@@ -311,7 +452,7 @@ func hrtfs() async {
     equal(f.model.hrtfRows.map(\.title), ["Included"])
     f.control.importRefusal = Refusal(result: VSPK_ERROR_ARGUMENT, why: "there are too many HRTFs")
     await f.model.importHRTF(from: URL(fileURLWithPath: "/x/a.sofa"))
-    equal(f.model.messages[.rendering], "“a.sofa” was not imported. There are too many HRTFs. Remove one first.")
+    equal(f.model.messages[.speakers], "“a.sofa” was not imported. There are too many HRTFs. Remove one first.")
     check(!f.model.importing)
     // One that is chosen but gone
     f.control.state.settings.hrtf = "lost"
@@ -337,6 +478,70 @@ func hrtfs() async {
     let name = HRTFName.make(from: long, taken: [])
     equal(name.utf8.count, 126)
     check(HRTFName.make(from: long, taken: [name]).utf8.count <= 128)
+}
+
+/// From the pointer to an angle and back, and where the arrow keys lead.
+func speakerCircle() {
+    let circle = SpeakerCircle(size: 300)
+    func near(_ a: Double, _ b: Double, _ line: Int = #line) { check(abs(a - b) < 1e-9, "\(a) is not \(b)", line: line) }
+    // Ahead is up, 90 is left.
+    near(circle.azimuth(CGPoint(x: 150, y: 0)), 0)
+    near(circle.azimuth(CGPoint(x: 0, y: 150)), 90)
+    near(circle.azimuth(CGPoint(x: 300, y: 150)), -90)
+    near(abs(circle.azimuth(CGPoint(x: 150, y: 300))), 180)
+    near(circle.point(90).x, 30)
+    for azimuth in stride(from: -175.0, through: 175, by: 5) {
+        near(circle.azimuth(circle.point(azimuth)), azimuth)
+        near(circle.azimuth(circle.point(azimuth, distance: 0.3)), azimuth)
+    }
+
+    for pair in SpeakerPair.allCases {
+        for side in SpeakerSide.allCases {
+            let low = pair.range.lowerBound, high = pair.range.upperBound, middle = ((low + high) / 2).rounded()
+            func at(_ degrees: Double, _ distance: CGFloat = 1) -> CGPoint {
+                circle.point(degrees * side.sign, distance: distance)
+            }
+            // Taken hold of 6° beside its place: it does not jump, and keeps the distance.
+            let drag = SpeakerDrag(pair, side, at: middle, start: at(middle + 6, 1.1), in: circle)
+            equal(drag.degrees(at(middle + 6), in: circle), middle)
+            equal(drag.degrees(at(middle + 16), in: circle), middle + 10)
+            // A whole turn from the middle, each way to the opposite side: never beyond the ends, never at the other one.
+            let held = SpeakerDrag(pair, side, at: middle, start: at(middle), in: circle)
+            for turn in stride(from: 0.0, through: 179, by: 1) {
+                equal(held.degrees(at(middle + turn), in: circle), min(middle + turn, high))
+                equal(held.degrees(at(middle - turn, 0.4), in: circle), max(middle - turn, low))
+            }
+        }
+    }
+    // Past 0° and 180°, on the side of the partner
+    let front = SpeakerDrag(.front, .left, at: 10, start: circle.point(10), in: circle)
+    equal(front.degrees(circle.point(-20), in: circle), 5)
+    let rear = SpeakerDrag(.rear, .right, at: 170, start: circle.point(-170), in: circle)
+    equal(rear.degrees(circle.point(160), in: circle), 175)
+    // One with decimals gets whole degrees when it moves.
+    let typed = SpeakerDrag(.side, .left, at: 90.4, start: circle.point(90), in: circle)
+    equal(typed.degrees(circle.point(93), in: circle), 93)
+
+    // The arrow keys: 1° must bring the speaker nearer to where the arrow points, at every angle.
+    let ways: [ArrowKey: (Double, Double)] = [.up: (0, -1), .down: (0, 1), .left: (-1, 0), .right: (1, 0)]
+    for (key, way) in ways {
+        for pair in SpeakerPair.allCases {
+            for side in SpeakerSide.allCases {
+                let direction = key.direction(pair, side)
+                if pair == .side, key == .left || key == .right {
+                    equal(direction, 0)
+                    continue
+                }
+                equal(abs(direction), 1)
+                for degrees in stride(from: pair.range.lowerBound, to: pair.range.upperBound, by: 1) {
+                    let a = circle.point((direction > 0 ? degrees : degrees + 1) * side.sign)
+                    let b = circle.point((direction > 0 ? degrees + 1 : degrees) * side.sign)
+                    let moved = (b.x - a.x) * way.0 + (b.y - a.y) * way.1
+                    check(moved > 0, "\(key) for \(pair) \(side) at \(degrees)")
+                }
+            }
+        }
+    }
 }
 
 /// Each HRTF has its own angles and room.
@@ -430,7 +635,7 @@ func hrtfValues() async {
     f.control.refusal = nil
     f.model.setRoom(0.2, of: "Mine")
     equal(f.model.settings.room, 0.9)
-    await until { f.model.messages[.rendering] != nil }
+    await until { f.model.messages[.speakers] != nil }
     equal(f.model.settings.room, 0.2)
     equal(f.model.settings.angles, narrow)
     await until { f.control.state.hrtfs[1].room == 0.2 }
@@ -443,7 +648,7 @@ func hrtfValues() async {
     await until { f.model.state?.settings.hrtf == "Mine" }
     f.model.setAngle(.front, 15)
     await f.model.removeHRTF("Mine")
-    check(f.model.messages[.rendering]?.hasPrefix("“Mine” was not removed.") == true)
+    check(f.model.messages[.speakers]?.hasPrefix("“Mine” was not removed.") == true)
     equal(f.model.settings.angles.front, 15)
     await until { saved(f, 1).front == 15 }
     equal(f.control.state.settings.hrtf, "Mine")
@@ -533,7 +738,7 @@ func keyboard() async {
                                      keyCode: key == .downArrow ? 125 : 126)
         button?.keyDown(with: event!)
     }
-    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 3 }
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 5 }
     equal(named("First")?.state, .on)
     press(.downArrow, on: named("First"))
     await until { f.control.state.settings.output == "B" && named("Second")?.state == .on }
@@ -541,9 +746,15 @@ func keyboard() async {
     press(.upArrow, on: named("Second"))
     await until { f.control.state.settings.output == "A" }
     press(.upArrow, on: named("First"))   // nothing before it
-    f.model.tab = .mode
+    f.model.tab = .operation
     await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
-    equal(radios(view).count, 3)
+    equal(radios(view).count, 6)
+    // The buffer is a question of its own.
+    press(.downArrow, on: named("Standard"))
+    await until { f.control.state.settings.buffer == .step(.stable) && named("Stable")?.state == .on }
+    press(.downArrow, on: named("For certain apps"))
+    await wait(0.05)
+    equal(f.control.state.settings.mode, .onDemand)
 
     // What was typed counts, also if the tab is left without return.
     func field(_ view: NSView) -> NSTextField? {
@@ -553,11 +764,11 @@ func keyboard() async {
     window.makeFirstResponder(field(view))
     (field(view)?.currentEditor() as? NSTextView)?.insertText("25", replacementRange: NSRange(location: 0, length: 2))
     await wait(0.05)
-    f.model.tab = .rendering
-    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 2 }
+    f.model.tab = .speakers
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).isEmpty }
     await until { f.control.state.settings.hold == 25 }
 
-    f.model.tab = .mode
+    f.model.tab = .operation
     await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
     press(.downArrow, on: named("On demand"))
     await until { f.control.state.settings.mode == .always }
@@ -572,11 +783,11 @@ func keyboard() async {
     equal(named("First")?.state, .on)
 }
 
-/// The fields for the angles in the real window. SwiftUI draws the sliders without a view, so they are not here.
+/// The fields for the angles in the real window.
 @MainActor
 func angleFields() async {
     let f = await Fixture.connected()
-    f.model.tab = .rendering
+    f.model.tab = .speakers
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
                           backing: .buffered, defer: true)
     let view = NSHostingView(rootView: MainView(model: f.model))
@@ -607,12 +818,12 @@ func angleFields() async {
     type("300", in: 2)
     await wait(0.05)
     window.makeFirstResponder(nil)
-    await until { f.model.messages[.rendering] != nil && texts() == ["22", "90", "145"] }
+    await until { f.model.messages[.speakers] != nil && texts() == ["22", "90", "145"] }
     f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
     type("150", in: 2)
     await wait(0.05)
     window.makeFirstResponder(nil)
-    await until { f.model.messages[.rendering]?.contains("saved") == true }
+    await until { f.model.messages[.speakers]?.contains("saved") == true }
     await until { texts() == ["22", "90", "145"] }
     f.control.refusal = nil
 
@@ -631,9 +842,10 @@ func angleFields() async {
     equal(f.control.state.hrtfs[1].angles, Angles())
     f.model.choose(hrtf: "")
     await until { view.layoutSubtreeIfNeeded(); return texts() == ["44", "100", "145"] }
-    // Nothing of this is there for the downmix.
+    // With plain stereo they are there, but cannot be used.
     f.model.choose(rendering: .downmix)
-    await until { view.layoutSubtreeIfNeeded(); return fields().isEmpty }
+    await until { view.layoutSubtreeIfNeeded(); return fields().allSatisfy { !$0.isEnabled } }
+    equal(fields().count, 3)
 }
 
 /// Command-1 to 3, as the menu gets them.
@@ -641,7 +853,7 @@ func angleFields() async {
 func shortcuts() {
     let delegate = AppDelegate(control: FakeControl())
     let menu = delegate.makeMenu()
-    for (key, tab) in [("2", SettingsModel.Section.rendering), ("3", .mode), ("1", .output)] {
+    for (key, tab) in [("2", SettingsModel.Tab.speakers), ("3", .operation), ("1", .output)] {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
                                      windowNumber: 0, context: nil, characters: key,
                                      charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)
@@ -655,10 +867,12 @@ func texts() {
     equal(Texts.status(state).title, "No output chosen")
     state.settings.output = "A"
     state.settings.outputName = "First"
-    equal(Texts.status(state).title, "Not running")
+    // As between two routers, when the buffer has been changed.
+    equal(Texts.status(state), Texts.Status(kind: .waiting, title: "Starting", detail: "“First” is being started."))
     state.error = "another router is running"
     equal(Texts.status(state).detail,
           "Another user or program plays Virtual Speakers now. This is tried again every few seconds.")
+    equal(Texts.status(state).title, "Not running")
     var router = RouterStatus(state: .running, attached: true, playing: true, rate: 44100, latencyFrames: 1323)
     func title() -> String { state.router = router; return Texts.status(state).title }
     equal(title(), "Playing")
@@ -676,6 +890,13 @@ func texts() {
     equal(Texts.rate(192000), "192 kHz")
     equal(Texts.rate(11025), "11.025 kHz")
     equal(Texts.latency(router), "30 ms")
+    equal(Texts.latency(.stable, router), "")
+    router.stepLatencies = [.lowLatency: 926, .stable: 2461]
+    equal(BufferStep.allCases.map { Texts.latency($0, router) }, ["about 21 ms", "", "about 56 ms"])
+    equal(Texts.latency(.stable, nil), "")
+    router.rate = 0
+    equal(Texts.latency(.stable, router), "")
+    check(Texts.buffer(frames: 128).contains("128 frames"))
 
     equal(Texts.error("the output refuses 96000 Hz"), "The output refuses 96000 Hz.")
     equal(Texts.error("the settings could not be read; the defaults are used. The file is now /a/b"),
@@ -740,6 +961,8 @@ func fromC() {
     var state = vspk_control_state()
     withUnsafePointer(to: &settings) {
         state.settings = $0
+        state.speaker_setup = VSPK_SPEAKERS_OCTAGONAL
+        equal(ServiceState(state).speakerSetup, .octagonal)
         let empty = ServiceState(state)
         check(empty.settings.output == nil && empty.settings.apps.isEmpty && empty.router == nil)
         check(empty.error == nil && empty.hrtfs.isEmpty)
@@ -753,7 +976,7 @@ func fromC() {
     }
     // There and back
     var out = Settings()
-    for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .rendering(.downmix),
+    for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .buffer(.lowLatency), .buffer(.stable), .rendering(.downmix),
                     .hrtf("h"), .room(0.75, of: ""), .angles([.side: 70], of: ""),
                     .angles([.front: 10, .side: 80, .rear: 130], of: "h"), .apps([]), .output(nil)] {
         withC(setting) { c, which in
@@ -777,6 +1000,9 @@ func fromC() {
             case .mode: equal(out.mode, expected.mode)
             case .apps: equal(out.apps, expected.apps)
             case .hold: equal(out.hold, expected.hold)
+            case .buffer:
+                equal(out.buffer, expected.buffer)
+                equal(c.pointee.buffer_frames, 0)
             case .rendering: equal(out.rendering, expected.rendering)
             case .hrtf: equal(out.hrtf, expected.hrtf)
             case .room: equal(out.room, expected.room)
@@ -791,6 +1017,11 @@ func fromC() {
     status.sample_rate = 96000
     equal(RouterStatus(status), RouterStatus(state: .busy, attached: false, playing: false, rate: 96000,
                                              latencyFrames: 0))
+    status.step_latency_frames = (1018, 0, 2554)
+    equal(RouterStatus(status).stepLatencies, [.lowLatency: 1018, .stable: 2554])
+    settings.buffer = VSPK_BUFFER_FRAMES
+    settings.buffer_frames = 128
+    equal(Settings(settings).buffer, .frames(128))
     equal(Connection(VSPK_ERROR_VERSION), .otherVersion)
     equal(Connection(VSPK_ERROR_NO_DAEMON), .noService)
 }
@@ -798,10 +1029,14 @@ func fromC() {
 Task { @MainActor in
     fromC()
     texts()
+    speakerCircle()
     licenses()
     await connecting()
     await changes()
     await refusals()
+    await buffer()
+    await interruptions()
+    await speakerSetup()
     await lateStates()
     await slider()
     await angles()

@@ -210,3 +210,30 @@ vspk_result vspk_control_delete_hrtf(vspk_control *control, const char *name, ch
                                      size_t why_size) {
     return with_name(control, vspk::kRequestDelete, name, -1, why, why_size);
 }
+
+vspk_result vspk_control_reset_speaker_setup(vspk_control *control, char *why, size_t why_size) {
+    explain("", why, why_size);
+    if (!control) return fail(VSPK_ERROR_ARGUMENT, "invalid argument", why, why_size);
+    return guarded([&] {
+        std::string text;
+        const vspk_result result =
+            control->client->call(vspk::kRequestResetSetup, nullptr, nullptr, &text);
+        return fail(result, text, why, why_size);
+    });
+}
+
+const char *vspk_speaker_setup_name(vspk_speaker_setup setup) {
+    switch (setup) {
+    case VSPK_SPEAKERS_UNKNOWN: break;
+    case VSPK_SPEAKERS_7_1_REAR: return "7.1 Rear Surround";
+    case VSPK_SPEAKERS_5_1: return "5.1 Surround";
+    case VSPK_SPEAKERS_STEREO: return "Stereo";
+    case VSPK_SPEAKERS_QUADRAPHONIC: return "Quadraphonic";
+    case VSPK_SPEAKERS_6_1: return "6.1 Surround";
+    case VSPK_SPEAKERS_7_1: return "7.1 Surround";
+    case VSPK_SPEAKERS_HEXAGONAL: return "Hexagonal";
+    case VSPK_SPEAKERS_OCTAGONAL: return "Octagonal";
+    case VSPK_SPEAKERS_OTHER: return "other";
+    }
+    return nullptr;
+}
