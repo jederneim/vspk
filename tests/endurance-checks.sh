@@ -22,10 +22,13 @@
 #            and with the last of --load
 #   rates    sounds at every rate the output offers up to 192 kHz, without load and with the first of
 #            --load; the output gets its rate back
+#   steps    not run by default, and only with --with daemon: every step of the buffer at every rate the output offers
+#            up to 192 kHz, chosen during a sound, with short sounds and one of 8 s; takes about 20 s for each
 #   display  not run by default: the display goes to sleep and wakes up while --display-output runs,
 #            which should be the display's own
 #
-# --router-buffer is the IO buffer of the router in all parts but "buffers"; by default it is as it is.
+# --router-buffer is the IO buffer of the router in all parts but "buffers" and "steps"; by default it is as it is,
+# and with the daemon the step "standard".
 #
 # --with daemon (default run) uses the installed daemon with binaural rendering instead of `vspk run`, which
 # plays the downmix. The daemon cannot record what it plays, so the search for breaks is left out. The
@@ -243,6 +246,62 @@ check_rates() {
     run "$TONE" --device "$output" --set-rate "$rate" || fail "set the rate back"
     eventually 8 at_rate "$rate" || fail "the output is back at $rate Hz"
     end_router
+}
+
+uses() {  # uses RATE FRAMES: the router that runs now
+    tail -1 "$TEMP/$name.jsonl" > "$TEMP/out"
+    grep -q "\"state\":\"running\".*\"playing\":true.*\"rate\":$1,\"buffer\":$2," "$TEMP/out"
+}
+reported() { sed 's/.*"reported":\([0-9]*\).*/\1/' "$TEMP/out"; }
+check_steps() {
+    local hz step i standard frames foretold
+    local wander=$wander at_first=$wander steps=(low-latency standard stable)
+    [ $with = daemon ] || { fail "the part steps needs --with daemon"; return; }
+    begin steps --mode always || return
+    measure_rate || return
+    for hz in $(offered_rates); do
+        # SPEC 5.1
+        if [ "$hz" -le 8000 ]; then standard=64
+        elif [ "$hz" -le 16000 ]; then standard=128
+        elif [ "$hz" -le 32000 ]; then standard=256
+        elif [ "$hz" -le 48000 ]; then standard=512
+        elif [ "$hz" -le 96000 ]; then standard=1024
+        else standard=2048; fi
+        vspk set --buffer standard || fail "the step standard"
+        start sound "$TONE" --seconds 60 --channels 8 --gain 0
+        eventually 5 state_is running || fail "a sound"
+        run "$TONE" --device "$output" --set-rate "$hz" || fail "set the rate"
+        check "the output changes to $hz Hz during a sound: plays within 8 s with $standard frames" \
+            eventually 8 uses "$hz" "$standard"
+        end "$last"
+        wander=$((at_first * 3 * hz / rate / 2))
+        for i in 0 1 2; do
+            step=${steps[$i]} frames=$((standard * (1 << i) / 2))
+            vspk status
+            foretold=$(sed -n 's/^daemon.step_latency=\[\(.*\)\]$/\1/p' "$TEMP/out" | cut -d, -f$((i + 1)))
+            start sound "$TONE" --seconds 60 --channels 8 --gain 0
+            sleep 1
+            check "  $step during a sound" exits 0 vspk set --buffer "$step"
+            check "    plays within 5 s with $frames frames" eventually 5 uses "$hz" "$frames"
+            echo "     reported: $(reported) frames, $(echo "scale=1; $(reported) * 1000 / $hz" | bc) ms"
+            check "    with the latency that was foretold" [ "$(reported)" = "$foretold" ]
+            sleep 2
+            end "$last"
+            sleep 1
+            mark
+            for _ in 1 2 3; do tone --seconds 1.6 --channels 8 --gain 0 || fail "a sound"; sleep 0.6; done
+            sleep 1
+            check "    3 starts" judge starts 3 --wander "$wander"
+            mark
+            tone --seconds 8 --channels 8 --gain 0 || fail "a sound"
+            sleep 1.5
+            steady "    8 s" 5
+        done
+    done
+    vspk set --buffer standard || fail "the step standard"
+    run "$TONE" --device "$output" --set-rate "$rate" || fail "set the rate back"
+    eventually 8 at_rate "$rate" || fail "the output is back at $rate Hz"
+    ends_well steps
 }
 
 start_often() {  # start_often DESCRIPTION
