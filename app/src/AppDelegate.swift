@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func showMainWindow(_ sender: Any?) { mainWindow.makeKeyAndOrderFront(nil) }
 
     @objc func showTab(_ sender: NSMenuItem) {
-        model.tab = SettingsModel.Section.allCases[sender.tag]
+        model.tab = SettingsModel.Tab.allCases[sender.tag]
         mainWindow?.makeKeyAndOrderFront(sender)
     }
 
@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ])
-        _ = add("View", SettingsModel.Section.allCases.enumerated().map { index, tab in
+        _ = add("View", SettingsModel.Tab.allCases.enumerated().map { index, tab in
             let entry = item(Texts.name(tab), #selector(showTab(_:)), "\(index + 1)", target: self)
             entry.tag = index
             return entry

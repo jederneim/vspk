@@ -11,11 +11,11 @@ enum Texts {
         var detail: String
     }
 
-    static func name(_ tab: SettingsModel.Section) -> String {
+    static func name(_ tab: SettingsModel.Tab) -> String {
         switch tab {
         case .output: return "Output"
-        case .rendering: return "Rendering"
-        case .mode: return "Operation"
+        case .speakers: return "Speakers"
+        case .operation: return "Operation"
         }
     }
 
@@ -28,6 +28,8 @@ enum Texts {
         case .rear: return "Rear"
         }
     }
+
+    static func angle(_ pair: SpeakerPair) -> String { "Angle of the \(name(pair).lowercased()) speakers" }
 
     static func angleRange(_ pair: SpeakerPair) -> String {
         "Enter an angle from \(Int(pair.range.lowerBound)) to \(Int(pair.range.upperBound)) degrees for the "

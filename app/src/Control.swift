@@ -141,6 +141,10 @@ struct ServiceState: Equatable, Sendable {
         hrtfs.firstIndex { hrtf.isEmpty ? $0.shipped : $0.name == hrtf && !$0.shipped }
     }
 
+    func angles(of hrtf: String) -> Angles {
+        hrtf == chosenHRTF ? settings.angles : index(of: hrtf).map { hrtfs[$0].angles } ?? Angles()
+    }
+
     /// Changes it as the daemon would.
     mutating func apply(_ setting: Setting) {
         switch setting {

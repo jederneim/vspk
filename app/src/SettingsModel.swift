@@ -13,8 +13,20 @@ final class SettingsModel: ObservableObject {
         case failed(Connection)
     }
 
-    /// The tabs of the window. Each can have a message of its own.
-    enum Section: CaseIterable { case output, rendering, mode }
+    enum Tab: CaseIterable { case output, speakers, operation }
+
+    /// The boxes in the tabs. Each can have a message of its own.
+    enum Section: CaseIterable {
+        case output, rendering, speakers, mode
+
+        var tab: Tab {
+            switch self {
+            case .output, .rendering: return .output
+            case .speakers: return .speakers
+            case .mode: return .operation
+            }
+        }
+    }
 
     struct Delays {
         // A daemon that crashed is back within a second; that is not worth a message.
@@ -46,7 +58,7 @@ final class SettingsModel: ObservableObject {
         var accepted = false
     }
 
-    @Published var tab = Section.output
+    @Published var tab = Tab.output
     @Published private(set) var phase = Phase.connecting
     @Published private(set) var state: ServiceState?
     @Published private(set) var outputs: [Output]?
@@ -169,17 +181,25 @@ final class SettingsModel: ObservableObject {
         slide(.room(min(max(amount, 0), 1), of: hrtf ?? selectedHRTF))
     }
 
-    /// From a slider: whole degrees are fine enough for the hand.
+    /// From the pointer: whole degrees are fine enough for the hand.
     func setAngle(_ pair: SpeakerPair, _ degrees: Double, of hrtf: String? = nil) {
         slide(.angles([pair: min(max(degrees.rounded(), pair.range.lowerBound), pair.range.upperBound)],
                       of: hrtf ?? selectedHRTF))
+    }
+
+    /// To the next whole degree, larger (1) or smaller (-1). It starts from what is set now, since a key can repeat
+    /// faster than the window is drawn.
+    func stepAngle(_ pair: SpeakerPair, _ direction: Int, of hrtf: String) {
+        guard direction != 0 else { return }
+        let now = shown.angles(of: hrtf)[pair]
+        setAngle(pair, direction > 0 ? now.rounded(.down) + 1 : now.rounded(.up) - 1, of: hrtf)
     }
 
     /// False if the text is not an angle for this pair. Then the old one stays.
     @discardableResult
     func setAngle(_ pair: SpeakerPair, text: String, of hrtf: String? = nil) -> Bool {
         guard let degrees = NumberText.parse(text, in: pair.range) else {
-            show(Texts.angleRange(pair), in: .rendering)
+            show(Texts.angleRange(pair), in: .speakers)
             return false
         }
         change(.angles([pair: degrees], of: hrtf ?? selectedHRTF))
@@ -207,20 +227,20 @@ final class SettingsModel: ObservableObject {
 
     func importHRTF(from file: URL) async {
         guard !importing else { return }
-        messages[.rendering] = nil
+        messages[.speakers] = nil
         importing = true
         defer { importing = false }
         let name = HRTFName.make(from: file.lastPathComponent, taken: state?.hrtfs.map(\.name) ?? [])
         if let refusal = await control.importHRTF(name: name, from: file) {
             return show("“\(file.lastPathComponent)” was not imported. \(Texts.refusal(refusal))",
-                        in: .rendering)
+                        in: .speakers)
         }
         // Whoever imports one wants to hear it.
         change(.hrtf(name))
     }
 
     func removeHRTF(_ name: String) async {
-        messages[.rendering] = nil
+        messages[.speakers] = nil
         // What is under way for it waits: with the HRTF it is void, otherwise it still counts. If it is the chosen
         // one, the daemon chooses the shipped one, or changes nothing at all.
         removing = name
@@ -228,7 +248,7 @@ final class SettingsModel: ObservableObject {
         removing = nil
         let waiting = pending.filter { Self.concerns($0.value.setting, name) }
         if let refusal = refusal {
-            show("“\(name)” was not removed. \(Texts.refusal(refusal))", in: .rendering)
+            show("“\(name)” was not removed. \(Texts.refusal(refusal))", in: .speakers)
             for (kind, change) in waiting where !change.accepted { send(kind, change.number) }
         } else {
             for kind in waiting.keys { pending[kind] = nil }
@@ -245,6 +265,8 @@ final class SettingsModel: ObservableObject {
     }
 
     func dismissMessage(in section: Section) { messages[section] = nil }
+
+    func hasMessage(in tab: Tab) -> Bool { messages.keys.contains { $0.tab == tab } }
 
     // ---- Changes. One is sent at a time; of several for one setting only the last.
 
@@ -366,7 +388,8 @@ extension Setting.Kind {
         switch self {
         case .output: return .output
         case .mode, .apps, .hold: return .mode
-        case .rendering, .hrtf, .room, .angles: return .rendering
+        case .rendering: return .rendering
+        case .hrtf, .room, .angles: return .speakers
         }
     }
 }

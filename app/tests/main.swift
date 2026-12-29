@@ -155,6 +155,7 @@ func refusals() async {
     f.model.choose(rendering: .downmix)
     await until { f.model.messages[.rendering] == "The background service did not answer. Try again." }
     equal(f.model.settings.rendering, .binaural)
+    check(f.model.hasMessage(in: .output) && !f.model.hasMessage(in: .speakers))
 }
 
 /// A state from before a change may come after the answer. The control must not jump back for it.
@@ -201,7 +202,7 @@ func slider() async {
     // Slow answers are shown.
     f.control.delay = 0.2
     f.model.setRoom(0.25)
-    await until { f.model.slow == [.rendering] }
+    await until { f.model.slow == [.speakers] }
     await until { f.model.slow == [] }
     equal(f.control.state.settings.room, 0.25)
 }
@@ -234,18 +235,31 @@ func angles() async {
     await until { f.model.state?.settings.angles.front == 25 }
     let before = f.control.changes.count
     for text in ["", "4", "61", "x", "-30", "nan"] { check(!f.model.setAngle(.front, text: text), text) }
-    equal(f.model.messages[.rendering], "Enter an angle from 5 to 60 degrees for the front speakers.")
+    equal(f.model.messages[.speakers], "Enter an angle from 5 to 60 degrees for the front speakers.")
     equal(f.control.changes.count, before)
     equal(f.model.settings.angles.front, 25)
 
     // Refused: back to what the daemon has.
     f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
     f.model.setAngle(.side, 70)
-    equal(f.model.messages[.rendering], nil)
+    equal(f.model.messages[.speakers], nil)
     equal(f.model.settings.angles.side, 70)
-    await until { f.model.messages[.rendering] != nil }
+    await until { f.model.messages[.speakers] != nil }
     equal(f.model.settings.angles, Angles(front: 25, side: 90, rear: 175))
     f.control.refusal = nil
+
+    // By a key or the stepper: to the next whole degree, also faster than the daemon answers.
+    f.model.setAngle(.front, text: "22.5")
+    f.model.stepAngle(.front, 1, of: "")
+    equal(f.model.settings.angles.front, 23)
+    for _ in 0..<3 { f.model.stepAngle(.front, -1, of: "") }
+    equal(f.model.settings.angles.front, 20)
+    f.model.setAngle(.front, text: "22.5")
+    f.model.stepAngle(.front, -1, of: "")
+    equal(f.model.settings.angles.front, 22)
+    for _ in 0..<70 { f.model.stepAngle(.front, 1, of: "") }
+    equal(f.model.settings.angles.front, 60)
+    await until { f.control.state.settings.angles.front == 60 }
 
     // The reset is one change of the three and of nothing else, also while a slider still moves.
     f.model.setRoom(0.25)
@@ -303,7 +317,7 @@ func hrtfs() async {
     await f.model.removeHRTF("Mine")
     equal(f.model.hrtfRows.count, 1)
     await f.model.removeHRTF("Mine")
-    equal(f.model.messages[.rendering], "“Mine” was not removed. This HRTF is not there any more.")
+    equal(f.model.messages[.speakers], "“Mine” was not removed. This HRTF is not there any more.")
 
     // The answer of a daemon that has no import yet, and no list
     f.control.state.hrtfs = []
@@ -311,7 +325,7 @@ func hrtfs() async {
     equal(f.model.hrtfRows.map(\.title), ["Included"])
     f.control.importRefusal = Refusal(result: VSPK_ERROR_ARGUMENT, why: "there are too many HRTFs")
     await f.model.importHRTF(from: URL(fileURLWithPath: "/x/a.sofa"))
-    equal(f.model.messages[.rendering], "“a.sofa” was not imported. There are too many HRTFs. Remove one first.")
+    equal(f.model.messages[.speakers], "“a.sofa” was not imported. There are too many HRTFs. Remove one first.")
     check(!f.model.importing)
     // One that is chosen but gone
     f.control.state.settings.hrtf = "lost"
@@ -337,6 +351,70 @@ func hrtfs() async {
     let name = HRTFName.make(from: long, taken: [])
     equal(name.utf8.count, 126)
     check(HRTFName.make(from: long, taken: [name]).utf8.count <= 128)
+}
+
+/// From the pointer to an angle and back, and where the arrow keys lead.
+func speakerCircle() {
+    let circle = SpeakerCircle(size: 300)
+    func near(_ a: Double, _ b: Double, _ line: Int = #line) { check(abs(a - b) < 1e-9, "\(a) is not \(b)", line: line) }
+    // Ahead is up, 90 is left.
+    near(circle.azimuth(CGPoint(x: 150, y: 0)), 0)
+    near(circle.azimuth(CGPoint(x: 0, y: 150)), 90)
+    near(circle.azimuth(CGPoint(x: 300, y: 150)), -90)
+    near(abs(circle.azimuth(CGPoint(x: 150, y: 300))), 180)
+    near(circle.point(90).x, 30)
+    for azimuth in stride(from: -175.0, through: 175, by: 5) {
+        near(circle.azimuth(circle.point(azimuth)), azimuth)
+        near(circle.azimuth(circle.point(azimuth, distance: 0.3)), azimuth)
+    }
+
+    for pair in SpeakerPair.allCases {
+        for side in SpeakerSide.allCases {
+            let low = pair.range.lowerBound, high = pair.range.upperBound, middle = ((low + high) / 2).rounded()
+            func at(_ degrees: Double, _ distance: CGFloat = 1) -> CGPoint {
+                circle.point(degrees * side.sign, distance: distance)
+            }
+            // Taken hold of 6° beside its place: it does not jump, and keeps the distance.
+            let drag = SpeakerDrag(pair, side, at: middle, start: at(middle + 6, 1.1), in: circle)
+            equal(drag.degrees(at(middle + 6), in: circle), middle)
+            equal(drag.degrees(at(middle + 16), in: circle), middle + 10)
+            // A whole turn from the middle, each way to the opposite side: never beyond the ends, never at the other one.
+            let held = SpeakerDrag(pair, side, at: middle, start: at(middle), in: circle)
+            for turn in stride(from: 0.0, through: 179, by: 1) {
+                equal(held.degrees(at(middle + turn), in: circle), min(middle + turn, high))
+                equal(held.degrees(at(middle - turn, 0.4), in: circle), max(middle - turn, low))
+            }
+        }
+    }
+    // Past 0° and 180°, on the side of the partner
+    let front = SpeakerDrag(.front, .left, at: 10, start: circle.point(10), in: circle)
+    equal(front.degrees(circle.point(-20), in: circle), 5)
+    let rear = SpeakerDrag(.rear, .right, at: 170, start: circle.point(-170), in: circle)
+    equal(rear.degrees(circle.point(160), in: circle), 175)
+    // One with decimals gets whole degrees when it moves.
+    let typed = SpeakerDrag(.side, .left, at: 90.4, start: circle.point(90), in: circle)
+    equal(typed.degrees(circle.point(93), in: circle), 93)
+
+    // The arrow keys: 1° must bring the speaker nearer to where the arrow points, at every angle.
+    let ways: [ArrowKey: (Double, Double)] = [.up: (0, -1), .down: (0, 1), .left: (-1, 0), .right: (1, 0)]
+    for (key, way) in ways {
+        for pair in SpeakerPair.allCases {
+            for side in SpeakerSide.allCases {
+                let direction = key.direction(pair, side)
+                if pair == .side, key == .left || key == .right {
+                    equal(direction, 0)
+                    continue
+                }
+                equal(abs(direction), 1)
+                for degrees in stride(from: pair.range.lowerBound, to: pair.range.upperBound, by: 1) {
+                    let a = circle.point((direction > 0 ? degrees : degrees + 1) * side.sign)
+                    let b = circle.point((direction > 0 ? degrees + 1 : degrees) * side.sign)
+                    let moved = (b.x - a.x) * way.0 + (b.y - a.y) * way.1
+                    check(moved > 0, "\(key) for \(pair) \(side) at \(degrees)")
+                }
+            }
+        }
+    }
 }
 
 /// Each HRTF has its own angles and room.
@@ -430,7 +508,7 @@ func hrtfValues() async {
     f.control.refusal = nil
     f.model.setRoom(0.2, of: "Mine")
     equal(f.model.settings.room, 0.9)
-    await until { f.model.messages[.rendering] != nil }
+    await until { f.model.messages[.speakers] != nil }
     equal(f.model.settings.room, 0.2)
     equal(f.model.settings.angles, narrow)
     await until { f.control.state.hrtfs[1].room == 0.2 }
@@ -443,7 +521,7 @@ func hrtfValues() async {
     await until { f.model.state?.settings.hrtf == "Mine" }
     f.model.setAngle(.front, 15)
     await f.model.removeHRTF("Mine")
-    check(f.model.messages[.rendering]?.hasPrefix("“Mine” was not removed.") == true)
+    check(f.model.messages[.speakers]?.hasPrefix("“Mine” was not removed.") == true)
     equal(f.model.settings.angles.front, 15)
     await until { saved(f, 1).front == 15 }
     equal(f.control.state.settings.hrtf, "Mine")
@@ -533,7 +611,7 @@ func keyboard() async {
                                      keyCode: key == .downArrow ? 125 : 126)
         button?.keyDown(with: event!)
     }
-    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 3 }
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 5 }
     equal(named("First")?.state, .on)
     press(.downArrow, on: named("First"))
     await until { f.control.state.settings.output == "B" && named("Second")?.state == .on }
@@ -541,7 +619,7 @@ func keyboard() async {
     press(.upArrow, on: named("Second"))
     await until { f.control.state.settings.output == "A" }
     press(.upArrow, on: named("First"))   // nothing before it
-    f.model.tab = .mode
+    f.model.tab = .operation
     await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
     equal(radios(view).count, 3)
 
@@ -553,11 +631,11 @@ func keyboard() async {
     window.makeFirstResponder(field(view))
     (field(view)?.currentEditor() as? NSTextView)?.insertText("25", replacementRange: NSRange(location: 0, length: 2))
     await wait(0.05)
-    f.model.tab = .rendering
-    await until { view.layoutSubtreeIfNeeded(); return radios(view).count == 2 }
+    f.model.tab = .speakers
+    await until { view.layoutSubtreeIfNeeded(); return radios(view).isEmpty }
     await until { f.control.state.settings.hold == 25 }
 
-    f.model.tab = .mode
+    f.model.tab = .operation
     await until { view.layoutSubtreeIfNeeded(); return named("On demand") != nil }
     press(.downArrow, on: named("On demand"))
     await until { f.control.state.settings.mode == .always }
@@ -572,11 +650,11 @@ func keyboard() async {
     equal(named("First")?.state, .on)
 }
 
-/// The fields for the angles in the real window. SwiftUI draws the sliders without a view, so they are not here.
+/// The fields for the angles in the real window.
 @MainActor
 func angleFields() async {
     let f = await Fixture.connected()
-    f.model.tab = .rendering
+    f.model.tab = .speakers
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
                           backing: .buffered, defer: true)
     let view = NSHostingView(rootView: MainView(model: f.model))
@@ -607,12 +685,12 @@ func angleFields() async {
     type("300", in: 2)
     await wait(0.05)
     window.makeFirstResponder(nil)
-    await until { f.model.messages[.rendering] != nil && texts() == ["22", "90", "145"] }
+    await until { f.model.messages[.speakers] != nil && texts() == ["22", "90", "145"] }
     f.control.refusal = Refusal(result: VSPK_ERROR_SAVE)
     type("150", in: 2)
     await wait(0.05)
     window.makeFirstResponder(nil)
-    await until { f.model.messages[.rendering]?.contains("saved") == true }
+    await until { f.model.messages[.speakers]?.contains("saved") == true }
     await until { texts() == ["22", "90", "145"] }
     f.control.refusal = nil
 
@@ -631,9 +709,10 @@ func angleFields() async {
     equal(f.control.state.hrtfs[1].angles, Angles())
     f.model.choose(hrtf: "")
     await until { view.layoutSubtreeIfNeeded(); return texts() == ["44", "100", "145"] }
-    // Nothing of this is there for the downmix.
+    // With plain stereo they are there, but cannot be used.
     f.model.choose(rendering: .downmix)
-    await until { view.layoutSubtreeIfNeeded(); return fields().isEmpty }
+    await until { view.layoutSubtreeIfNeeded(); return fields().allSatisfy { !$0.isEnabled } }
+    equal(fields().count, 3)
 }
 
 /// Command-1 to 3, as the menu gets them.
@@ -641,7 +720,7 @@ func angleFields() async {
 func shortcuts() {
     let delegate = AppDelegate(control: FakeControl())
     let menu = delegate.makeMenu()
-    for (key, tab) in [("2", SettingsModel.Section.rendering), ("3", .mode), ("1", .output)] {
+    for (key, tab) in [("2", SettingsModel.Tab.speakers), ("3", .operation), ("1", .output)] {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
                                      windowNumber: 0, context: nil, characters: key,
                                      charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)
@@ -798,6 +877,7 @@ func fromC() {
 Task { @MainActor in
     fromC()
     texts()
+    speakerCircle()
     licenses()
     await connecting()
     await changes()

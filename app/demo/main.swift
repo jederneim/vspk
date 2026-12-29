@@ -4,7 +4,7 @@
 // plays nothing.
 //
 //   open "build/app/Virtual Speakers Demo.app" [--args OPTION...]
-//     --scenario NAME, --dark, --light, --size WxH, --licenses, --tab output|rendering|mode, --choose UID (an
+//     --scenario NAME, --dark, --light, --size WxH, --licenses, --tab output|speakers|operation, --choose UID (an
 //     output), --bottom (scrolled),
 //     --accessibility (prints what VoiceOver gets, and ends)
 //
@@ -149,7 +149,7 @@ func launched() {
         delegate.mainWindow.center()
     }
     if arguments.contains("--licenses") { delegate.showLicenses(nil) }
-    if let name = value("--tab"), let tab = SettingsModel.Section.allCases.first(where: { "\($0)" == name }) {
+    if let name = value("--tab"), let tab = SettingsModel.Tab.allCases.first(where: { "\($0)" == name }) {
         delegate.model.tab = tab
     }
     if let uid = value("--choose") {
