@@ -1024,6 +1024,14 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 passed, without a late or lost frame when the HRTF went to and fro during a sound. The daemon took 4.6 % of a processor with binaural rendering and
 0.6 % with plain stereo.
 
+**F-153 The app on macOS 12 keeps the values apart as well** (Mac, 2026-12-29, the app with the real daemon, operated through Screen Sharing).
+
+- Each of three HRTFs showed its own angles and room as soon as it was chosen.
+- 47° typed for the front speakers and not entered, then another HRTF chosen: saved 45 ms after the new HRTF, for the old one. A slider moved
+  just before was saved 1.5 s before the HRTF changed, for the old one too, so its wait of 0.15 s was over by then (F-151).
+- The chosen HRTF removed: the shipped one came back with its own values, in one change of the file. Imported again, it had the defaults.
+- The window with the licenses lists libmysofa, NullAudio and SADIE II only.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
