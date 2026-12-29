@@ -814,10 +814,12 @@ func texts() {
     equal(Texts.status(state).title, "No output chosen")
     state.settings.output = "A"
     state.settings.outputName = "First"
-    equal(Texts.status(state).title, "Not running")
+    // As between two routers, when the buffer has been changed.
+    equal(Texts.status(state), Texts.Status(kind: .waiting, title: "Starting", detail: "“First” is being started."))
     state.error = "another router is running"
     equal(Texts.status(state).detail,
           "Another user or program plays Virtual Speakers now. This is tried again every few seconds.")
+    equal(Texts.status(state).title, "Not running")
     var router = RouterStatus(state: .running, attached: true, playing: true, rate: 44100, latencyFrames: 1323)
     func title() -> String { state.router = router; return Texts.status(state).title }
     equal(title(), "Playing")

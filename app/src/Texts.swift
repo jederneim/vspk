@@ -43,12 +43,15 @@ enum Texts {
             return Status(kind: .waiting, title: "No output chosen",
                           detail: "Choose one under Output. Until then, Virtual Speakers is hidden from other apps.")
         }
-        guard let router = state.router else {
-            let why = state.error.map(error) ?? "The sound cannot be played at the moment."
-            return Status(kind: .problem, title: "Not running",
-                          detail: "\(why) This is tried again every few seconds.")
-        }
         let output = state.settings.outputName.flatMap { $0.isEmpty ? nil : "“\($0)”" } ?? "The output"
+        guard let router = state.router else {
+            // Another output or buffer needs a new one, which takes a moment.
+            guard let why = state.error else {
+                return Status(kind: .waiting, title: "Starting", detail: "\(output) is being started.")
+            }
+            return Status(kind: .problem, title: "Not running",
+                          detail: "\(error(why)) This is tried again every few seconds.")
+        }
         switch router.state {
         case .missing:
             return Status(kind: .waiting, title: "Output not connected",
