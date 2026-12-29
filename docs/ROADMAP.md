@@ -212,12 +212,13 @@ Decided by the user on 2026-12-29:
 - The angles and the amount of room belong to the **HRTF** and change with it. Output, mode, buffer, and the choice
   between binaural and downmix are common to all.
 - The buffer is chosen in **three steps of time**, not of frames, so that a high rate does not shorten it. The CLI
-  keeps the choice in frames.
+  keeps the choice in frames. The steps are those of F-136, and **the middle one is the default**, although it adds 11 to 12 ms
+  at 88.2 and 96 kHz and 16 to 17 ms at 176.4 and 192 kHz.
 - The angles stay **alike for left and right**.
 
 | | Milestone | Needs | Machines | Status |
 |---|---|---|---|---|
-| S1 | Study: buffers and the cost of rendering | | test Mac | done 2026-12-29 (F-132 to F-136); the user has yet to decide on the default |
+| S1 | Study: buffers and the cost of rendering | | test Mac | done 2026-12-29 (F-132 to F-136) |
 | S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | done 2026-12-29 (F-140 to F-148); recommends to withdraw M14 |
 | S3 | Study: design of the app | | none | done 2026-12-29, design in `design/app` |
 | M12 | Settings for each HRTF | | both, after S1 and S2 | |
@@ -289,7 +290,14 @@ a late or lost frame.
 
 - The convolver leaves out channels that are silent and have died away. The output is the same as before, from the first
   sample of a channel to the end of its room.
-- The three steps from the settings file to the CLI, chosen anew at every rate.
+- The three steps from the settings file to the CLI, chosen anew at every rate, with the middle one as the default. The margin
+  stays 256 frames at every rate (F-134). In frames, within what the device allows:
+
+  | Output's rate | Low latency | Middle | Stable |
+  |---|---|---|---|
+  | up to 48 kHz | 256 | 512 | 1024 |
+  | 88.2 and 96 kHz | 512 | 1024 | 2048 |
+  | 176.4 and 192 kHz | 1024 | 2048 | 4096 |
 
 **Done when** every step works at every rate on both machines, and the results of S1 at 176.4 and 192 kHz are confirmed.
 
