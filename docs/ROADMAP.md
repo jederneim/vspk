@@ -217,7 +217,7 @@ Decided by the user on 2026-12-29:
 
 | | Milestone | Needs | Machines | Status |
 |---|---|---|---|---|
-| S1 | Study: buffers and the cost of rendering | | test Mac | |
+| S1 | Study: buffers and the cost of rendering | | test Mac | done 2026-12-29 (F-132 to F-136); the user has yet to decide on the default |
 | S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | |
 | S3 | Study: design of the app | | none | |
 | M12 | Settings for each HRTF | | both, after S1 and S2 | |

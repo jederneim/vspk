@@ -823,7 +823,7 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   measurements (F-82).
 - On an old Mac, sound can break off for some milliseconds at 176.4 and 192 kHz while other programs keep all processors
   busy: 632 and 832 frames were missed in 12 s with 4 busy threads (F-128, F-129). With the screen saver running it also happened
-  without other load, in 1 of 4 runs. At 96 kHz and below no frame was missed. This is accepted;
+  without other load, in 1 of 4 runs. At 96 kHz it takes both at once (F-133); at 48 kHz and below no frame was missed. This is accepted;
   larger buffers at these rates would mean more latency for every sound.
 - The first long sound on an output that was never measured drifts by about 1 ms, more than section 9 allows, until the
   output's rate is known (F-93). Later sounds do not.

@@ -1002,6 +1002,135 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 - Some minutes of music and video as usual, with Safari and VLC open, had nothing to complain about, and no frame was missed (the same).
 - VoiceOver on macOS 12 spoke the names and values of the controls, and moved the slider of an angle by 1° each (the same).
 
+## Buffers and the cost of rendering
+
+From study S1, 29 December 2026, on the Mac with the USB DAC. The installed daemon rendered binaurally, room 0.5, with quiet tones on
+8 channels if nothing else is said, from a player with IO buffers of 512 frames. A run is one sound of 12 s; the margin was 256. A changed daemon
+recorded the time of every render callback. Four conditions, in changing order: **idle**; **load**, 4 busy threads; **saver**, the
+screen saver Monterey; **both**. 231 runs in all. "Longest" is the longest callback in percent of the buffer's duration, from the second second
+of a run on; missed frames are counted from the beginning. The branch `claude/s1-buffers-prototype` has the scripts and the changed daemon.
+
+**F-132 At 176.4 and 192 kHz frames are missed only with load and screen saver together, and 2048 frames nearly prevent it.**
+
+| Rate | Buffer | Idle: longest | Load | Saver | Both | Both: runs with missed frames |
+|---|---|---|---|---|---|---|
+| 176.4 kHz | 512 | 23 % | 64 % | 87 % | 95 % | 3 of 3: 544 to 2284 frames |
+| | 1024 | 17 % | 27 % | 51 % | 65 % | 0 of 3 |
+| | 2048 | 33 % | 28 % | 59 % | 91 % | 0 of 5 |
+| | 4096 | 14 % | 22 % | 44 % | 88 % | 0 of 5 |
+| 192 kHz | 512 | 36 % | 60 % | 89 % | 95 % | 3 of 3: 1700 to 2702 |
+| | 1024 | 20 % | 66 % | 61 % | 104 % | 3 of 3: 1244 to 5472 |
+| | 2048 | 36 % | 57 % | 55 % | 102 % | 1 of 9: 14836 |
+| | 4096 | 36 % | 53 % | 50 % | 94 % | 0 of 5 |
+
+Three runs per case; in the column "both" with 2048 and 4096 frames two more of 60 s for each rate, and at 192 kHz with 2048 four more from F-134, two of
+them with a player of 128 frames. Those four had six short sounds before one of 10 s, and all seven sounds count. In the other three conditions no run missed a frame, 3 of 3 in every case.
+
+- The cause is computing time alone, as in F-128. Each of the 30 skipped cycles in the runs of 12 s followed a callback that had taken 81 to 113 % of its
+  buffer in processor time. No callback before a skipped cycle had been interrupted for more than 16 us. So the longest callback shows how much is in reserve.
+- The same work takes a different time in each condition. In the mean of a run: idle 12 to 16 % of the buffer, load 21 to 42 %, saver 23 to 38 %, both 37 to 55 %. The
+  system reported no limit of the processor's speed. The screen saver alone doubles the time, though it needs little of the processor itself.
+- Above 1024 frames the longest callback does not get shorter in proportion: with both, single callbacks of 4096 frames (21 ms) took 94 % too.
+  The slow phases last longer than a buffer. So 4096 frames cost 21 to 23 ms more latency than 2048, and these runs show at most a small gain in reserve.
+- The run at 192 kHz with 2048 frames missed seven cycles within 11 s, after callbacks of 97 to 102 %. Eight channels at 192 kHz are not safe on
+  this Mac with any buffer; larger ones only make it rare.
+- F-128 had one run of four with missed frames with the screen saver alone. Here there was none in 24, but with 512 frames up to 89 % were used.
+
+**F-133 Up to 48 kHz 128 frames are enough, at 96 kHz 512 are at the limit.** Longest callback, and runs with missed frames if there were any:
+
+| Rate | Buffer | Idle | Load | Saver | Both |
+|---|---|---|---|---|---|
+| 48 kHz | 128 | 11 % | 16 % | 40 % | 53 % |
+| | 256 | 12 % | 14 % | 29 % | 41 % |
+| | 512 | 11 % | 13 % | 22 % | 29 % |
+| | 1024 | | | | 23 % |
+| 96 kHz | 128 | 38 % | 66 % | 99 %, 2 of 2 | 164 %, 2 of 2 |
+| | 256 | 44 % | 34 % | 72 % | 99 %, 1 of 2: 284 frames |
+| | 512 | 32 % | 56 % | 52 % | 101 %, 2 of 5: 584 and 556 |
+| | 1024 | | | | 54 % |
+| | 2048 | | | | 76 % |
+
+Two runs per case, with both conditions 5 at 96 kHz with 512 frames, 3 with 1024 and 2048, 3 at 48 kHz with 256, and 1 with 1024. With both, 88.2 kHz missed none in 2 runs each
+with 512 (85 %) and 1024 frames (64 %), nor did 44.1 kHz in 1 run each with 256 (39 %) and 1024 (22 %).
+
+- So today's 512 frames can miss at 96 kHz too. F-128 had not seen that in its one run with load and screen saver there.
+- At 96 kHz the convolver has blocks of 512 frames. A smaller buffer gets the work in smaller pieces, but nothing averages a slow phase.
+
+**F-134 The margin of 256 frames does not have to grow with the rate.** It covers delays of the player, not of the router. The fewest frames that were
+written ahead of what a callback needed ("ahead"), and the fewest to spare at the start of a sound on a running output ("spare", which includes the margin):
+
+| Rate | Player's buffer | Runs | Ahead | Spare |
+|---|---|---|---|---|
+| 44.1 kHz | 512 | 2 | 790 | 378 |
+| 48 kHz | 128 | 6 | 364 | 275 |
+| | 512 | 32 | 727 | 273 |
+| 88.2 kHz | 512 | 4 | 689 | 554 |
+| 96 kHz | 512 | 33 | 666 | 263 |
+| 176.4 kHz | 512 | 71 | 599 | 304 |
+| 192 kHz | 128 | 5 | 101 | 294 |
+| | 512 | 77 | 590 | 258 |
+
+- With 512 frames in the player nothing was late or lost in any run, in any condition. What a player uses up hardly changes with the rate if counted in
+  frames, since it depends on its buffer, which is given in frames too. At 192 kHz 590 frames are 3.1 ms.
+- One more run did have late frames: 11727, at 192 kHz with a player of 128 frames (0.67 ms) and both conditions. That player skipped cycles itself, by the system
+  log hundreds of times, and was up to 9114 frames (47 ms) behind. No sensible margin helps with that: 5.3 ms at every rate would be 1024 frames
+  at 192 kHz, 4 ms more latency for every sound.
+- Idle, and with load alone, at the least 257 frames were left even with that player.
+- Not measured: starts right after a change of the rate (F-42) at high rates.
+
+**F-135 Leaving out silent channels saves about 60 % of the time with stereo sound, and changes no bit.** A prototype of the convolver keeps for every block of
+input which channels have sound in it, and leaves out the FFTs, the multiplications and the direct part of the others. When a sound ends, the work goes down step by step
+while the end of the room dies away. The work of a block is known when it begins, and is spread evenly as before. `vspk-convolver-bench` on the idle Mac, 512 frames, two
+runs of 5 s, mean and longest callback in percent of the buffer:
+
+| Rate | Before, 8 channels | 8 | 6 | 2 | 2, and all 8 in every other half second |
+|---|---|---|---|---|---|
+| 48 kHz | 5.7, 7.1 | 5.7, 7.2 | 4.4, 5.6 | 2.3, 3.3 | 4.0, 7.5 |
+| 96 kHz | 16.8, 19.8 | 16.9, 18.7 | 12.7, 14.6 | 5.9, 7.4 | 11.2, 18.0 |
+| 192 kHz | 16.4, 21.6 | 16.4, 19.3 | 12.8, 18.1 | 6.1, 7.5 | 11.3, 21.1 |
+
+- With sound on all channels nothing is lost, and the longest callback while channels come and go is about as long as with all 8.
+- The output is the same **to the bit** as before: 20 random patterns of 3 s in which channels start, pause and end, at 44.1, 48, 96, 176.4 and 192 kHz, with fixed and
+  random callback sizes, on arm64 and x86_64. The unit tests also compare with the direct computation and check that a channel that has died away
+  takes no work.
+- In the installed daemon, with load and screen saver, 12 s per run (longest callback, runs with missed frames):
+
+| Rate | Buffer | 8 channels | 6 channels | 2 channels |
+|---|---|---|---|---|
+| 176.4 kHz | 512 | 87 %, 0 of 1 | 90 %, 1 of 2 | 69 %, 0 of 4 |
+| | 1024 | 61 %, 0 of 1 | 88 %, 0 of 2 | 60 %, 0 of 4 |
+| | 2048 | 75 %, 0 of 1 | | 29 %, 0 of 4 |
+| 192 kHz | 512 | 98 %, 1 of 1 | 100 %, 2 of 2 | 88 %, 2 of 4 |
+| | 1024 | 93 %, 1 of 1 | 63 %, 0 of 2 | 52 %, 0 of 4 |
+| | 2048 | 86 %, 0 of 1 | | 48 %, 0 of 4 |
+
+- So for stereo music 1024 frames are enough at both rates, with 40 % of the time or more in reserve. With 6 channels a quarter is saved.
+
+**F-136 Proposal for the three steps, the default and the margin.** The buffer in frames, and the reported latency on the USB DAC, which includes the 0.5 ms of the
+rendering (calculated for 512 frames at 44.1 kHz and 2048 at 88.2 kHz, otherwise as shown by the daemon):
+
+| Output's rate | Low latency | Middle | Stable | Today: 512 |
+|---|---|---|---|---|
+| 44.1 kHz | 256: 21.0 ms | 512: 32.6 ms | 1024: 55.9 ms | 32.6 ms |
+| 48 kHz | 256: 19.5 ms | 512: 30.2 ms | 1024: 51.5 ms | 30.2 ms |
+| 88.2 kHz | 512: 18.1 ms | 1024: 29.7 ms | 2048: 52.9 ms | 18.1 ms |
+| 96 kHz | 512: 16.8 ms | 1024: 27.5 ms | 2048: 48.8 ms | 16.8 ms |
+| 176.4 kHz | 1024: 16.6 ms | 2048: 28.2 ms | 4096: 51.4 ms | 10.8 ms |
+| 192 kHz | 1024: 15.5 ms | 2048: 26.2 ms | 4096: 47.5 ms | 10.2 ms |
+
+- This is the starting point of the roadmap, confirmed: 512 frames up to 48 kHz, 1024 up to 96 and 2048 above, with half and twice of it. Each step is about the same time
+  at every rate: 15 to 21, 26 to 33 and 48 to 56 ms.
+- **Default: middle.** Compared with today it changes nothing up to 48 kHz, and costs 11 to 12 ms at 88.2 and 96 kHz and 16 to 17 ms at 176.4 and 192 kHz. For that, the
+  missed frames of F-132 and F-133 go, but for one run in nine with 8 channels at 192 kHz in the worst condition.
+- **Low latency** saves 11 to 12 ms up to 48 kHz. At 88.2 and 96 kHz it is what there is today, and above that it is 5 to 6 ms slower than today, since
+  512 frames missed some there in 7 of 8 runs with 8 channels, load and screen saver. With silent channels left out, stereo missed nothing with it at 176.4 and 192 kHz
+  (96 kHz was not tried); with 8 channels, frames may be missed at 96 and 192 kHz with load and screen saver together. 128 frames would work at 48 kHz (14.2 ms); whoever wants that has the CLI.
+- **Stable** is hardly better than the middle in these runs at 176.4 and 192 kHz. It may help on slower machines, which were not measured.
+- **Margin: 256 frames at every rate**, as before (F-134).
+- Clamp the size to what the device allows: the range was 14 to 4096 frames here (F-91). The largest target, 8737 frames at 192 kHz, is below half the ring, 16384. At 8 to 32 kHz the
+  steps would be long in time (512 frames are 64 ms at 8 kHz), and a device that offers only such rates should get smaller ones; not measured.
+- Leaving out silent channels does more for the reserve than a larger buffer, and costs no latency. M13 should do both.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
