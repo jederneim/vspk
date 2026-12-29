@@ -204,6 +204,110 @@ frame or a click, survives a new start of the daemon, and can be reset; and the 
 
 ## Phase 3
 
+Refinement of what Phase 2 delivered: a clearer app, settings that belong to an HRTF, and more reserve at high
+sample rates. Three studies come first, because the milestones depend on what they find.
+
+Decided by the user on 2026-12-29:
+
+- The angles and the amount of room belong to the **HRTF** and change with it. Output, mode, buffer, and the choice
+  between binaural and downmix are common to all.
+- The buffer is chosen in **three steps of time**, not of frames, so that a high rate does not shorten it. The CLI
+  keeps the choice in frames.
+- The angles stay **alike for left and right**.
+
+| | Milestone | Needs | Machines | Status |
+|---|---|---|---|---|
+| S1 | Study: buffers and the cost of rendering | | test Mac | |
+| S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | |
+| S3 | Study: design of the app | | none | |
+| M12 | Settings for each HRTF | | both, after S1 and S2 | |
+| M13 | Silent channels, three buffer steps | S1, M12 | both | |
+| M14 | Following the speaker setup, if S2 finds it worthwhile | S2, M13 | both | |
+| M15 | New design of the app | S3, M12 to M14 | both | |
+| M16 | Acceptance | all | both | |
+
+```
+S1 ───────┐
+M12 ──────┴─> M13 ──> M14 ──┐
+S2 ───────────────────^     ├──> M15 ──> M16
+S3 ─────────────────────────┘
+```
+
+S1, S2, S3 and M12 run in parallel. From M12 on, one milestone at a time changes the code, since they touch the
+same files. The prototypes of the studies are not merged, only their findings.
+
+### S1 Buffers and the cost of rendering
+
+- At 176.4 and 192 kHz with sound on 8 channels: missed frames and latency with buffers of 512, 1024, 2048 and 4096
+  frames, with load and screen saver apart from each other (F-128 mixed them). At 48 and 96 kHz also 128 and 256.
+- Whether the margin of 256 frames should be a time too.
+- A prototype of the convolver that leaves out silent channels: time of a callback with 2, 6 and 8 channels sounding.
+
+Starting point for the steps: the middle one is 512 frames up to 48 kHz, 1024 up to 96 kHz and 2048 above; the
+others are half and twice that, within what the device allows.
+
+**Done when** FINDINGS.md has the measurements, a proposal for the three steps and the default, and what leaving out
+silent channels saves. The user decides on the default, since it may cost latency.
+
+### S2 Speaker setup in Audio MIDI Setup
+
+- Which setups can be chosen for Virtual Speakers, and what happens to `kAudioDevicePropertyPreferredChannelLayout`
+  then, with the property settable in the driver and not.
+- Whether another process is told of the change, and whether the choice survives a restart of coreaudiod and a new login.
+- On which channels QuickTime Player, VLC and Safari play then, also with regard to the side channels in F-130.
+
+If the daemon can read the setup as an ordinary client of the HAL, the shared memory protocol need not change.
+
+**Done when** FINDINGS.md says how it could be done and whether it is worthwhile. Saving work is not the reason for
+it: leaving out silent channels (M13) does that without any setup.
+
+### S3 Design of the app
+
+- Two or three designs as pictures, one chosen by the user, and its view of the speakers from above as a prototype to try.
+- Covers the tabs, the view from above, choice, import and removal of an HRTF, the room, the levels, the three buffer steps,
+  and speakers that a setup leaves out.
+- Limits: SwiftUI of macOS 12, the smallest window of 440 by 360, dark mode, keyboard and VoiceOver.
+
+Starting point: a tab "Speakers" that shows what belongs to the chosen HRTF, with the HRTF at the top, the listener in a circle of
+speakers, and the room.
+
+**Done when** the user has chosen, and there is a draft of SPEC 13 with pictures.
+
+### M12 Settings for each HRTF
+
+- Settings file, daemon, control protocol, CLI and the app's model; the app looks as before.
+- An old settings file is read, and its values belong to the HRTF chosen in it. An HRTF used for the first time starts with
+  the defaults. Its values go when it is deleted and stay when it is imported again.
+- An angle or room that is still under way in the app when the HRTF changes must not end up with the other HRTF.
+- If the shipped HRTF stands in for a damaged one, it is played with its own values.
+- The list of open source licenses no longer has the project itself in it.
+
+**Done when** all of this is tested, and on both machines a change of the HRTF during a sound changes the values with it without
+a late or lost frame.
+
+### M13 Silent channels, three buffer steps
+
+- The convolver leaves out channels that are silent and have died away. The output is the same as before, from the first
+  sample of a channel to the end of its room.
+- The three steps from the settings file to the CLI, chosen anew at every rate.
+
+**Done when** every step works at every rate on both machines, and the results of S1 at 176.4 and 192 kHz are confirmed.
+
+### M14 Following the speaker setup
+
+Specified after S2, or withdrawn with the reason in FINDINGS.md.
+
+### M15 New design of the app
+
+**Done when** the chosen design is there, every item of SPEC 13 works on both machines, and the user has tried it.
+
+### M16 Acceptance
+
+**Done when** `tests/acceptance.sh` covers what is new, the targets in SPEC 9 are met, and the user has listened with real
+apps.
+
+## Phase 4
+
 Not specified yet.
 
 - **Installer and uninstaller**: Developer ID signing, notarization, upgrades between protocol versions,

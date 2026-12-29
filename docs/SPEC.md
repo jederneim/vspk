@@ -23,7 +23,7 @@ Phase 1 renders with a plain downmix. Phase 2 adds:
 - a daemon in the user's session that runs the router, in the same executable as the CLI (11, 12),
 - an app to choose the output, the mode and the rendering (13).
 
-Out of scope until Phase 3: an installer and uninstaller, Developer ID signing and notarization. Also out
+Out of scope until Phase 4: an installer and uninstaller, Developer ID signing and notarization. Also out
 of scope: DSP plug-ins (R-10), headphone compensation, head tracking, languages other than English in the app, a
 separate
 virtual device for system sounds, capture of other apps' audio, more than one
@@ -670,7 +670,7 @@ other candidate (F-114, R-13).
   either the client should try again. The driver's attach needs no such check and never waits for one.
 - The router requirement is `router.req`. Development builds pin the code directory hash. A
   universal binary has **one hash per architecture**, and all of them are listed. Releases
-  (Phase 3) use the Developer ID team and signing identifier, and do not list the test client.
+  (Phase 4) use the Developer ID team and signing identifier, and do not list the test client.
 
 ## 7. CLI
 
