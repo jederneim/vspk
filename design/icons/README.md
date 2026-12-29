@@ -1,7 +1,12 @@
 # Icon
 
 `VirtualSpeakers.icon` is the icon of the device in Audio MIDI Setup, and that of the
-settings app: one real speaker, with virtual ones of glass behind it.
+settings app: one real speaker, with virtual ones of glass behind it. The speaker has a V-shaped horn, for
+"virtual", with the source of the sound at its bottom.
+
+Keep the speaker unlike the `hifispeaker` symbols of SF Symbols: no upright box with two round drivers one above
+the other. An earlier version was too close to them, and Apple's license forbids its symbols, and images
+confusingly similar to them, in app icons.
 
 - `VirtualSpeakers.icon` is the source. Open it in Icon Composer (part of Xcode). Every shape is a
   separate SVG in `Assets/`, drawn in plain white; color, opacity and glass are set in Icon Composer.

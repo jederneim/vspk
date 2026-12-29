@@ -47,8 +47,8 @@
         {
           "glass": true,
           "hidden": false,
-          "image-name": "woofer-cone.svg",
-          "name": "woofer-cone",
+          "image-name": "source.svg",
+          "name": "source",
           "opacity": 1,
           "fill": {
             "linear-gradient": [
@@ -70,31 +70,8 @@
         {
           "glass": true,
           "hidden": false,
-          "image-name": "woofer.svg",
-          "name": "woofer",
-          "opacity": 1,
-          "fill": {
-            "linear-gradient": [
-              "display-p3:1.00000,1.00000,1.00000,1.00000",
-              "display-p3:0.88627,0.93333,1.00000,1.00000"
-            ],
-            "orientation": {
-              "start": {
-                "x": 0.5,
-                "y": 0
-              },
-              "stop": {
-                "x": 0.5,
-                "y": 1
-              }
-            }
-          }
-        },
-        {
-          "glass": true,
-          "hidden": false,
-          "image-name": "tweeter.svg",
-          "name": "tweeter",
+          "image-name": "horn.svg",
+          "name": "horn",
           "opacity": 1,
           "fill": {
             "linear-gradient": [
