@@ -560,11 +560,12 @@ void Router::processor_ready(std::uint32_t latency) {
 void Router::update_reported() { reported_ = target_ + processor_latency_ + timing_.latency; }
 
 // start() and set_output() also wait for the processor, but not for ever.
-void Router::finish_waiters() {
-    if (!ready_ && !finish_when_ready_) {
+void Router::finish_waiters(bool ready_or_not) {
+    if (!ready_ && !ready_or_not) {
+        if (finish_when_ready_) return;  // another look at the output
         finish_when_ready_ = true;
         later(kFirstCallbackSeconds, [this] {
-            if (finish_when_ready_) finish_waiters();
+            if (finish_when_ready_) finish_waiters(true);
         });
         return;
     }

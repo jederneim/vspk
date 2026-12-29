@@ -156,7 +156,7 @@ private:
     void await_change(std::uint64_t number, std::uint64_t since);
     void install_next();
     void update_reported();
-    void finish_waiters();
+    void finish_waiters(bool ready_or_not = false);
 
     // Control queue: the rest
     void tick();
