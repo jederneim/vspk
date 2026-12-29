@@ -1181,6 +1181,7 @@ combinations on the USB DAC and 6 on the VM's output, which offers 48 and 96 kHz
 | Standard | 32.6 ms | 30.1 | 29.6 | 27.5 | 28.1 | 26.1 |
 | Stable | 55.8 ms | 51.5 | 52.8 | 48.8 | 51.4 | 47.5 |
 
+- The 8 channels carried silence, which the convolver leaves out since M13, so this showed the steps but not the cost of rendering. F-181 repeats it with sound.
 - No frame was late, lost or missed, and every one-second mean of the latency was within 0.44 ms of the target. The output had the frames of SPEC 5.1 each time, and the latency that the
   state had named before the step was chosen.
 - After a change of the rate during a sound the output played with the size for the new rate within 8 s, and after a change of the step within 5 s.
@@ -1364,6 +1365,38 @@ full scale after rendering. A tolerance of 1 dB was considered; the user decided
 see Virtual Speakers for 5 s, though coreaudiod had activated it 0.5 s after the setting. In the system log the program's own HAL was still being set up
 then, for about 20 ms ("HALC_Object_PropertyListener: not initialized"), and the device came within that time. The notification was lost, and the program's
 list of devices stayed as it was. Neither the driver nor the daemon can do anything about that in a foreign program. The test tool now lets a new process take over every second.
+
+**F-181 The targets of SPEC 9 at the end of Phase 3** (2026-12-29, `tests/acceptance.sh`, installed daemon with binaural rendering and sound on all 8
+channels unless named otherwise). Mac: USB DAC at 44.1 kHz with a drift of about 38 ppm, if no other rate is named. All 22 parts passed on the Mac at the first
+attempt. For the VM see F-182.
+
+| Target | Mac | VM, 48 kHz |
+|---|---|---|
+| No late, lost or skipped frame at starts, output running | met: 0 in 20 starts (`vspk run`) | met in the repeated runs, not in the first one (F-182) |
+| The same during 30 min | met: 0, also no missed frame and no restart | **not met**: 512 late and 4809 missed in five seconds, in each of which the witness was stopped too (F-127) |
+| Latency at a start, ± the wander on USB, else ±2 frames | met: -17.8 to +11.6 frames in 39 of 40 starts, and -27.2 in one, of 30 allowed before the output's rate is measured | met: -0.5 to +0.5 |
+| ±5 frames in the mean of 20 starts, USB | met: +0.8 and, with 8 busy threads, +2.0; -0.2 with `vspk run` | |
+| Latency during a sound within ±1 ms | met: 0.36 ms at worst in 30 min, 0.35 ms under load, 0.33 ms with buffers of 64 to 2048, 0.46 ms with the steps; right after a restart 0.75 ms (`vspk run`) | met: 0.01 ms |
+| Same latency in all modes | met (`vspk run`) | met (`vspk run`) |
+| Idle sleep not prevented in any mode, with the app open | met in all three | cannot be tested |
+| Time of a callback, mean, 512 frames | met: 5.0 to 16.8 % up to 96 kHz, 14.6 % at 176.4, 16.5 % at 192 | no target |
+| The same with the frames of Standard, where these are not 512 | met: 13.2 % at 88.2 kHz, 15.4 % at 96, 14.0 % at 176.4, 15.9 % at 192 | no target |
+| Recovery within 5 s, without user action | met in every check, 0.98 s after a dark wake with the daemon | met in the repeated runs (F-182) |
+
+- With real sound on 8 channels, too, all 18 combinations of step and rate on the Mac and 6 on the VM played without a late, lost or missed frame, each for 8 s alone and 8 s
+  with busy threads. The latencies are those of F-161.
+- In the 30 min the daemon took 3.8 % of a processor on the Mac at 44.1 kHz. At 192 kHz it took 2.8 % with sound on one channel and 15.4 % on 8.
+
+**F-182 Four parts failed once on the VM and passed four times after that** (2026-12-29). In the first acceptance run frames were missed in the parts driver, router and
+daemon, and after a change to 96 kHz in the part recovery the output did not call back at its usual rate. None of these parts has a witness.
+
+- Recovery shows what F-43 describes.
+- In the router and daemon parts the player and the router skipped cycles within 1 ms of each other, as in a pause of the machine (F-127). In the driver part, which has no
+  router, the player did. Both belong to vspk, so this does not prove a pause.
+- The four parts were repeated four times with `vspk-witness` beside them, without a device. Nothing failed. The witness was stopped several times, for up to 71 ms.
+- So the cause of the first failures is likely but not proven. The Mac has not shown them.
+- "Out of bounds host time" of coreaudiod is no sign of trouble on the VM: it comes from the virtual output's clock, with a period of 260 ms where the driver's
+  is 16384 frames, and as often in parts that passed.
 
 ## Rejected alternatives
 
