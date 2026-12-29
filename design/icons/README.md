@@ -15,7 +15,6 @@ confusingly similar to them, in app icons.
   version of Xcode.
 - The build compiles the source once more for the app, into `Assets.car`, which macOS 26 and later use.
 - `preview.png` shows its default look.
-- `alternatives/` holds two proposals that were not chosen. `overview.png` there shows all three.
 
 After changing the source, compile it again and copy the result here:
 
