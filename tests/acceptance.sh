@@ -9,8 +9,8 @@
 #   tests/acceptance.sh [--quick] [--local | --remote] [--only PART,...] [--no-unit]
 #
 # Parts: broker driver router recovery modes daemon starts load buffers render daemon-starts daemon-load
-# daemon-buffers rates steps long, and on the test Mac sleep daemon-sleep idle. The routers of the first ones are those of
-# `vspk run` and play the downmix. Those of the parts daemon..., rates, steps, long and idle are the installed daemon's, with
+# daemon-buffers rates steps channels long, and on the test Mac sleep daemon-sleep idle. The routers of the first ones are those of
+# `vspk run` and play the downmix. Those of the parts daemon..., rates, steps, channels, long and idle are the installed daemon's, with
 # binaural rendering. The part render measures the time of the render callbacks.
 #
 # The result "paused" means that frames were missed only while the whole machine had stopped, as virtual machines do
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 for part in ${only//,/ }; do
     [[ " broker driver router recovery modes daemon starts load buffers render daemon-starts daemon-load \
-daemon-buffers rates steps long sleep daemon-sleep idle " == *" $part "* ]] || usage
+daemon-buffers rates steps channels long sleep daemon-sleep idle " == *" $part "* ]] || usage
 done
 if [ -f "$ROOT/tests/acceptance.conf" ]; then
     while IFS='=' read -r name value; do
@@ -169,6 +169,7 @@ run_machine() {
     part daemon-buffers binaural --only buffers --buffers "${buffers:-64,256,2048}"
     part rates binaural --only rates
     part steps binaural --only steps
+    part channels binaural --only channels
     [ -n "$quick" ] || part long binaural --only long
     if [ "$machine" = remote ]; then
         let_sleep
