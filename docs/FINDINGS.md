@@ -985,6 +985,17 @@ in a second in which it was stopped too, and for long enough, are reported as a 
   result is what comes out if the order in the file is taken for VLC's own, so this happens before the sound gets to the device.
 - In the mode `apps` with VLC on the list and the daemon, the output ran as soon as VLC was open, without a sound, and stopped within 5 s
   of its end with a hold time of 2 s. Safari, which was not on the list, did not start it.
+- QuickTime Player with a MOV file of 8 channels, uncompressed: each voice only on its own channel.
+
+**F-131 The app with the real daemon, operated by hand** (VM, if not named otherwise).
+
+- The arrow keys move the sliders of the angles by 3° each, and the daemon has the new value at once. As in every app on macOS, sliders only get
+  the keyboard focus if "Keyboard navigation" is on in the system settings, which it is not by default. The fields beside them always do.
+- "For certain apps": an app added from the menu "Add App" while it was open turned the output on, and off again after the hold time once it was
+  closed. The window said so both times.
+- With the USB DAC unplugged for 25 s during a sound (Mac, by the user), the window showed that the output was missing, and the sound came back without any
+  action within the 5 s of SPEC 9, as the user saw it.
+- A film with a flash and a beep at the same moment looked and sounded in sync (Mac, by the user, QuickTime Player).
 
 ## Microphone permission
 

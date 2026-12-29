@@ -821,6 +821,9 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   twice as many busy threads as processors: at the least 287 frames were left (F-94). Only two machines were
   measured. After a rate change as little as 13 frames were left once (F-42), though at least 266 in later
   measurements (F-82).
+- On an old Mac, sound can break off for some milliseconds at 176.4 and 192 kHz while other programs keep all processors
+  busy: 632 and 832 frames were missed in 12 s with 4 busy threads (F-128, F-129). At 96 kHz and below none were. This is accepted;
+  larger buffers at these rates would mean more latency for every sound.
 - The first long sound on an output that was never measured drifts by about 1 ms, more than section 9 allows, until the
   output's rate is known (F-93). Later sounds do not.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
