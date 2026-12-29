@@ -563,7 +563,9 @@ applied directly in the time domain, the rest in partitions of B samples with FF
 the convolution adds no latency of its own. B is 256 up to 48 kHz and 512 up to 96 kHz (F-109). Above, one
 size would take too long: the rest has several stages, with B 256 at first, 1024 from sample 2048 on, and
 4096 from sample 8192 on (F-128). The work of each stage is spread over the
-block that follows, so callbacks of the same size do the same work. It accepts any
+block that follows, so callbacks of the same size do the same work. Channels that are silent, and whose room has
+died away, are left out (F-135): the FFTs, the products and the direct part of each. That changes no bit of the output, and
+the work of a block, which is known when it begins, is spread evenly as before and never more than with all 8 channels. It accepts any
 number of frames per call, treats samples that are not numbers as 0, limits input to ±1e6, replaces tiny
 values by 0 (they would slow the processor down), and follows the realtime rules. FFT setups and buffers are
 allocated in `prepare`. Responses belong to one rate; prepared for another, the convolver renders silence.
