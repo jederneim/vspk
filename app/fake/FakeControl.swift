@@ -14,6 +14,7 @@ final class FakeControl: Control, @unchecked Sendable {
     /// What the next changes are answered with instead of being carried out.
     var refusal: Refusal?
     var importRefusal: Refusal?
+    var deleteRefusal: Refusal?
     /// The new state comes only with sendState().
     var holdsState = false
 
@@ -55,7 +56,9 @@ final class FakeControl: Control, @unchecked Sendable {
             }
             state.settings.outputName = output.name
         }
-        if let hrtf = setting.kind.owner, !hrtf.isEmpty, hrtf != state.settings.hrtf,
+        var named = setting.kind.owner
+        if case .hrtf(let name) = setting { named = name }
+        if let hrtf = named, !hrtf.isEmpty, hrtf != state.settings.hrtf,
            !state.hrtfs.contains(where: { $0.name == hrtf }) {
             return Refusal(result: VSPK_ERROR_ARGUMENT, why: "there is no such HRTF")
         }
@@ -87,6 +90,7 @@ final class FakeControl: Control, @unchecked Sendable {
         guard state.hrtfs.contains(where: { $0.name == name && !$0.shipped }) else {
             return Refusal(result: VSPK_ERROR_ARGUMENT, why: "there is no such HRTF")
         }
+        if let refusal = deleteRefusal { return refusal }
         deleted.append(name)
         if state.settings.hrtf == name { state.apply(.hrtf("")) }
         state.hrtfs.removeAll { $0.name == name }

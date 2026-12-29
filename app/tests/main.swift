@@ -435,6 +435,30 @@ func hrtfValues() async {
     equal(f.model.settings.angles, narrow)
     await until { f.control.state.hrtfs[1].room == 0.2 }
 
+    // If it cannot be removed, everything stays: the choice, its values, and what is under way for it.
+    f = await fixture()
+    f.control.delay = 0.1
+    f.control.deleteRefusal = Refusal(result: VSPK_ERROR_SAVE)
+    f.model.choose(hrtf: "Mine")
+    await until { f.model.state?.settings.hrtf == "Mine" }
+    f.model.setAngle(.front, 15)
+    await f.model.removeHRTF("Mine")
+    check(f.model.messages[.rendering]?.hasPrefix("“Mine” was not removed.") == true)
+    equal(f.model.settings.angles.front, 15)
+    await until { saved(f, 1).front == 15 }
+    equal(f.control.state.settings.hrtf, "Mine")
+
+    // The last movement for one that has gone by itself needs no message.
+    f = await fixture()
+    f.control.state.settings.hrtf = "lost"
+    f.control.sendState()
+    f.model.setAngle(.front, 15)
+    f.model.choose(hrtf: "Mine")
+    await until { f.control.changes.contains { $0.kind == .angles(of: "lost") } }
+    await wait(0.05)
+    equal(f.model.messages, [:])
+    equal(f.model.settings.angles, narrow)
+
     // One that is removed takes with it what is under way for it, without a message.
     f = await fixture()
     f.model.choose(hrtf: "Mine")

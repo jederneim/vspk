@@ -64,6 +64,7 @@ final class SettingsModel: ObservableObject {
     private let delays: Delays
     private var queue: [Setting.Kind] = []
     private var sending = false
+    private var removing: String?  // an HRTF
     private var count = 0
     private var connection: Connection?
     private var failure: Task<Void, Never>?
@@ -220,21 +221,22 @@ final class SettingsModel: ObservableObject {
 
     func removeHRTF(_ name: String) async {
         messages[.rendering] = nil
-        forgetChanges(of: name)
-        // The daemon should not be left with a choice that is gone.
-        if selectedHRTF == name, let refusal = await control.set(.hrtf("")) {
-            return show(Texts.refusal(refusal), in: .rendering)
-        }
-        if let refusal = await control.deleteHRTF(name: name) {
+        // What is under way for it waits: with the HRTF it is void, otherwise it still counts. If it is the chosen
+        // one, the daemon chooses the shipped one, or changes nothing at all.
+        removing = name
+        let refusal = await control.deleteHRTF(name: name)
+        removing = nil
+        let waiting = pending.filter { Self.concerns($0.value.setting, name) }
+        if let refusal = refusal {
             show("“\(name)” was not removed. \(Texts.refusal(refusal))", in: .rendering)
+            for (kind, change) in waiting where !change.accepted { send(kind, change.number) }
         } else {
-            forgetChanges(of: name)
+            for kind in waiting.keys { pending[kind] = nil }
         }
     }
 
-    /// Those that are under way. One that has been sent may still be refused, but nobody wants to hear of it.
-    private func forgetChanges(of hrtf: String) {
-        for kind in Array(pending.keys) where kind.owner == hrtf { pending[kind] = nil }
+    private static func concerns(_ setting: Setting, _ hrtf: String) -> Bool {
+        setting.kind.owner == hrtf || setting == .hrtf(hrtf)
     }
 
     func show(_ message: String, in section: Section) {
@@ -273,6 +275,7 @@ final class SettingsModel: ObservableObject {
     private func sendNext() {
         guard !sending, !queue.isEmpty else { return }
         guard let next = pending[queue.removeFirst()] else { return sendNext() }
+        if let hrtf = removing, Self.concerns(next.setting, hrtf) { return sendNext() }
         sending = true
         let section = next.setting.kind.section
         let slowly = Task { [weak self, delays] in
@@ -295,6 +298,9 @@ final class SettingsModel: ObservableObject {
         guard pending[kind]?.number == sent.number else { return }
         if let refusal = refusal {
             pending[kind] = nil
+            // Nobody misses the values of an HRTF that is not used any more and has gone.
+            if let owner = kind.owner, !owner.isEmpty, owner != selectedHRTF,
+               state?.hrtfs.contains(where: { $0.name == owner }) != true { return }
             return show(Texts.refusal(refusal), in: kind.section)
         }
         pending[kind]?.accepted = true
