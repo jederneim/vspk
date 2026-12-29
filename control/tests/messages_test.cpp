@@ -38,6 +38,7 @@ State example() {
     s.rendering_used = VSPK_RENDERING_DOWNMIX;
     s.error = "why";
     s.error_time = 1e9;
+    s.speaker_setup = VSPK_SPEAKERS_OCTAGONAL;
     s.hrtfs = {{"One", true, {1, 5, 120, 120}}, {"Mine", false, s.settings.values}};
     return s;
 }
@@ -57,6 +58,7 @@ void test_state() {
     CHECK(back.status->step_latency_frames[0] == 1018 && back.status->step_latency_frames[1] == 0);
     CHECK(back.status->step_latency_frames[2] == 2554);
     CHECK(back.error == "why" && back.error_time == 1e9);
+    CHECK(back.speaker_setup == VSPK_SPEAKERS_OCTAGONAL);
     CHECK(back.hrtfs.size() == 2 && back.hrtfs[0].shipped && back.hrtfs[1].name == "Mine");
     CHECK(back.hrtfs[0].values == s.hrtfs[0].values && back.hrtfs[1].values == s.settings.values);
     bool taken = false;
@@ -68,6 +70,7 @@ void test_state() {
         CHECK(c->settings->rear_angle == 170.5);
         CHECK(c->hrtfs[0].room == 1 && c->hrtfs[0].front_angle == 5);
         CHECK(c->hrtfs[0].side_angle == 120 && c->hrtfs[1].rear_angle == 170.5);
+        CHECK(c->speaker_setup == VSPK_SPEAKERS_OCTAGONAL);
         CHECK(c->status->sample_rate == 44100 && std::string(c->error) == "why");
     });
     CHECK(taken);
@@ -82,8 +85,14 @@ void test_state() {
         CHECK(!decode(encode(bad).get(), &back));
     }
 
+    for (const int setup : {-1, VSPK_SPEAKERS_OTHER + 1}) {
+        const XpcRef message = encode(s);
+        xpc_dictionary_set_int64(message.get(), "speaker-setup", setup);
+        CHECK(!decode(message.get(), &back));
+    }
+
     State empty;
-    CHECK(decode(encode(empty).get(), &back) && !back.status);
+    CHECK(decode(encode(empty).get(), &back) && !back.status && back.speaker_setup == VSPK_SPEAKERS_UNKNOWN);
     with_c_state(back, [&](const vspk_control_state *c) {
         CHECK(!c->settings->output && !c->settings->output_name && !c->status && !c->error);
         CHECK(c->settings->buffer == VSPK_BUFFER_STANDARD && c->settings->buffer_frames == 0);

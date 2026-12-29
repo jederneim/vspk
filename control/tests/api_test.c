@@ -65,6 +65,10 @@ int main(void) {
     CHECK(vspk_control_import_hrtf(control, "a", -1, why, sizeof why) == VSPK_ERROR_ARGUMENT);
     CHECK(vspk_control_import_hrtf(control, "a/b", 0, why, sizeof why) == VSPK_ERROR_ARGUMENT);
     CHECK(vspk_control_delete_hrtf(control, "", why, sizeof why) == VSPK_ERROR_ARGUMENT);
+    CHECK(vspk_control_reset_speaker_setup(NULL, why, sizeof why) == VSPK_ERROR_ARGUMENT && why[0]);
+    CHECK(!vspk_speaker_setup_name(VSPK_SPEAKERS_UNKNOWN));
+    for (int i = VSPK_SPEAKERS_7_1_REAR; i <= VSPK_SPEAKERS_OTHER; i++)
+        CHECK(vspk_speaker_setup_name((vspk_speaker_setup)i));
     vspk_control_close(control);
     return 0;
 }

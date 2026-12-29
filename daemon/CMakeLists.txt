@@ -6,7 +6,8 @@ add_library(vspk-daemon STATIC
   src/hrtf_store.cpp
   src/rendering.cpp
   src/server.cpp
-  src/settings.cpp)
+  src/settings.cpp
+  src/speaker_setup.cpp)
 target_compile_options(vspk-daemon PRIVATE ${VSPK_LIBRARY_OPTIONS})
 target_include_directories(vspk-daemon PUBLIC src "${CMAKE_SOURCE_DIR}/control/src"
   "${CMAKE_SOURCE_DIR}/common")

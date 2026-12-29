@@ -27,6 +27,10 @@ struct DaemonSystem {
     std::function<vspk_result(std::vector<OutputInfo> *)> list_outputs;
     // Calls the function whenever the list may have changed; null = no more, and none is running.
     std::function<void(std::function<void()>)> watch_outputs;
+    // The speaker setup of Virtual Speakers (speaker_setup.h), on one thread at a time.
+    std::function<vspk_speaker_setup()> read_setup;
+    std::function<void(std::function<void()>)> watch_setup;  // as watch_outputs
+    std::function<vspk_result()> reset_setup;
     // Gives a router that is not started yet, or runs, the processor that the settings ask for, as
     // Rendering::apply. May take long.
     std::function<void(vspk_router *, const Settings &, RenderingUsed)> render;
@@ -56,13 +60,15 @@ public:
     // The levels since the last call; false if there is no router.
     bool levels(vspk_levels *levels);
 
-    // `done` comes on the daemon's queue.
+    // `done` comes on a queue of the daemon.
     using Done = std::function<void(vspk_result, std::string why)>;
     void set(Changes changes, Done done);
     // With its values. If it is the chosen one, the shipped one is chosen from now on.
     void delete_hrtf(std::string name, Done done);
     // Replaces one with the same name, whose values stay. Closes the file.
     void import_hrtf(std::string name, int file, Done done);
+    // Only when a client asks for it.
+    void reset_setup(Done done);
 
 private:
     vspk_result change(const Changes &changes, std::string *why);
@@ -78,13 +84,14 @@ private:
     void hide();
     void retry_later();
     void look_at_outputs();
+    void look_at_setup();
     void on_event(const vspk_event &event);
     void set_error(const std::string &message);
 
     const DaemonSystem system_;
     const std::function<void(unsigned)> changed_;
     const dispatch_queue_t work_;     // the settings and the life of the router
-    const dispatch_queue_t listing_;  // the list of outputs
+    const dispatch_queue_t listing_;  // the list of outputs, and the speaker setup
     const dispatch_queue_t imports_;  // waits for the processes that read SOFA files
     SettingsFile file_;               // work_, after the constructor
     const HrtfStore store_;           // work_, for changes
@@ -102,6 +109,7 @@ private:
     std::string error_, settings_error_, render_error_;
     double error_time_ = 0, settings_error_time_ = 0, render_error_time_ = 0;
     std::vector<OutputInfo> outputs_;
+    vspk_speaker_setup setup_ = VSPK_SPEAKERS_UNKNOWN;
     std::vector<std::string> hrtfs_;  // the imported ones; only work_ changes them
     std::uint64_t renders_ = 0;       // so that nobody listens to a processor that has been replaced
     vspk_state last_state_ = VSPK_STATE_STOPPED;

@@ -727,7 +727,8 @@ shipped one. If the settings are accepted but the router has a problem, `set` su
 
 `status` also shows the daemon's part: its version, all settings, the rendering in use, the router's state and the
 last error. `buffer` is the name of the step or the number of frames, and `step_latency` lists what the three steps give in reported
-latency, in frames, with the present output and rate (5.2; null if it is not known). In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
+latency, in frames, with the present output and rate (5.2; null if it is not known). `speaker_setup` is the setup of 11,
+as Audio MIDI Setup names it, `other` for one without a name, or null if there is none to read. In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
 lines begin with `daemon.`.
 
 ### 7.1 Development commands
@@ -914,6 +915,13 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   be chosen if its file is in order.
 - The imported HRTFs belong to the daemon too: it stores, lists and deletes them. It waits for the process that
   reads a SOFA file on a queue of its own, one import at a time.
+- **Speaker setup.** Audio MIDI Setup keeps one for Virtual Speakers, in macOS and not in the driver (F-140). Every setup
+  but "7.1 Rear Surround" takes channels away from the apps before the sound gets here (F-143 to F-145). The daemon does
+  not follow it (F-146), but reads it as any client of the audio system can, listens for changes, registers again after a restart
+  of coreaudiod, and names it in its state: one of those of F-143, "other", or unknown while the device is
+  hidden or the audio system does not say. It sets "7.1 Rear Surround" when a client asks for that, and never by itself. The daemon
+  does it and not the app, so that the app needs no audio system of its own and hears of the result in the same way as of
+  every other change. Only the layout is set; the pair for stereo stays.
 - It logs to the unified log, errors and changes of state only.
 
 ## 12. Control protocol
@@ -923,13 +931,14 @@ the app and the CLI use its C API.
 
 | Request | Reply |
 |---|---|
-| state | version, settings, router status (as `vspk_status`, with the latency that each step of the buffer gives), rendering in use, last error, HRTFs, each with its angles and room |
+| state | version, settings, router status (as `vspk_status`, with the latency that each step of the buffer gives), rendering in use, last error, HRTFs, each with its angles and room, the speaker setup (11) |
 | outputs | what `vspk_list_outputs` gives |
 | set | done, or an error and its reason; all of the changes or none |
 | import HRTF, delete HRTF (5.9) | done, or an error and its reason |
+| reset speaker setup (11) | done, or an error and its reason |
 | subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
 
-A request carries the protocol's version (3) and its name; a reply has a result, the values of `vspk_result`, and
+A request carries the protocol's version (4) and its name; a reply has a result, the values of `vspk_result`, and
 for an error a text in English.
 
 - **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an

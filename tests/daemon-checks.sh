@@ -12,14 +12,14 @@
 #   daemon-checks.sh TOOLS [--rate HZ] [--other HZ] [--output UID] [--only NAME,...]
 #
 # --rate and --output are as for router-checks.sh. --other is another rate of the output to change to;
-# without it that is left out. --only selects from: settings clients start buffer binaural crash login missing
-# broker busy apps off.
+# without it that is left out. --only selects from: settings clients start setup buffer binaural crash login
+# missing broker busy apps off. The speaker setup that macOS has for Virtual Speakers comes back at the end, too.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-rate=48000 output= other= only=settings,clients,start,buffer,binaural,crash,login,missing,broker,busy,apps,off
+rate=48000 output= other= only=settings,clients,start,setup,buffer,binaural,crash,login,missing,broker,busy,apps,off
 while [ $# -gt 1 ]; do
     case $1 in
     --rate) rate=$2 ;;
@@ -180,6 +180,61 @@ check_start() {
     vspk set --mode on-demand --hold $HOLD --margin 300 || fail "the settings of the other checks"
 }
 daemon_answers() { vspk status && ! grep -qx "daemon=null" "$TEMP/out"; }
+
+# The speaker setup that macOS keeps for Virtual Speakers (SPEC 11), changed by another process as in Audio MIDI Setup.
+NONE=4294967295
+REAR_7_1=1,2,3,4,5,6,33,34
+STEREO=1,2,$NONE,$NONE,$NONE,$NONE,$NONE,$NONE
+OCTAGONAL=1,2,3,9,5,6,35,36
+setup_is() { status_is "daemon.speaker_setup=$1"; }
+labels_are() { tone --show && [ "$(detail layout=)" = "layout=$1" ]; }
+check_setup() {
+    local pid
+    tone --show || fail "read the setup"
+    first_layout=$(detail layout= | sed 's/^layout=//')
+    echo "     the labels at first: $first_layout"
+    start watch "$TOOLS/vspk-watch" 12
+    eventually 5 grep -q "^setup" "$TEMP/watch" || fail "a client is connected"
+    tone --set-layout "$STEREO" || fail "set the setup"
+    check "another process sets \"Stereo\": the daemon has it within 2 s" eventually 2 setup_is '"Stereo"'
+    tone --set-layout "1,2,3,4,5,6,$NONE,$NONE" || fail "set the setup"
+    check "  and \"5.1 Surround\"" eventually 2 setup_is '"5.1 Surround"'
+    tone --set-layout "$OCTAGONAL" || fail "set the setup"
+    check "  and \"Octagonal\"" eventually 2 setup_is '"Octagonal"'
+    check "a client asks for 7.1 Rear Surround" exits 0 run "$TOOLS/vspk-watch" --reset-setup
+    check "  the daemon has it" eventually 2 setup_is '"7.1 Rear Surround"'
+    check "  and macOS" labels_are "$REAR_7_1"
+    finish "$last"
+    check "  a client was told each time" [ "$(grep '^setup' "$TEMP/watch" | uniq | tail -4 | tr '\n' ' ')" = \
+        "setup Stereo setup 5.1 Surround setup Octagonal setup 7.1 Rear Surround " ]
+    begin_sound 60
+    eventually 5 plays || fail "a sound"
+    tone --set-layout "2,1,3,4,5,6,33,34" || fail "set the setup"
+    check "a change during a sound, by hand" eventually 2 setup_is '"other"'
+    check "  no frame is late or lost" clean_counters
+    end_sound
+    tone --set-layout "$STEREO" || fail "set the setup"
+    eventually 2 setup_is '"Stereo"' || fail "the setup"
+    pid=$(daemon_pid)
+    devctl restart-audio || fail "restart-audio"
+    check "coreaudiod restarts: the daemon has the setup again within 10 s" eventually 10 setup_is '"Stereo"'
+    sleep 3
+    check "  and sets nothing by itself" labels_are "$STEREO"
+    check "  it is the same process" [ "$(daemon_pid)" = "$pid" ]
+    tone --set-layout "$OCTAGONAL" || fail "set the setup"
+    check "  a change after that is noticed" eventually 2 setup_is '"Octagonal"'
+    vspk set --device none || fail "no output"
+    check "Virtual Speakers is hidden: no setup" eventually 5 setup_is null
+    check "  and none can be set" exits 1 run "$TOOLS/vspk-watch" --reset-setup
+    vspk set --device "$output" || fail "the output"
+    check "  it returns: the setup is there" eventually 5 setup_is '"Octagonal"'
+    stop_daemon && start_daemon || fail "restart the job"
+    check "a new start of the job: the same" eventually 5 setup_is '"Octagonal"'
+    tone --set-layout "$first_layout" || fail "restore the setup"
+    check "the setup from before is restored" labels_are "$first_layout"
+    first_layout=
+}
+first_layout=
 
 # The steps of the buffer. tests/endurance-checks.sh plays with each of them at every rate.
 latency_of() {  # latency_of 1|2|3: what the step gives, as the daemon says
@@ -477,6 +532,7 @@ check_off() {
 
 clean_up() {
     stop_router
+    [ -z "$first_layout" ] || tone --set-layout "$first_layout"
     pkill -x -f ".*/MacOS/$BASE.test.daemon"
     stop_daemon
     unwrap_output

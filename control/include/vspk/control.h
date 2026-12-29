@@ -75,6 +75,24 @@ typedef struct {
     double rear_angle;
 } vspk_hrtf;
 
+// The speaker setup that macOS keeps for Virtual Speakers, as Audio MIDI Setup names it (SPEC 11). It decides which of the
+// 8 channels apps use. The first is the driver's own, and only the first two leave all of the sound as it is meant.
+typedef enum {
+    VSPK_SPEAKERS_UNKNOWN = 0,     // Virtual Speakers is hidden, or the audio system does not say
+    VSPK_SPEAKERS_7_1_REAR = 1,    // "7.1 Rear Surround"
+    VSPK_SPEAKERS_5_1 = 2,
+    VSPK_SPEAKERS_STEREO = 3,
+    VSPK_SPEAKERS_QUADRAPHONIC = 4,
+    VSPK_SPEAKERS_6_1 = 5,
+    VSPK_SPEAKERS_7_1 = 6,         // "7.1 Surround", with five speakers in front
+    VSPK_SPEAKERS_HEXAGONAL = 7,
+    VSPK_SPEAKERS_OCTAGONAL = 8,
+    VSPK_SPEAKERS_OTHER = 9        // assigned by hand, for instance
+} vspk_speaker_setup;
+
+// As in Audio MIDI Setup; "other" for VSPK_SPEAKERS_OTHER, null for VSPK_SPEAKERS_UNKNOWN.
+const char *vspk_speaker_setup_name(vspk_speaker_setup setup);
+
 typedef struct {
     size_t size;
     const char *version;           // of the daemon
@@ -88,6 +106,7 @@ typedef struct {
     double error_time;             // seconds since 1970
     const vspk_hrtf *hrtfs;
     size_t hrtf_count;
+    vspk_speaker_setup speaker_setup;
 } vspk_control_state;
 
 typedef struct {
@@ -160,6 +179,10 @@ vspk_result vspk_control_import_hrtf(vspk_control *control, const char *name, in
 // Its room and angles go with it. If it is the chosen one, the shipped one is used from now on.
 vspk_result vspk_control_delete_hrtf(vspk_control *control, const char *name, char *why,
                                      size_t why_size);
+
+// Sets the speaker setup of Virtual Speakers to VSPK_SPEAKERS_7_1_REAR, as Audio MIDI Setup would. The daemon never does
+// it by itself. VSPK_ERROR_DEVICE_NOT_FOUND while Virtual Speakers is hidden.
+vspk_result vspk_control_reset_speaker_setup(vspk_control *control, char *why, size_t why_size);
 
 #ifdef __cplusplus
 }

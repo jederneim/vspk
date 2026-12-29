@@ -14,6 +14,7 @@
 #include "rig.h"
 #include "server.h"
 #include "sofa_writer.h"
+#include "speaker_setup.h"
 
 using namespace fake;
 using vspk::XpcRef;
@@ -66,6 +67,7 @@ vspk::State copy(const vspk_control_state *s) {
     if (s->status) to.status = *s->status;
     to.rendering_used = s->rendering_used;
     to.error = s->error ? s->error : "";
+    to.speaker_setup = s->speaker_setup;
     for (std::size_t i = 0; i < s->hrtf_count; i++)
         to.hrtfs.push_back({s->hrtfs[i].name, s->hrtfs[i].shipped,
                             {s->hrtfs[i].room, s->hrtfs[i].front_angle, s->hrtfs[i].side_angle,
@@ -171,6 +173,22 @@ struct World2 {
             const std::lock_guard guard(watch_lock);
             outputs_changed = std::move(changed);
         };
+        s.read_setup = [this] {
+            world->wait_for_answer();
+            return setup.load();
+        };
+        s.watch_setup = [this](std::function<void()> changed) {
+            const std::lock_guard guard(watch_lock);
+            setup_changed = std::move(changed);
+        };
+        s.reset_setup = [this] {
+            world->wait_for_answer();
+            resets++;
+            if (setup == VSPK_SPEAKERS_UNKNOWN) return VSPK_ERROR_DEVICE_NOT_FOUND;
+            if (setup == VSPK_SPEAKERS_OCTAGONAL) return VSPK_ERROR_DEVICE_REFUSED;
+            setup = VSPK_SPEAKERS_7_1_REAR;
+            return VSPK_OK;
+        };
         s.render = [this](vspk_router *, const vspk::Settings &settings, vspk::RenderingUsed used) {
             rendered++;
             {
@@ -273,6 +291,12 @@ struct World2 {
         const std::lock_guard guard(watch_lock);
         if (outputs_changed) outputs_changed();
     }
+    // What Audio MIDI Setup would do.
+    void choose_setup(vspk_speaker_setup now) {
+        setup = now;
+        const std::lock_guard guard(watch_lock);
+        if (setup_changed) setup_changed();
+    }
     bool logged(const std::string &text) {
         const std::lock_guard guard(log_lock);
         for (const std::string &line : log)
@@ -329,7 +353,9 @@ struct World2 {
     std::atomic<double> create_takes{0};
     std::atomic<bool> show_refused{false}, binaural{true};
     std::mutex watch_lock, log_lock, endpoint_lock;
-    std::function<void()> outputs_changed;
+    std::function<void()> outputs_changed, setup_changed;
+    std::atomic<vspk_speaker_setup> setup{VSPK_SPEAKERS_7_1_REAR};
+    std::atomic<int> resets{0};
     std::function<void()> at_once;  // as soon as clients can connect
     std::vector<std::string> log;
     vspk::Settings rendered_with;  // the last time, by the stand-in
@@ -463,6 +489,57 @@ void buffer_steps() {
     w.world->remove("a");
     EVENTUALLY(w.in_state(VSPK_STATE_MISSING));
     CHECK(w.state().status->step_latency_frames[1] == 0);
+}
+
+// The speaker setup is reported, and set only when somebody asks.
+void speaker_setup() {
+    World2 w;
+    w.setup = VSPK_SPEAKERS_STEREO;
+    w.start();
+    EVENTUALLY(w.state().speaker_setup == VSPK_SPEAKERS_STEREO);
+    Seen seen;
+    vspk_control *const client = w.open(&seen);
+    const auto sees = [&seen](vspk_speaker_setup setup) {
+        return seen.get([=](Seen &s) { return !s.states.empty() && s.states.back().speaker_setup == setup; });
+    };
+    EVENTUALLY(sees(VSPK_SPEAKERS_STEREO));
+    w.choose_setup(VSPK_SPEAKERS_7_1);  // without a router nothing else would bring a state
+    EVENTUALLY(sees(VSPK_SPEAKERS_7_1));
+    const std::size_t states = seen.state_count();
+    w.choose_setup(VSPK_SPEAKERS_7_1);
+    sleep_seconds(0.2);
+    CHECK(seen.state_count() == states && w.resets == 0);
+
+    char why[100];
+    CHECK(vspk_control_reset_speaker_setup(client, why, sizeof why) == VSPK_OK && !why[0]);
+    CHECK(w.state().speaker_setup == VSPK_SPEAKERS_7_1_REAR && w.resets == 1);
+    EVENTUALLY(sees(VSPK_SPEAKERS_7_1_REAR));
+
+    // Refused, and hidden.
+    w.choose_setup(VSPK_SPEAKERS_OCTAGONAL);
+    CHECK(vspk_control_reset_speaker_setup(client, why, sizeof why) == VSPK_ERROR_DEVICE_REFUSED && why[0]);
+    EVENTUALLY(sees(VSPK_SPEAKERS_OCTAGONAL));
+    w.choose_setup(VSPK_SPEAKERS_UNKNOWN);
+    EVENTUALLY(sees(VSPK_SPEAKERS_UNKNOWN));
+    CHECK(vspk_control_reset_speaker_setup(client, why, sizeof why) == VSPK_ERROR_DEVICE_NOT_FOUND && why[0]);
+    CHECK(w.resets == 3);
+    vspk_control_close(client);
+
+    // The names of the labels (F-143).
+    const auto of = [](std::vector<std::uint32_t> labels) { return vspk::speaker_setup_of(labels); };
+    constexpr std::uint32_t none = 0xFFFFFFFF;
+    CHECK(of({1, 2, 3, 4, 5, 6, 33, 34}) == VSPK_SPEAKERS_7_1_REAR);
+    CHECK(of({1, 2, 3, 4, 5, 6, none, none}) == VSPK_SPEAKERS_5_1);
+    CHECK(of({1, 2, 3, 4, 5, 6}) == VSPK_SPEAKERS_5_1 && of({1, 2, 3, 4, 5, 6, 0, 0, none}) == VSPK_SPEAKERS_5_1);
+    CHECK(of({1, 2, none, none, none, none, none, none}) == VSPK_SPEAKERS_STEREO);
+    CHECK(of({1, 2, none, none, 5, 6, none, none}) == VSPK_SPEAKERS_QUADRAPHONIC);
+    CHECK(of({1, 2, 3, 4, 5, 6, 9, none}) == VSPK_SPEAKERS_6_1);
+    CHECK(of({1, 2, 3, 4, 5, 6, 7, 8}) == VSPK_SPEAKERS_7_1);
+    CHECK(of({1, 2, 3, 9, 5, 6, none, none}) == VSPK_SPEAKERS_HEXAGONAL);
+    CHECK(of({1, 2, 3, 9, 5, 6, 35, 36}) == VSPK_SPEAKERS_OCTAGONAL);
+    // By hand: other channels than usual.
+    CHECK(of({2, 1, 3, 4, 5, 6, 33, 34}) == VSPK_SPEAKERS_OTHER && of({}) == VSPK_SPEAKERS_OTHER);
+    CHECK(of({1, 2, 3, 4, 5, 6, 33, 34, 9}) == VSPK_SPEAKERS_OTHER);
 }
 
 void refusals() {
@@ -1261,7 +1338,7 @@ int main(int argc, char **argv) {
         {
             {"", {{"first_use", first_use}, {"rendering", rendering}}},
             {"", {{"changes", changes}, {"calls", calls_in_callbacks}}},
-            {"", {{"buffer", buffer_steps}}},
+            {"", {{"buffer", buffer_steps}, {"setup", speaker_setup}}},
             {"", {{"refusals", refusals}, {"damaged", damaged_settings}}},
             {"", {{"missing", missing_at_the_start}, {"no_daemon", no_daemon}}},
             {"", {{"broker", without_a_broker}}},
