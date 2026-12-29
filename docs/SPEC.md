@@ -967,29 +967,63 @@ An ordinary app with one main window, for macOS 12 and later, in English. It sho
 holds, and keeps no settings of its own about the sound. Closing the window or quitting the app does not
 affect the sound.
 
-- The window fits a small screen: what the router does now is always at the top, and the rest is in three **tabs**,
-  "Output" (with the level meters), "Rendering" and "Operation" (the operating mode). The menu View has them too, with
-  Command-1 to Command-3. A tab whose change was refused while another one is shown gets a warning sign.
+- The window fits a small screen: what the router does now is always at the top, and the rest is in three **tabs**: "Output"
+  (the device, binaural or plain stereo, the level meters), "Speakers" (the HRTF and all that belongs to it) and "Operation" (the
+  operating mode and the buffer). The menu View has them too, with Command-1 to Command-3. The window opens with
+  580 x 660, in which the whole tab "Speakers" can be seen, and can be made as small as 440 x 360, where the tabs scroll.
+- **Speaker setup**, at the top of "Output" and only if there is something to say: if Audio MIDI Setup has something else than "7.1 Rear
+  Surround" or "5.1 Surround" for Virtual Speakers (11), the app names it, says that apps leave channels out or mix them
+  together then, and has a button that sets "7.1 Rear Surround". 5.1 can be a sensible choice (F-147). The hint comes and goes
+  as the setup changes, also while the app is open. There is none while the setup is unknown, as with a hidden device. The app never
+  sets it without the button.
 - **Output**: a list of the devices that can be used. A chosen device that is unplugged stays in the list,
   marked as such. The last entry is "None": nothing is played, and the virtual device is hidden (11).
+- **Play as**, in "Output", since it depends on what is connected there: binaural for headphones or plain stereo for
+  loudspeakers, each with a sentence. If the router plays something else than was chosen, the app says so here.
+- **Speakers** is one box, because all in it belongs to the HRTF at its top: the angles and the room change with it (5.9), and a
+  sentence says that each HRTF keeps its own. From top to bottom:
+  - the HRTF, as a pop-up menu, and beside it a menu "…" with "Import…" and "Remove…". An imported HRTF gets the name of its
+    file, with a number if there is one of that name, and is chosen at once. Removing asks first, and says that the angles and
+    the room go too; if it was in use, the shipped one takes its place. The shipped one cannot be removed.
+  - the view from above, and beside it the numbers (both below)
+  - the amount of room
+  - With plain stereo, all of this is dimmed and cannot be used. A line above says why, with a button "Use Binaural".
+- Room and angles of another HRTF are shown as soon as it is chosen, also if the
+  daemon takes its time. Every change of them names the HRTF whose values were shown when it was made. So a slider that
+  has just been moved, or a number that is still being typed, counts for that one, whatever is chosen meanwhile. If the HRTF
+  changes while a speaker is dragged, as by the CLI, the drag ends there; the new HRTF keeps its angles.
+- **View from above**: the listener in the middle, looking up, and the seven speakers on a circle around them.
+  - Dragging a speaker moves its partner on the other side too, in whole degrees. It does not jump to the pointer when it is
+    taken hold of, and beyond the end of its range it stays at that end, also if the pointer goes past 0 or 180°.
+  - The ranges are drawn on the circle as bands, with gaps where two meet. Those of the pair under the pointer, being dragged,
+    or with the keyboard focus are strong, its speakers have the accent color, and its angle is shown in the listener's
+    head. Beside the speakers there would be no room for it at 5 and 175°.
+  - C stands at 0° and cannot be moved. LFE has no direction: it is a plain square inside the circle, to the left behind the
+    listener. Straight behind would look like a direction, and in front it is too crowded.
+  - Each speaker glows with the level of its channel, larger and stronger the louder it is, red above 0 dB. That shows where
+    the sound is; how loud it is can be read from the meters in "Output".
+  - A speaker that was clicked, or reached with the tab key, is moved by the arrow keys, 1° each, **to where the arrow
+    points** on the screen: on the left side, the left arrow makes the front angle larger, on the right side smaller. The
+    side speakers take only up and down, because left and right would turn around at 90°.
+  - The open hand over the speakers belongs to the view and goes with it, also if the tab changes under the pointer.
+- **Numbers**: for front, side and rear a field, also with decimals, a stepper of 1°, and the range below. "Reset" sets the
+  three angles back to their defaults, and nothing else. It is off while they have them. The reset is one change, and so are
+  changes of several pairs that are under way together.
 - **Operating mode**: the three modes of 5.6, each with a sentence that says when the output runs, what
   happens to the beginning of a sound, and whom it suits. With `apps`, the list of apps, chosen in the file
   dialog or from the running apps with a Dock icon, and shown with name and icon. With `on-demand` and `apps`, the hold time.
-- **Rendering**: binaural or plain downmix; for binaural, the HRTF with import and removal, and the amount of room.
-  If the router plays something else than was chosen, the app says so. An imported HRTF gets the name of its file,
-  with a number if there is one of that name, and is chosen at once. Removing one asks first; if it was in use, the
-  shipped one takes its place.
-- Room and angles belong to the HRTF (5.9), and the app shows those of another one as soon as it is chosen, also if the
-  daemon takes its time. Every change of them names the HRTF whose values were shown when it was made. So a slider that
-  has just been moved, or a number that is still being typed, counts for that one, whatever is chosen meanwhile.
-- **Angles**, in the same tab and only for binaural: front, side and rear, each with a slider in whole degrees and a field
-  for the number, also with decimals, and one button that sets the three back to their defaults, and nothing else. It is
-  off while they have them. The reset is one change, and so are changes of several pairs that are under way together.
-- **State**: what the router does now, rate and latency, the last error in plain words, and a **level meter
-  for each of the 8 channels**, so that one can see which speakers an app uses. They show the ring, before volume and
-  rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for
-  only while the window can be seen.
-- Changes take effect at once; there is no Apply button. A refused change jumps back and says why, next to the setting.
+- **Buffer**, in "Operation": the steps of 5.1, "Low latency", "Standard" and "Stable", each with a sentence that says whom it
+  suits, and with the whole latency that it gives with the present output, as the router reports it (12); without a number while
+  that is not known. "Stable" is for sound that breaks up, as it can at high sample rates on a busy Mac (F-162). A sentence says that a change
+  interrupts the sound for a moment. If the buffer is set to a number of frames, by the CLI or an older
+  settings file, no step is chosen, and the app shows the number. Choosing a step replaces it; the app cannot set a number itself.
+- **State**: what the router does now, rate and latency, the last error in plain words. A **level meter
+  for each of the 8 channels**, in "Output", so that one can see which speakers an app uses. They show the ring, before volume and
+  rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. The glow in "Speakers"
+  follows the same values. Levels are asked for only while the window can be seen.
+- Changes take effect at once; there is no Apply button. A refused change jumps back and says why, at the top of the box with the
+  setting. A tab whose change was refused while another one is shown gets a warning sign. "Use Binaural" belongs to "Play as",
+  but its refusal is shown in "Speakers" too, where the button is.
   One change is sent at a time, and of several for one setting (of one HRTF) only the last, so that a slider does
   not leave a queue behind. A change stays visible until the daemon's state has it.
 - If the daemon does not answer for 2 s, the app says so and what to do, and connects by itself when the daemon is back.
@@ -1002,4 +1036,6 @@ affect the sound.
   works without the daemon. A test compares the bundle with `LICENSES/`.
 - **Icon**: that of the driver, from `design/icons/`: compiled from `VirtualSpeakers.icon` for macOS 26 and
   later, `VirtualSpeakers.icns` before.
-- Usable with the keyboard and VoiceOver; every control has a label.
+- Usable with the keyboard and VoiceOver; every control has a label. In the view from above VoiceOver finds one slider for
+  each pair, "Angle of the front speakers", with steps of 1° (F-124). The drawings, C and LFE are hidden from it, and
+  so are the steppers, which would say the same again; the fields are not.

@@ -216,7 +216,8 @@ The daemon and its client library have two kinds of tests:
   signals in the first moments of the daemon, its end with clients connected, the steps of the buffer, binaural rendering with the shipped and an
   imported HRTF, each with angles and a room of its own, during
   a sound and at another rate (`--other`), a crash, a new start of the job, a start without the output, a killed
-  broker, another router in its place, the `apps` mode, and no output at all. It sets the user's settings aside
+  broker, another router in its place, the `apps` mode, the speaker setup of macOS, changed by another process and across a restart of
+  coreaudiod, and no output at all. It sets the user's settings aside
   and restores them, and looks for new crash reports. It takes about eight minutes; `--only` selects parts.
 
 A new start of the job (`launchctl bootout` and `bootstrap`) does what launchd does at a login, but it is not a
@@ -321,7 +322,8 @@ the part again.
 The app has two kinds of tests, neither of which needs a daemon, and a visit on both machines (section 3.1):
 
 - `app.model` tests the logic against a stand-in for the daemon (`app/fake`): refused, late and overtaken answers, a
-  daemon that goes and comes back, names of imported files, meters, the values from and to C; and the arrow keys,
+  daemon that goes and comes back, names of imported files, meters, the values from and to C, the arithmetic of the view
+  from above, the hint about the speaker setup; and the arrow keys,
   fields and buttons in the real window, which is never shown. Angles and rooms that are changed just before another HRTF is
   chosen have to end up with the right one, however slow the daemon is. It also looks for every message that the app translates in
   the sources of router and daemon, and for a name for every file in `LICENSES/`.

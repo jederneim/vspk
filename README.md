@@ -67,7 +67,7 @@ What remains are your settings and a small file with the measured clock offsets 
 ## Use
 
 Open **Virtual Speakers** in the Applications folder and choose an output. The app shows and changes everything
-below, and need not stay open. The same from the command line:
+below, and the angles and the room of each HRTF, and need not stay open. The same from the command line:
 
 ```bash
 vspk="/Applications/Virtual Speakers.app/Contents/MacOS/vspk"
