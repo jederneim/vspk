@@ -286,6 +286,10 @@ names each channel, and one that asks where it is) and spoken announcements. `vs
 it, and `vspk-listening join` puts them into one file, each announced and equally loud. Play such files quietly
 at first, and announce everything, so that a lost sound is not taken for a version.
 
+Before judging directions by ear, check the headphones' plug and cable with a voice on L alone and on R alone, in plain stereo: each must be
+in one ear only. With a bad contact the directions are wrong and can still sound plausible, so a "sounds right" proves little by
+itself. The order of the channels is therefore also checked in a recording (`vspk dump`).
+
 `vspk-convolver-bench` is no test: it measures the time of render callbacks (F-128) at the pace of a real
 output. It is one file, which can be copied to a machine without anything else. Measure while nothing else runs.
 

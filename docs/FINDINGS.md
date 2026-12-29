@@ -996,6 +996,9 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 - With the USB DAC unplugged for 25 s during a sound (Mac, by the user), the window showed that the output was missing, and the sound came back without any
   action within the 5 s of SPEC 9, as the user saw it.
 - A film with a flash and a beep at the same moment looked and sounded in sync (Mac, by the user, QuickTime Player).
+- A voice that goes around on 7 channels was heard in the directions shown on the screen, and a film scene with 8 channels without dropouts or
+  noise (the same). The daemon missed no frame meanwhile. The ear alone would not prove the directions: the user pointed out that a bad
+  contact of the plug gives wrong ones that sound plausible. The recording of the same film (F-130) shows the order of the channels.
 
 ## Microphone permission
 
