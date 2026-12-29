@@ -62,7 +62,13 @@ bool changes_from(const vspk_settings &s, std::uint32_t which, vspk::Changes *c,
         }
     }
     if (which & VSPK_SETTING_HOLD) c->hold = s.hold_seconds;
-    if (which & VSPK_SETTING_BUFFER) c->buffer = s.buffer_frames;
+    if (which & VSPK_SETTING_BUFFER) {
+        if (s.buffer != VSPK_BUFFER_FRAMES && vspk::buffer_step_name(s.buffer).empty())
+            return *why = "there is no such step of the buffer", false;
+        if (s.buffer != VSPK_BUFFER_FRAMES) c->buffer = vspk::Buffer{s.buffer, 0};
+        else if (s.buffer_frames == 0) c->buffer = vspk::Buffer();
+        else c->buffer = vspk::Buffer{VSPK_BUFFER_FRAMES, s.buffer_frames};
+    }
     if (which & VSPK_SETTING_MARGIN) c->margin = s.margin_frames;
     if (which & VSPK_SETTING_RENDERING) c->rendering = s.rendering;
     if (which & VSPK_SETTING_HRTF) c->hrtf = s.hrtf ? s.hrtf : "";

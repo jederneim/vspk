@@ -136,7 +136,8 @@ int run_router(const RunOptions &options) {
     vspk_router_config_init(&config);
     config.output_uid = options.device.c_str();
     config.margin_frames = options.margin;
-    config.buffer_frames = options.buffer;
+    config.buffer = options.buffer.step;
+    config.buffer_frames = options.buffer.frames;
     config.gain = options.gain;
     config.mode = options.mode;
     config.hold_seconds = options.hold;

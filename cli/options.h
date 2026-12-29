@@ -21,7 +21,7 @@ struct RunOptions {
     double hold = 10;
     std::string control;  // empty = none, - = standard input
     std::uint32_t margin = 256;
-    std::uint32_t buffer = 0;  // 0 = as it is
+    BufferOption buffer;  // 0 frames = as it is
     float gain = 0.5f;
     std::string stats;   // empty = none, - = standard output
     std::string record;  // empty = none

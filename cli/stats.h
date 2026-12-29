@@ -17,6 +17,9 @@ std::string stats_line(const vspk_event &event);
 const char *state_name(vspk_state state);
 const char *mode_name(vspk_mode mode);
 
+// A step of the buffer; null for VSPK_BUFFER_FRAMES.
+const char *buffer_step_name(vspk_buffer step);
+
 // The judgement of --check, from the events of a run.
 class Check {
 public:

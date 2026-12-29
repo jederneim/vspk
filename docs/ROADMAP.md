@@ -223,7 +223,7 @@ Decided by the user on 2026-12-29:
 | S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | done 2026-12-29 (F-140 to F-148) |
 | S3 | Study: design of the app | | none | done 2026-12-29, design in `design/app` |
 | M12 | Settings for each HRTF | | both, after S1 and S2 | done 2026-12-29 (F-150 to F-153) |
-| M13 | Silent channels, three buffer steps | S1, M12 | both | |
+| M13 | Silent channels, three buffer steps | S1, M12 | both | done 2026-12-29 (F-160 to F-163) |
 | M14 | Following the speaker setup | | | withdrawn 2026-12-29 (F-146) |
 | M15 | New design of the app, hint about the speaker setup | S2, S3, M13 | both | |
 | M16 | Acceptance | all | both | |

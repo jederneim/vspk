@@ -55,7 +55,7 @@ vspk::State copy(const vspk_control_state *s) {
     to.settings.mode = from.mode;
     to.settings.apps.assign(from.apps, from.apps + from.app_count);
     to.settings.hold = from.hold_seconds;
-    to.settings.buffer = from.buffer_frames;
+    to.settings.buffer = {from.buffer, from.buffer_frames};
     to.settings.margin = from.margin_frames;
     to.settings.rendering = from.rendering;
     to.settings.hrtf = from.hrtf;
@@ -149,9 +149,10 @@ struct World2 {
             sleep_seconds(create_takes);
             return vspk::create_router(
                 &c, broker.service,
-                [this](std::uint32_t buffer) {
-                    last_buffer = buffer;
-                    return vspk::RouterSystems{std::make_unique<FakeAudio>(world),
+                [this](const vspk::BufferChoice &buffer, std::uint32_t margin) {
+                    last_buffer = buffer.frames;
+                    last_step = buffer.step;
+                    return vspk::RouterSystems{std::make_unique<FakeAudio>(world, buffer, margin),
                                                std::make_unique<FakePower>(world),
                                                std::make_unique<FakeApps>(world)};
                 },
@@ -324,6 +325,7 @@ struct World2 {
     std::unique_ptr<Driver> driver;
     std::atomic<int> created{0}, rendered{0};
     std::atomic<std::uint32_t> last_buffer{0};
+    std::atomic<vspk_buffer> last_step{VSPK_BUFFER_FRAMES};
     std::atomic<double> create_takes{0};
     std::atomic<bool> show_refused{false}, binaural{true};
     std::mutex watch_lock, log_lock, endpoint_lock;
@@ -402,7 +404,7 @@ void changes() {
     // These need another router.
     CHECK(w.set([](vspk_settings *v) { v->buffer_frames = 128; v->margin_frames = 300; },
                 VSPK_SETTING_BUFFER | VSPK_SETTING_MARGIN) == VSPK_OK);
-    CHECK(w.created == created + 1 && w.last_buffer == 128);
+    CHECK(w.created == created + 1 && w.last_buffer == 128 && w.last_step == VSPK_BUFFER_FRAMES);
     EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
     CHECK(w.state().status->target_latency_frames == 2 * 64 + 73 + 300);
     w.check_sound();
@@ -410,6 +412,57 @@ void changes() {
     // The same again changes nothing.
     CHECK(w.set([](vspk_settings *v) { v->buffer_frames = 128; }, VSPK_SETTING_BUFFER) == VSPK_OK);
     CHECK(w.created == created + 1);
+}
+
+// The steps of the buffer: at every rate their own frames, and what latency each of them gives.
+void buffer_steps() {
+    World2 w;
+    w.world->chooses_buffers = true;
+    w.start();
+    CHECK(w.set_output("a") == VSPK_OK);
+    CHECK(w.state().settings.buffer == (vspk::Buffer{VSPK_BUFFER_STANDARD, 0}));
+    w.play();
+    // The output's buffer and the latencies, as they must be with these sizes of the three steps.
+    const auto shows = [&w](std::uint32_t rate, std::uint32_t standard, std::uint32_t in_use) {
+        const std::optional<vspk_status> s = w.state().status;
+        if (!s || s->state != VSPK_STATE_RUNNING || s->sample_rate != rate || s->buffer_frames != in_use) return false;
+        const std::uint32_t rest = s->reported_latency_frames - 2 * in_use;
+        return s->target_latency_frames == 2 * in_use + kTiming.safety_offset + 256 &&
+               s->step_latency_frames[0] == standard + rest && s->step_latency_frames[1] == 2 * standard + rest &&
+               s->step_latency_frames[2] == 4 * standard + rest;
+    };
+    const auto choose = [&w](vspk_buffer step, std::uint32_t frames) {
+        return w.set([=](vspk_settings *s) { s->buffer = step, s->buffer_frames = frames; }, VSPK_SETTING_BUFFER);
+    };
+    EVENTUALLY(shows(48000, 512, 512));
+    const int created = w.created;
+    w.world->set_rate("a", 96000);  // the same router chooses anew
+    EVENTUALLY(shows(96000, 1024, 1024));
+    w.check_sound();
+    CHECK(w.created == created);
+    CHECK(choose(VSPK_BUFFER_STABLE, 0) == VSPK_OK);
+    EVENTUALLY(shows(96000, 1024, 2048));
+    CHECK(choose(VSPK_BUFFER_LOW_LATENCY, 777) == VSPK_OK);  // the frames do not count
+    EVENTUALLY(shows(96000, 1024, 512));
+    CHECK(w.state().settings.buffer == (vspk::Buffer{VSPK_BUFFER_LOW_LATENCY, 0}));
+    w.world->set_rate("a", 44100);
+    EVENTUALLY(shows(44100, 512, 256));
+    w.check_sound();
+    CHECK(w.created == created + 2);
+    // It is there again after a new start, and frames hold at every rate.
+    w.stop();
+    w.start();
+    EVENTUALLY(shows(44100, 512, 256));
+    CHECK(choose(VSPK_BUFFER_FRAMES, 300) == VSPK_OK);
+    EVENTUALLY(shows(44100, 512, 300));
+    w.world->set_rate("a", 96000);
+    EVENTUALLY(shows(96000, 1024, 300));
+    // 0 frames are the default. Without an output nothing is known about the latency.
+    CHECK(choose(VSPK_BUFFER_FRAMES, 0) == VSPK_OK && w.state().settings.buffer == vspk::Buffer());
+    EVENTUALLY(shows(96000, 1024, 1024));
+    w.world->remove("a");
+    EVENTUALLY(w.in_state(VSPK_STATE_MISSING));
+    CHECK(w.state().status->step_latency_frames[1] == 0);
 }
 
 void refusals() {
@@ -432,7 +485,8 @@ void refusals() {
     // Also if it takes another router.
     const auto anew = [](vspk_settings *s) { s->output = "b"; s->buffer_frames = 64; };
     CHECK(w.set(anew, VSPK_SETTING_OUTPUT | VSPK_SETTING_BUFFER) == VSPK_ERROR_DEVICE_REFUSED);
-    CHECK(w.state().settings.output == "a" && w.state().settings.buffer == 0 && w.last_buffer == 0);
+    CHECK(w.state().settings.output == "a" && w.state().settings.buffer == vspk::Buffer());
+    CHECK(w.last_step == VSPK_BUFFER_STANDARD);
     EVENTUALLY(w.in_state(VSPK_STATE_RUNNING));
     w.check_sound();
     CHECK(w.set([](vspk_settings *s) { s->hrtf = "Mine"; }, VSPK_SETTING_HRTF) == VSPK_ERROR_ARGUMENT);
@@ -1207,6 +1261,7 @@ int main(int argc, char **argv) {
         {
             {"", {{"first_use", first_use}, {"rendering", rendering}}},
             {"", {{"changes", changes}, {"calls", calls_in_callbacks}}},
+            {"", {{"buffer", buffer_steps}}},
             {"", {{"refusals", refusals}, {"damaged", damaged_settings}}},
             {"", {{"missing", missing_at_the_start}, {"no_daemon", no_daemon}}},
             {"", {{"broker", without_a_broker}}},

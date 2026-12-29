@@ -25,9 +25,9 @@ struct RouterSystems {
     std::unique_ptr<PowerSystem> power;
     std::unique_ptr<AppSystem> apps;
 };
-// `systems` gets the buffer size of the configuration.
+// `systems` gets the buffer and the margin of the configuration.
 vspk_result create_router(const vspk_router_config *config, const std::string &service,
-                          const std::function<RouterSystems(std::uint32_t)> &systems,
+                          const std::function<RouterSystems(const BufferChoice &, std::uint32_t)> &systems,
                           vspk_router **out);
 vspk_result unconfigure(const std::string &service);
 

@@ -381,6 +381,37 @@ void test_usable_rate() {
         CHECK(usable_rate(rate) == 0);
 }
 
+void test_buffer_sizes() {
+    using vspk::BufferChoice, vspk::BufferRange, vspk::wanted_buffer;
+    constexpr vspk_buffer kSteps[] = {VSPK_BUFFER_LOW_LATENCY, VSPK_BUFFER_STANDARD, VSPK_BUFFER_STABLE};
+    const struct {
+        std::uint32_t rate, frames[3];
+    } table[] = {{8000, {32, 64, 128}},        {11025, {64, 128, 256}},       {16000, {64, 128, 256}},
+                 {22050, {128, 256, 512}},     {32000, {128, 256, 512}},      {44100, {256, 512, 1024}},
+                 {48000, {256, 512, 1024}},    {88200, {512, 1024, 2048}},    {96000, {512, 1024, 2048}},
+                 {176400, {1024, 2048, 4096}}, {192000, {1024, 2048, 4096}},  {384000, {1024, 2048, 4096}}};
+    const BufferRange usual = {14, 4096};
+    for (const auto &row : table)
+        for (int i = 0; i < 3; i++) CHECK(wanted_buffer({kSteps[i], 0}, row.rate, usual, 300, 256) == row.frames[i]);
+    // What the device allows.
+    CHECK(wanted_buffer({VSPK_BUFFER_STABLE, 0}, 192000, {14, 1000}, 300, 256) == 1000);
+    CHECK(wanted_buffer({VSPK_BUFFER_LOW_LATENCY, 0}, 48000, {480, 480}, 300, 256) == 480);
+    CHECK(wanted_buffer({VSPK_BUFFER_STANDARD, 0}, 48000, BufferRange(), 300, 256) == 512);
+    // A step leaves room in the ring for the rest of the target, also if that alone is too much.
+    CHECK(wanted_buffer({VSPK_BUFFER_STABLE, 0}, 192000, usual, 384, 10000) == 3000);
+    for (const std::uint32_t margin : {0u, 256u, 8000u, 8193u, 16300u, 16384u, UINT32_MAX})
+        for (const vspk_buffer step : kSteps) {
+            const std::uint64_t frames = wanted_buffer({step, 0}, 192000, usual, 0, margin);
+            CHECK(frames >= 14 && (frames == 14 || 2 * frames + margin <= VSPK_RING_FRAMES / 2));
+        }
+    // A number of frames is the same at every rate, and is refused later if it is too large.
+    for (const std::uint32_t rate : {8000u, 48000u, 192000u}) {
+        CHECK(wanted_buffer({VSPK_BUFFER_FRAMES, 700}, rate, usual, 300, 16000) == 700);
+        CHECK(wanted_buffer({VSPK_BUFFER_FRAMES, 9000}, rate, usual, 300, 256) == 4096);
+        CHECK(wanted_buffer({VSPK_BUFFER_FRAMES, 0}, rate, usual, 300, 256) == 0);
+    }
+}
+
 void test_channel_map() {
     using Map = std::vector<std::int32_t>;
     const auto map = [](std::uint32_t channels, std::uint32_t left, std::uint32_t right) {
@@ -422,6 +453,7 @@ int main() {
     test_queue_between_threads();
     test_offered_rates();
     test_usable_rate();
+    test_buffer_sizes();
     test_channel_map();
     return 0;
 }

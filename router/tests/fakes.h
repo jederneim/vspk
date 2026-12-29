@@ -83,6 +83,7 @@ struct World {
     std::mutex lock;
     std::map<std::string, vspk::OutputDevice> devices;
     std::map<std::string, vspk::OutputTiming> timings;
+    std::atomic<bool> chooses_buffers{false};  // devices take the buffer that a FakeAudio was made with
     std::set<std::string> refused;
     bool open_fails = false;
     bool start_fails = false;
@@ -373,7 +374,8 @@ private:
 
 class FakeAudio final : public vspk::AudioSystem {
 public:
-    explicit FakeAudio(std::shared_ptr<World> world) : world_(std::move(world)) {}
+    explicit FakeAudio(std::shared_ptr<World> world, vspk::BufferChoice buffer = {}, std::uint32_t margin = 0)
+        : world_(std::move(world)), buffer_(buffer), margin_(margin) {}
 
     std::vector<vspk::OutputDevice> outputs() override {
         const std::lock_guard guard(world_->lock);
@@ -388,6 +390,7 @@ public:
         const auto found = world_->devices.find(uid);
         if (found == world_->devices.end()) return vspk::DeviceResult::kNotFound;
         if (world_->refused.count(uid)) return vspk::DeviceResult::kRefused;
+        choose_buffer(uid);
         *out = found->second;
         out->epoch = world_->epoch;
         return vspk::DeviceResult::kOk;
@@ -397,6 +400,7 @@ public:
         const std::lock_guard guard(world_->lock);
         const auto found = world_->devices.find(uid);
         if (found == world_->devices.end() || world_->refused.count(uid)) return false;
+        choose_buffer(uid);
         const bool is_open = world_->outputs > 0;
         const auto shown = world_->shown_timings.find(uid);
         *out = {found->second.id, found->second.rate, world_->epoch,
@@ -448,7 +452,19 @@ public:
     }
 
 private:
+    // As CoreAudioSystem does. With the lock held.
+    void choose_buffer(const std::string &uid) {
+        if (!world_->chooses_buffers) return;
+        const vspk::OutputDevice &device = world_->devices.at(uid);
+        vspk::OutputTiming &timing = world_->timings.at(uid);
+        if (const std::uint32_t frames =
+                vspk::wanted_buffer(buffer_, device.rate, device.buffers, timing.safety_offset, margin_))
+            timing.buffer_frames = frames;
+    }
+
     const std::shared_ptr<World> world_;
+    const vspk::BufferChoice buffer_;
+    const std::uint32_t margin_;
 };
 
 class FakeApps final : public vspk::AppSystem {

@@ -1296,6 +1296,16 @@ void Router::update_clock() {
 
 // ---- Status and events
 
+// What is or would be reported with this step of the buffer.
+std::uint32_t Router::step_latency(vspk_buffer step) const {
+    if (!known_ || state_ == VSPK_STATE_MISSING) return 0;
+    if (step == options_.buffer) return reported_;  // the device may have made something else of it
+    const std::uint32_t frames = wanted_buffer({step, 0}, device_.rate, device_.buffers,
+                                               timing_.safety_offset, options_.margin_frames);
+    const auto target = latency_target(frames, timing_.safety_offset, options_.margin_frames);
+    return target ? *target + processor_latency_ + timing_.latency : 0;
+}
+
 vspk_status Router::current_status() const {
     vspk_status s{};
     s.size = sizeof s;
@@ -1326,6 +1336,8 @@ vspk_status Router::current_status() const {
     s.output_restarts = restarts_;
     s.recording_lost_frames = recording_lost_ + (recording_ ? recording_->lost() : 0);
     s.least_ahead_frames = report_.least_ahead_frames;
+    for (int i = 0; i < VSPK_BUFFER_STEPS; i++)
+        s.step_latency_frames[i] = step_latency(static_cast<vspk_buffer>(VSPK_BUFFER_LOW_LATENCY + i));
     return s;
 }
 

@@ -93,14 +93,19 @@ void test_set() {
     const SetOptions all =
         set({"--device", "a:b", "--mode", "apps", "--app", "one", "--app", "two", "--buffer", "64",
              "--margin", "0", "--rendering", "downmix", "--hrtf", "My ears", "--room", "0.25"});
-    CHECK(all.device == "a:b" && all.mode == VSPK_MODE_APPS && all.buffer == 64u);
+    CHECK(all.device == "a:b" && all.mode == VSPK_MODE_APPS && all.buffer->frames == 64u);
+    CHECK(all.buffer->step == VSPK_BUFFER_FRAMES);
     CHECK((*all.apps == Arguments{"one", "two"}) && all.margin == 0u && all.room == 0.25);
     CHECK(all.rendering == VSPK_RENDERING_DOWNMIX && all.hrtf == "My ears" && all.sofa.empty());
     CHECK(set({"--device", "none"}).device == "" && set({"--app", "none"}).apps->empty());
     CHECK(set({"--mode", "on-demand"}).mode == VSPK_MODE_ON_DEMAND);
     CHECK(set({"--mode", "always"}).mode == VSPK_MODE_ALWAYS);
     CHECK(set({"--rendering", "binaural"}).rendering == VSPK_RENDERING_BINAURAL);
-    CHECK(set({"--buffer", "0"}).buffer == 0u && set({"--hrtf", "default"}).hrtf == "");
+    CHECK(set({"--hrtf", "default"}).hrtf == "");
+    for (const auto &[text, step] : {std::pair{"low-latency", VSPK_BUFFER_LOW_LATENCY}, {"standard", VSPK_BUFFER_STANDARD},
+                                     {"stable", VSPK_BUFFER_STABLE}, {"0", VSPK_BUFFER_STANDARD}})
+        CHECK(set({"--buffer", text}).buffer->step == step);
+    CHECK(run({"--buffer", "stable"}).run.buffer.step == VSPK_BUFFER_STABLE);
     const SetOptions file = set({"--hrtf", "some dir/My ears.sofa"});
     CHECK(file.hrtf == "My ears" && file.sofa == "some dir/My ears.sofa");
     bad({"set"});
@@ -112,6 +117,8 @@ void test_set() {
     bad({"set", "--hold", "86401"});
     bad({"set", "--buffer", "13"});
     bad({"set", "--buffer", "64.5"});
+    bad({"set", "--buffer", "Standard"});
+    bad({"set", "--buffer", "middle"});
     bad({"set", "--margin", "x"});
     bad({"set", "--rendering", "stereo"});
     bad({"set", "--room", "1.1"});
@@ -146,7 +153,8 @@ void test_run() {
     CHECK(apps.run.mode == VSPK_MODE_APPS);
     CHECK((apps.run.apps == Arguments{"com.example.one", "two"}));
     CHECK(run({"--margin", "0"}).run.margin == 0);
-    CHECK(defaults.run.buffer == 0 && run({"--buffer", "64"}).run.buffer == 64);
+    CHECK(defaults.run.buffer.frames == 0 && defaults.run.buffer.step == VSPK_BUFFER_FRAMES);
+    CHECK(run({"--buffer", "64"}).run.buffer.frames == 64);
     for (const char *buffer : {"0", "13", "16385", "64.5", "x"}) bad_run({"--buffer", buffer});
     CHECK(run({"--gain", "0"}).run.gain == 0 && run({"--gain", "16"}).run.gain == 16);
     // Options in any order, and a UID as Core Audio makes them.

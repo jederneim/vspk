@@ -75,6 +75,16 @@ const char *mode_name(vspk_mode mode) {
     return "?";
 }
 
+const char *buffer_step_name(vspk_buffer step) {
+    switch (step) {
+    case VSPK_BUFFER_LOW_LATENCY: return "low-latency";
+    case VSPK_BUFFER_STANDARD: return "standard";
+    case VSPK_BUFFER_STABLE: return "stable";
+    case VSPK_BUFFER_FRAMES: break;
+    }
+    return nullptr;
+}
+
 std::string stats_line(const vspk_event &event) {
     const vspk_status &s = *event.status;
     std::string line = "{";

@@ -49,7 +49,8 @@ void add_fields(void *context, const vspk_control_state *state) {
     for (std::size_t i = 0; i < s.app_count; i++) apps += (i ? "," : "") + json_string(s.apps[i]);
     add("apps", "[" + apps + "]");
     add("hold", json_number(s.hold_seconds, 3));
-    add("buffer", std::to_string(s.buffer_frames));
+    const char *const step = buffer_step_name(s.buffer);
+    add("buffer", step ? json_string(step) : std::to_string(s.buffer_frames));
     add("margin", std::to_string(s.margin_frames));
     add("rendering", rendering(s.rendering));
     add("rendering_used", rendering(state->rendering_used));
@@ -57,6 +58,12 @@ void add_fields(void *context, const vspk_control_state *state) {
     add("room", json_number(s.room, 3));
     add("angles", "[" + json_number(s.front_angle, 3) + "," + json_number(s.side_angle, 3) + "," +
                       json_number(s.rear_angle, 3) + "]");
+    std::string latencies;
+    for (int i = 0; state->status && i < VSPK_BUFFER_STEPS; i++) {
+        const std::uint32_t frames = state->status->step_latency_frames[i];
+        latencies += (i ? "," : "") + (frames ? std::to_string(frames) : "null");
+    }
+    add("step_latency", state->status ? "[" + latencies + "]" : "null");
     add("state", state->status ? json_string(state_name(state->status->state)) : "null");
     add("error", text(state->error));
     add("error_time", state->error ? json_number(state->error_time, 0) : "null");
@@ -89,7 +96,7 @@ int set_settings(const SetOptions &o) {
         which |= VSPK_SETTING_APPS, s.apps = apps.data(), s.app_count = apps.size();
     }
     if (o.hold) which |= VSPK_SETTING_HOLD, s.hold_seconds = *o.hold;
-    if (o.buffer) which |= VSPK_SETTING_BUFFER, s.buffer_frames = *o.buffer;
+    if (o.buffer) which |= VSPK_SETTING_BUFFER, s.buffer = o.buffer->step, s.buffer_frames = o.buffer->frames;
     if (o.margin) which |= VSPK_SETTING_MARGIN, s.margin_frames = *o.margin;
     if (o.rendering) which |= VSPK_SETTING_RENDERING, s.rendering = *o.rendering;
     if (o.hrtf) which |= VSPK_SETTING_HRTF, s.hrtf = o.hrtf->c_str();

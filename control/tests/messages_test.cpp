@@ -17,7 +17,7 @@ namespace {
 State example() {
     State s;
     s.version = "1.2.3";
-    s.settings = {"uid \xC3\xA9", "Name", VSPK_MODE_APPS, {"com.example.a", "b"}, 2.5, 128, 0,
+    s.settings = {"uid \xC3\xA9", "Name", VSPK_MODE_APPS, {"com.example.a", "b"}, 2.5, {VSPK_BUFFER_FRAMES, 128}, 0,
                   VSPK_RENDERING_DOWNMIX, "Mine", {0.25, 22, 60, 170.5}, {}};
     vspk_status status{};
     status.size = sizeof status;
@@ -32,6 +32,8 @@ State example() {
     status.lost_frames = std::numeric_limits<std::uint64_t>::max();
     status.spare_frames = -7;
     status.least_ahead_frames = std::numeric_limits<std::int64_t>::max();
+    status.step_latency_frames[0] = 1018;
+    status.step_latency_frames[2] = 2554;
     s.status = status;
     s.rendering_used = VSPK_RENDERING_DOWNMIX;
     s.error = "why";
@@ -52,6 +54,8 @@ void test_state() {
     CHECK(back.status->offset_ppm == -3.25 && back.status->offset_source == VSPK_OFFSET_SAVED);
     CHECK(back.status->lost_frames == s.status->lost_frames && back.status->spare_frames == -7);
     CHECK(back.status->least_ahead_frames == s.status->least_ahead_frames);
+    CHECK(back.status->step_latency_frames[0] == 1018 && back.status->step_latency_frames[1] == 0);
+    CHECK(back.status->step_latency_frames[2] == 2554);
     CHECK(back.error == "why" && back.error_time == 1e9);
     CHECK(back.hrtfs.size() == 2 && back.hrtfs[0].shipped && back.hrtfs[1].name == "Mine");
     CHECK(back.hrtfs[0].values == s.hrtfs[0].values && back.hrtfs[1].values == s.settings.values);
@@ -59,6 +63,7 @@ void test_state() {
     with_c_state(back, [&](const vspk_control_state *c) {
         taken = true;
         CHECK(c->settings->app_count == 2 && std::string(c->settings->apps[1]) == "b");
+        CHECK(c->settings->buffer == VSPK_BUFFER_FRAMES && c->settings->buffer_frames == 128);
         CHECK(c->settings->front_angle == 22 && c->settings->side_angle == 60);
         CHECK(c->settings->rear_angle == 170.5);
         CHECK(c->hrtfs[0].room == 1 && c->hrtfs[0].front_angle == 5);
@@ -81,6 +86,7 @@ void test_state() {
     CHECK(decode(encode(empty).get(), &back) && !back.status);
     with_c_state(back, [&](const vspk_control_state *c) {
         CHECK(!c->settings->output && !c->settings->output_name && !c->status && !c->error);
+        CHECK(c->settings->buffer == VSPK_BUFFER_STANDARD && c->settings->buffer_frames == 0);
     });
 }
 
@@ -113,7 +119,7 @@ void test_changes() {
     all.mode = VSPK_MODE_ALWAYS;
     all.apps.emplace();
     all.hold = 0;
-    all.buffer = 0;
+    all.buffer = {VSPK_BUFFER_STABLE, 0};
     all.margin = 16384;
     all.rendering = VSPK_RENDERING_DOWNMIX;
     all.hrtf = "";
@@ -125,7 +131,7 @@ void test_changes() {
     Settings s = example().settings;
     back.apply(&s);
     // The values are for the HRTF that is chosen with them; those of the old one stay with it.
-    CHECK(s == (Settings{"", "Name", VSPK_MODE_ALWAYS, {}, 0, 0, 16384, VSPK_RENDERING_DOWNMIX, "",
+    CHECK(s == (Settings{"", "Name", VSPK_MODE_ALWAYS, {}, 0, {VSPK_BUFFER_STABLE, 0}, 16384, VSPK_RENDERING_DOWNMIX, "",
                          {1, 5, 120, 175}, {{"Mine", {0.25, 22, 60, 170.5}}}}));
     Changes choice;
     choice.hrtf = "Mine";
@@ -165,7 +171,8 @@ void test_changes() {
     refused([](Changes *c) { c->hold = -1; });
     refused([](Changes *c) { c->hold = std::nan(""); });
     refused([](Changes *c) { c->hold = 86401; });
-    refused([](Changes *c) { c->buffer = 13; });
+    for (const std::uint32_t frames : {0u, 13u, 16385u})
+        refused([frames](Changes *c) { c->buffer = {VSPK_BUFFER_FRAMES, frames}; });
     refused([](Changes *c) { c->margin = 16385; });
     refused([](Changes *c) { c->hrtf = "../x"; });
     refused([](Changes *c) { c->hrtf = ".x"; });
@@ -193,6 +200,29 @@ void test_changes() {
             CHECK(!decode(bad.get(), &back, &why));
         }
     }
+}
+
+void test_buffer() {
+    const auto passes = [](const XpcRef &value, Buffer *to) {
+        const XpcRef message = XpcRef::take(xpc_dictionary_create(nullptr, nullptr, 0));
+        xpc_dictionary_set_value(message.get(), "buffer", value.get());
+        Changes c;
+        std::string why;
+        if (!decode(message.get(), &c, &why)) return false;
+        *to = *c.buffer;
+        return true;
+    };
+    Buffer b;
+    for (const vspk_buffer step : {VSPK_BUFFER_LOW_LATENCY, VSPK_BUFFER_STANDARD, VSPK_BUFFER_STABLE}) {
+        const std::string name = buffer_step_name(step);
+        CHECK(!name.empty() && buffer_step(name) == step);
+        CHECK(passes(XpcRef::take(xpc_string_create(name.c_str())), &b) && b == (Buffer{step, 0}));
+    }
+    CHECK(buffer_step_name(VSPK_BUFFER_FRAMES).empty() && !buffer_step(""));
+    CHECK(passes(XpcRef::take(xpc_int64_create(14)), &b) && b == (Buffer{VSPK_BUFFER_FRAMES, 14}));
+    for (const char *bad : {"", "Standard", "512", "stable "})
+        CHECK(!passes(XpcRef::take(xpc_string_create(bad)), &b));
+    CHECK(!passes(XpcRef::take(xpc_uint64_create(512)), &b));
 }
 
 void test_utf8() {
@@ -274,6 +304,7 @@ int main() {
     test_state();
     test_lists();
     test_changes();
+    test_buffer();
     test_utf8();
     test_nonsense();
     return 0;

@@ -14,6 +14,11 @@ namespace {
 // Compared with one multiply_add(), roughly, on both kinds of processor.
 constexpr std::uint64_t kFftWork = 8;
 
+// One bit for each channel.
+using Channels = std::uint8_t;
+static_assert(VSPK_CHANNELS <= 8);
+constexpr bool has(Channels channels, std::size_t channel) { return (channels >> channel & 1) != 0; }
+
 // Far above any sound, and small enough that nothing overflows.
 constexpr float kLargest = 1e6f;
 // Far below any sound (-400 dB). Smaller numbers would become denormal, which some processors
@@ -39,14 +44,15 @@ bool all_zero(const float *x, std::size_t count) {
 
 }  // namespace
 
-Convolver::Convolver(std::shared_ptr<const ImpulseResponses> responses, std::uint32_t block_frames)
-    : responses_(std::move(responses)), wanted_block_(block_frames) {}
+Convolver::Convolver(std::shared_ptr<const ImpulseResponses> responses, std::uint32_t block_frames,
+                     Silence silence)
+    : responses_(std::move(responses)), wanted_block_(block_frames), silence_(silence) {}
 
 Convolver::~Convolver() = default;
 
 std::uint64_t Convolver::tail_work_per_block() const {
     std::uint64_t work = 0;
-    for (const Stage &stage : stages_) work += stage.block_work;
+    for (const Stage &stage : stages_) work += stage.full_work;
     return work;
 }
 
@@ -79,6 +85,8 @@ Convolver::Stage::Stage(std::uint32_t frames, std::size_t end, const ImpulseResp
 
     responses_spectra.assign(partitions * VSPK_CHANNELS * kEars * 2 * block, 0.0f);
     input_spectra.assign(partitions * VSPK_CHANNELS * 2 * block, 0.0f);
+    sounding.assign(partitions, 0);
+    for (std::vector<Channels> &channels : responding) channels.assign(partitions, 0);
     sums.assign(kEars * 2 * block, 0.0f);
     temporary.assign(std::size_t{2} * block, 0.0f);
     samples.assign(std::size_t{2} * block, 0.0f);
@@ -91,8 +99,8 @@ Convolver::Stage::Stage(std::uint32_t frames, std::size_t end, const ImpulseResp
     const auto add_step = [this](Step::Kind kind, std::size_t channel, std::size_t ear,
                                  std::size_t partition) {
         steps.push_back({kind, static_cast<std::uint8_t>(channel), static_cast<std::uint8_t>(ear),
-                         static_cast<std::uint32_t>(partition), block_work});
-        block_work += kind == Step::Kind::kMultiply ? 1 : kFftWork;
+                         static_cast<std::uint32_t>(partition)});
+        full_work += steps.back().work();
     };
     if (partitions > 0)
         for (std::size_t c = 0; c < VSPK_CHANNELS; c++) add_step(Step::Kind::kForward, c, 0, 0);
@@ -111,6 +119,7 @@ Convolver::Stage::Stage(std::uint32_t frames, std::size_t end, const ImpulseResp
                 vdsp::forward(setup.get(), samples.data(), response_spectrum(p, c, ear),
                               split(temporary, 0), fft_log2);
                 add_step(Step::Kind::kMultiply, c, ear, p);
+                responding[ear][p] |= static_cast<Channels>(1u << c);
             }
         }
     }
@@ -128,11 +137,12 @@ void Convolver::prepare(double sample_rate, std::uint32_t) {
     history_ = std::size_t{4} * blocks.back();
     input_.assign(2 * history_ * VSPK_CHANNELS, 0.0f);
     write_ = 0;
+    quiet_.fill(most_quiet());
     stages_.clear();
     for (std::size_t i = 0; i < blocks.size(); i++)
         stages_.emplace_back(blocks[i], i + 1 < blocks.size() ? std::size_t{2} * blocks[i + 1] : SIZE_MAX,
                              *responses_, history_);
-    tail_work_ = 0;
+    head_work_ = tail_work_ = 0;
     scratch_.assign(blocks.front(), 0.0f);
     for (std::vector<float> &mix : mix_) mix.assign(blocks.front(), 0.0f);
 
@@ -148,15 +158,23 @@ void Convolver::prepare(double sample_rate, std::uint32_t) {
     }
 }
 
+std::size_t Convolver::most_quiet() const VSPK_REALTIME {
+    // More than any stage and any head looks back.
+    return silence_ == Silence::kLeftOut ? 2 * history_ : 0;
+}
+
 void Convolver::read_input(const float *in, std::uint32_t frames) VSPK_REALTIME {
     for (std::size_t c = 0; c < VSPK_CHANNELS; c++) {
         float *line = input_.data() + c * 2 * history_;
+        bool silent = true;
         for (std::size_t f = 0; f < frames; f++) {
             const std::size_t at = (write_ + f) & (history_ - 1);
             const float x = usable(in[f * VSPK_CHANNELS + c]);
             line[at] = x;
             line[at + history_] = x;
+            silent &= x == 0;
         }
+        quiet_[c] = silent ? std::min(quiet_[c] + frames, most_quiet()) : 0;
     }
 }
 
@@ -165,12 +183,22 @@ void Convolver::add_head(std::uint32_t frames) VSPK_REALTIME {
         const float *line = input_.data() + c * 2 * history_;
         for (std::size_t ear = 0; ear < kEars; ear++) {
             const std::size_t length = head_[c][ear].size();
-            if (length == 0) continue;
+            // The samples that these frames need, up to length - 1 before the first of them.
+            if (length == 0 || quiet_[c] >= length - 1 + frames) continue;
             const std::size_t first = (write_ + history_ - (length - 1)) & (history_ - 1);
             vdsp::correlate(line + first, head_[c][ear].data(), scratch_.data(), frames, length);
             vdsp::add(scratch_.data(), mix_[ear].data(), frames);
+            head_work_ += length * frames;
         }
     }
+}
+
+std::uint64_t Convolver::Step::work() const VSPK_REALTIME {
+    return kind == Kind::kMultiply ? 1 : kFftWork;
+}
+
+std::size_t Convolver::Stage::slot_of(std::size_t partition) const VSPK_REALTIME {
+    return newest_slot >= partition ? newest_slot - partition : newest_slot + partitions - partition;
 }
 
 void Convolver::Stage::run(const Step &step, const float *input) VSPK_REALTIME {
@@ -184,10 +212,7 @@ void Convolver::Stage::run(const Step &step, const float *input) VSPK_REALTIME {
         break;
     }
     case Step::Kind::kMultiply: {
-        const std::size_t slot = newest_slot >= step.partition
-                                     ? newest_slot - step.partition
-                                     : newest_slot + partitions - step.partition;
-        const DSPSplitComplex x = input_spectrum(slot, step.channel);
+        const DSPSplitComplex x = input_spectrum(slot_of(step.partition), step.channel);
         const DSPSplitComplex h = response_spectrum(step.partition, step.channel, step.ear);
         const DSPSplitComplex sum = split(sums, step.ear);
         // The first element holds two real values.
@@ -208,24 +233,50 @@ void Convolver::Stage::run(const Step &step, const float *input) VSPK_REALTIME {
     }
 }
 
+bool Convolver::Stage::needed(const Step &step) const VSPK_REALTIME {
+    // A forward FFT is of the newest block, partition 0.
+    return step.kind == Step::Kind::kInverse || has(sounding[slot_of(step.partition)], step.channel);
+}
+
 std::uint64_t Convolver::Stage::run_steps(const float *input) VSPK_REALTIME {
-    const std::uint64_t due = block_work * position;
-    std::uint64_t work = 0;
-    while (next_step < steps.size() && steps[next_step].work_before * block < due) {
+    const std::uint64_t due = block_work * position, before = work_done;
+    // At the end of the block work_done is block_work, so this ends with the last step that is needed.
+    while (work_done * block < due) {
         const Step &step = steps[next_step++];
+        if (!needed(step)) continue;
         run(step, input);
-        work += step.kind == Step::Kind::kMultiply ? 1 : kFftWork;
+        work_done += step.work();
     }
-    return work;
+    return work_done - before;
 }
 
 // All steps are done, and a block of input ends at `write`.
-void Convolver::Stage::start_block(std::size_t write) VSPK_REALTIME {
-    for (std::size_t ear = 0; ear < kEars; ear++) tail[ear].swap(next_tail[ear]);
+void Convolver::Stage::start_block(std::size_t write, const Quiet &quiet) VSPK_REALTIME {
+    for (std::size_t ear = 0; ear < kEars; ear++) {
+        // Without any step nothing was written to it.
+        if (block_work == 0) std::memset(next_tail[ear].data(), 0, block * sizeof(float));
+        tail[ear].swap(next_tail[ear]);
+    }
     block_start = (write + history - block) & (history - 1);
-    if (partitions > 0) newest_slot = newest_slot + 1 == partitions ? 0 : newest_slot + 1;
     next_step = 0;
     position = 0;
+    block_work = work_done = 0;
+    if (partitions == 0) return;
+
+    // An FFT is of the block and the one before it.
+    newest_slot = newest_slot + 1 == partitions ? 0 : newest_slot + 1;
+    Channels channels = 0;
+    for (std::size_t c = 0; c < VSPK_CHANNELS; c++)
+        if (quiet[c] < std::size_t{2} * block) channels |= static_cast<Channels>(1u << c);
+    sounding[newest_slot] = channels;
+
+    // All of the block's work is known now, so that it can be spread evenly.
+    const auto count = [](unsigned bits) { return static_cast<std::uint64_t>(std::popcount(bits)); };
+    block_work = count(channels) * kFftWork;
+    for (std::size_t p = 0; p < partitions; p++)
+        for (std::size_t ear = 0; ear < kEars; ear++)
+            block_work += count(unsigned{sounding[slot_of(p)]} & responding[ear][p]);
+    if (block_work > 0) block_work += kEars * kFftWork;
 }
 
 void Convolver::process(const float *in, float *out, std::uint32_t frames) VSPK_REALTIME {
@@ -251,7 +302,7 @@ void Convolver::process(const float *in, float *out, std::uint32_t frames) VSPK_
         for (Stage &stage : stages_) {
             stage.position += n;
             tail_work_ += stage.run_steps(input_.data()) * (stage.block / stages_.front().block);
-            if (stage.position == stage.block) stage.start_block(write_);
+            if (stage.position == stage.block) stage.start_block(write_, quiet_);
         }
         in += std::size_t{n} * VSPK_CHANNELS;
         out += std::size_t{n} * kEars;

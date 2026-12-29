@@ -137,7 +137,7 @@ no_new_crash() {
 # `vspk run` that are settings, and leaves out --check and --record. The statistics are in $TEMP/NAME.jsonl.
 watcher=
 daemon_router() {
-    local name=$1 mode=on-demand hold=10 buffer=0 apps=()
+    local name=$1 mode=on-demand hold=10 buffer=standard apps=()
     shift
     while [ $# -gt 0 ]; do
         case $1 in

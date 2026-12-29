@@ -88,6 +88,7 @@ typedef struct {
     bool wait;                   // vspk_router_start succeeds while the output does not exist
                                  // (VSPK_STATE_MISSING) and while another router is attached
                                  // (VSPK_STATE_BUSY), and the router goes on when that ends
+    vspk_buffer buffer;          // a step, instead of buffer_frames; VSPK_BUFFER_FRAMES, the default, for that
 } vspk_router_config;
 
 #define VSPK_MAX_HOLD_SECONDS 86400

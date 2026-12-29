@@ -44,6 +44,7 @@ public:
     struct Options {
         std::string output_uid;
         std::uint32_t margin_frames = 0;
+        vspk_buffer buffer = VSPK_BUFFER_FRAMES;  // for the status; the audio system applies it
         float gain = kDefaultDownmixGain;
         vspk_mode mode = VSPK_MODE_ON_DEMAND;
         double hold_seconds = kDefaultHoldSeconds;
@@ -174,6 +175,7 @@ private:
     void report_error(const std::string &message);
     void emit(vspk_event_type type, const std::string &message);
     vspk_status current_status() const;
+    std::uint32_t step_latency(vspk_buffer step) const;
     // Runs `work` on the audio queue and then `then` on the control queue.
     void ask_audio(std::function<void()> work, std::function<void()> then);
     // Runs it on the control queue after a while, unless this object has gone.

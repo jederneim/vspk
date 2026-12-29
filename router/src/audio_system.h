@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "buffer_size.h"
 #include "output_time.h"
 #include "realtime.h"
 
@@ -31,6 +32,7 @@ struct OutputDevice {
     std::uint32_t rate = 0;            // nominal; 0 if it is not a whole number that we can use
     std::vector<std::uint32_t> rates;  // offered, at most VSPK_MAX_RATES, `rate` among them
     bool has_input = false;
+    BufferRange buffers;
     std::uint64_t epoch = 0;  // of the audio system: another one after it has restarted
 };
 

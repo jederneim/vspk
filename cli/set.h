@@ -11,13 +11,21 @@
 
 #include "vspk/control.h"
 
+// The IO buffer: a step, or a number of frames.
+struct BufferOption {
+    vspk_buffer step = VSPK_BUFFER_FRAMES;
+    std::uint32_t frames = 0;
+};
+// "low-latency", "standard", "stable" or 14 to 16384.
+std::optional<BufferOption> parse_buffer(const std::string &text);
+
 // What is not named stays as it is.
 struct SetOptions {
     std::optional<std::string> device;  // empty = none
     std::optional<vspk_mode> mode;
     std::optional<std::vector<std::string>> apps;
     std::optional<double> hold;
-    std::optional<std::uint32_t> buffer;
+    std::optional<BufferOption> buffer;
     std::optional<std::uint32_t> margin;
     std::optional<vspk_rendering> rendering;
     std::optional<std::string> hrtf;  // empty = the one that is shipped

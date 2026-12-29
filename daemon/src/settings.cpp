@@ -172,8 +172,11 @@ Settings SettingsFile::load(std::string *problem) {
         if (valid_apps(ids)) s.apps = std::move(ids);
     }
     if (const auto hold = real_at(d, CFSTR("Hold")); hold && valid_hold(*hold)) s.hold = *hold;
-    if (const auto buffer = integer_at(d, CFSTR("Buffer")); buffer && valid_buffer(*buffer))
-        s.buffer = static_cast<std::uint32_t>(*buffer);
+    // 0 was once "as the output has it", and stands for the default now.
+    if (const auto frames = integer_at(d, CFSTR("Buffer")); frames && valid_buffer(*frames))
+        s.buffer = {VSPK_BUFFER_FRAMES, static_cast<std::uint32_t>(*frames)};
+    else if (const auto name = text_at(d, CFSTR("Buffer")); name && buffer_step(*name))
+        s.buffer = {*buffer_step(*name), 0};
     if (const auto margin = integer_at(d, CFSTR("Margin")); margin && valid_margin(*margin))
         s.margin = static_cast<std::uint32_t>(*margin);
     name_at(d, CFSTR("Rendering"), kRenderings, &s.rendering);
@@ -201,7 +204,8 @@ bool SettingsFile::save(const Settings &s) {
         if (const CfRef<CFStringRef> id = to_cf(app)) CFArrayAppendValue(apps.get(), id.get());
     CFDictionarySetValue(d, CFSTR("Apps"), apps.get());
     put(d, CFSTR("Hold"), s.hold);
-    put(d, CFSTR("Buffer"), std::int64_t{s.buffer});
+    if (s.buffer.step == VSPK_BUFFER_FRAMES) put(d, CFSTR("Buffer"), std::int64_t{s.buffer.frames});
+    else put(d, CFSTR("Buffer"), buffer_step_name(s.buffer.step));
     put(d, CFSTR("Margin"), std::int64_t{s.margin});
     put(d, CFSTR("Rendering"), std::string(kRenderings[s.rendering]));
     put(d, CFSTR("HRTF"), s.hrtf);

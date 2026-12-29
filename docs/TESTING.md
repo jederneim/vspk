@@ -213,11 +213,11 @@ The daemon and its client library have two kinds of tests:
   `daemon/tests` tests the settings file, and the daemon with its server and real clients against a real broker
   and a simulated output, also under ThreadSanitizer.
 - `tests/daemon-live.sh` checks the installed daemon: settings, clients (`vspk-watch`) with levels, clients and
-  signals in the first moments of the daemon, its end with clients connected, binaural rendering with the shipped and an
+  signals in the first moments of the daemon, its end with clients connected, the steps of the buffer, binaural rendering with the shipped and an
   imported HRTF, each with angles and a room of its own, during
   a sound and at another rate (`--other`), a crash, a new start of the job, a start without the output, a killed
   broker, another router in its place, the `apps` mode, and no output at all. It sets the user's settings aside
-  and restores them, and looks for new crash reports. It takes about seven minutes; `--only` selects parts.
+  and restores them, and looks for new crash reports. It takes about eight minutes; `--only` selects parts.
 
 A new start of the job (`launchctl bootout` and `bootstrap`) does what launchd does at a login, but it is not a
 login: whether audio is ready that early shows only when somebody logs out and in, or restarts the Mac.
@@ -242,7 +242,8 @@ Acceptance adds two:
 - `tests/endurance-live.sh` plays one sound for 30 min; sounds while other threads compute, which it
   records and searches for breaks; sounds with other IO buffer sizes of the router and of the app; and
   many sounds that have to start the output, with and without load. The part `rates`, which does not run by default,
-  plays at every rate the output offers up to 192 kHz. `--only` selects parts. With `--with daemon` the installed
+  plays at every rate the output offers up to 192 kHz. So does the part `steps`, only with the daemon: with each of the
+  three steps of the buffer, chosen during a sound, and changes the rate during a sound as well. `--only` selects parts. With `--with daemon` the installed
   daemon plays them with binaural rendering, otherwise `vspk run` with the downmix. The daemon cannot record what
   it plays, so with it only the counters and the latency are judged. The load
   (`vspk-load`) has a time limit of its own and ends with the script. Begin with few threads on a
@@ -252,6 +253,7 @@ Acceptance adds two:
 ```
 tests/endurance-live.sh --local -- --output AVIODevice --only load --load 1
 tests/endurance-live.sh --remote -- --rate 44100 --wander 20 --minutes 30 --only long --with daemon
+tests/endurance-live.sh --remote -- --rate 44100 --wander 20 --only steps --with daemon
 tests/endurance-live.sh --remote -- --only display --display-output UID
 ```
 
@@ -272,7 +274,10 @@ Binaural rendering (`dsp/tests`) needs neither audio nor an installation. Every 
 time with all libraries, libmysofa included, under AddressSanitizer and UndefinedBehaviorSanitizer (`-asan`).
 
 - `convolver_test` compares the convolver with a direct computation for fixed and random callback sizes at
-  8 to 192 kHz, and checks that it does the same work in each callback and allocates nothing.
+  8 to 192 kHz, and checks that it does the same work in each callback and allocates nothing. For random patterns of
+  channels that start, pause and end it compares the output bit by bit with that of a convolver that leaves out
+  nothing, and checks that no callback does more work than with sound on all channels, and that a channel that has died away takes none.
+  The FFTs round differently for another alignment of the memory, so the test allocates all of it with the same one.
 - `hrtf_test` and `sofa_test` give the readers of the internal format and of SOFA files valid, damaged and
   random data. A crash of the import process is a pass, one of the caller is not. `sofa_test` makes its own
   SOFA files; with file names it does the same to real ones, a longer run:

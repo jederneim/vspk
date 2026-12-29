@@ -55,6 +55,7 @@ static void test_config(void) {
     vspk_router_config_init(&config);
     CHECK(config.size == sizeof config && config.mode == VSPK_MODE_ON_DEMAND);
     CHECK(config.margin_frames == 256 && config.gain == 0.5f);
+    CHECK(config.buffer == VSPK_BUFFER_FRAMES && config.buffer_frames == 0);
     CHECK(!config.output_uid && !config.offsets_path && !config.on_event && !config.on_audio);
     CHECK(!config.context && config.hold_seconds == 10);
     CHECK(!config.bundle_ids && config.bundle_id_count == 0);
@@ -86,6 +87,12 @@ static void test_config(void) {
     CHECK(create(&config) == VSPK_OK);
     config.hold_seconds = VSPK_MAX_HOLD_SECONDS;
     CHECK(create(&config) == VSPK_OK);
+
+    config.buffer = VSPK_BUFFER_STABLE;
+    CHECK(create(&config) == VSPK_OK);
+    config.buffer = (vspk_buffer)(VSPK_BUFFER_STABLE + 1);
+    CHECK(create(&config) == VSPK_ERROR_ARGUMENT);
+    config.buffer = VSPK_BUFFER_FRAMES;
 
     const char *const apps[] = {"com.example.one", "com.example.two"};
     const char *const no_apps[] = {"com.example.one", NULL};

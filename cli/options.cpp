@@ -28,8 +28,9 @@ const char kUsage[] =
     "                       mode always, mode on-demand, mode apps BUNDLE_ID..., hold SECONDS,\n"
     "                       gain G\n"
     "  --margin FRAMES      latency margin, default 256\n"
-    "  --buffer FRAMES      IO buffer of the output, 14 to 16384, default as it is (usually 512);\n"
-    "                       twice this is part of the latency\n"
+    "  --buffer SIZE        IO buffer of the output: low-latency, standard, stable or 14 to 16384\n"
+    "                       frames, default as it is (usually 512); twice this is part of the\n"
+    "                       latency\n"
     "  --gain G             downmix gain, default 0.5\n"
     "  --stats FILE         JSON Lines: a record per second and per event (- = standard output)\n"
     "  --record FILE.wav    also write the final two channels to a file\n"
@@ -43,7 +44,8 @@ const char kUsage[] =
     "                       runs, else on demand)\n"
     "  --app BUNDLE_ID      an app for the mode apps; repeatable, and replaces the list; or none\n"
     "  --hold SECONDS       how long the output goes on after a sound\n"
-    "  --buffer FRAMES      IO buffer of the output, 14 to 16384, or 0 = as it is\n"
+    "  --buffer SIZE        IO buffer of the output: low-latency, standard (default) or stable,\n"
+    "                       5, 10 or 20 ms, or 14 to 16384 frames at every rate\n"
     "  --margin FRAMES      latency margin\n"
     "  --rendering R        binaural or downmix\n"
     "  --hrtf NAME|FILE.sofa  for binaural; a file is imported first; default = the shipped one\n"
@@ -188,9 +190,10 @@ private:
                 if (v != std::floor(v)) return fail("--margin: not a whole number");
                 run.margin = static_cast<std::uint32_t>(v);
             } else if (a == "--buffer") {
-                if (!value(14, 16384, &v)) return std::nullopt;
-                if (v != std::floor(v)) return fail("--buffer: not a whole number");
-                run.buffer = static_cast<std::uint32_t>(v);
+                if (!value(&text)) return std::nullopt;
+                const std::optional<BufferOption> buffer = parse_buffer(text);
+                if (!buffer) return fail("--buffer: not a valid value: " + text);
+                run.buffer = *buffer;
             } else if (a == "--gain") {
                 if (!value(0, 16, &v)) return std::nullopt;
                 run.gain = static_cast<float>(v);

@@ -12,14 +12,14 @@
 #   daemon-checks.sh TOOLS [--rate HZ] [--other HZ] [--output UID] [--only NAME,...]
 #
 # --rate and --output are as for router-checks.sh. --other is another rate of the output to change to;
-# without it that is left out. --only selects from: settings clients start binaural crash login missing
+# without it that is left out. --only selects from: settings clients start buffer binaural crash login missing
 # broker busy apps off.
 set -uo pipefail
 usage() { sed -n '3,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 TOOLS=$1
 shift
-rate=48000 output= other= only=settings,clients,start,binaural,crash,login,missing,broker,busy,apps,off
+rate=48000 output= other= only=settings,clients,start,buffer,binaural,crash,login,missing,broker,busy,apps,off
 while [ $# -gt 1 ]; do
     case $1 in
     --rate) rate=$2 ;;
@@ -180,6 +180,52 @@ check_start() {
     vspk set --mode on-demand --hold $HOLD --margin 300 || fail "the settings of the other checks"
 }
 daemon_answers() { vspk status && ! grep -qx "daemon=null" "$TEMP/out"; }
+
+# The steps of the buffer. tests/endurance-checks.sh plays with each of them at every rate.
+latency_of() {  # latency_of 1|2|3: what the step gives, as the daemon says
+    vspk status
+    sed -n 's/^daemon.step_latency=\[\(.*\)\]$/\1/p' "$TEMP/out" | cut -d, -f"$1"
+}
+plays_with() {  # plays_with BUFFER REPORTED_LATENCY
+    plays && shows "daemon.buffer=$1" "reported_latency=$2"
+}
+check_buffer() {
+    local low standard stable frames
+    check "the buffer's default is the step standard" status_is 'daemon.buffer="standard"'
+    begin_sound 90
+    eventually 5 plays || fail "a sound"
+    low=$(latency_of 1) standard=$(latency_of 2) stable=$(latency_of 3)
+    echo "     the steps give $low, $standard and $stable frames of latency at $rate Hz"
+    check "  it gives the latency that the state names" plays_with '"standard"' "$standard"
+    check "  and each step gives more than the one before" [ "$low" -lt "$standard" -a "$standard" -lt "$stable" ]
+    check "the step stable during a sound" exits 0 vspk set --buffer stable
+    check "  plays within 5 s, with the latency that was foretold" eventually 5 plays_with '"stable"' "$stable"
+    check "the step low-latency during a sound" exits 0 vspk set --buffer low-latency
+    check "  plays within 5 s, with the latency that was foretold" eventually 5 plays_with '"low-latency"' "$low"
+    if [ -n "$other" ]; then
+        run "$TONE" --device "$output" --set-rate "$other" || fail "set the rate"
+        check "the output changes to $other Hz: plays within 8 s" eventually 8 plays_at "$other"
+        check "  with the same step at that rate" plays_with '"low-latency"' "$(latency_of 1)"
+        run "$TONE" --device "$output" --set-rate "$rate" || fail "set the rate back"
+        check "  and back" eventually 8 plays_at "$rate"
+        check "  with the latency from before" eventually 5 plays_with '"low-latency"' "$low"
+    fi
+    stop_daemon && start_daemon || fail "restart the job"
+    check "a new start of the job: plays with the same step" eventually 5 plays_with '"low-latency"' "$low"
+    # The latency holds the buffer twice, so a number of frames can be told from it.
+    frames=$((standard - (stable - standard) + 2 * 700))
+    check "a number of frames" exits 0 vspk set --buffer 700
+    check "  plays within 5 s, with the latency of that" eventually 5 plays_with 700 "$frames"
+    stop_daemon && start_daemon || fail "restart the job"
+    check "  also after a new start of the job" eventually 5 plays_with 700 "$frames"
+    check "what is no step: exit 2" exits 2 vspk set --buffer middle
+    check "  changes nothing" plays_with 700 "$frames"
+    check "0 is the default" exits 0 vspk set --buffer 0
+    check "  plays within 5 s" eventually 5 plays_with '"standard"' "$standard"
+    sleep 3
+    check "  no frame is late or lost" clean_counters
+    end_sound
+}
 
 # What the rendering in use makes of a tone on L alone: the downmix leaves the right ear silent.
 output_levels() {
