@@ -4,6 +4,7 @@
 //
 //   app_test SOURCE_DIR
 import AppKit
+import Combine
 import SwiftUI
 import VspkControl
 
@@ -224,7 +225,7 @@ func angles() async {
     f.model.setAngle(.rear, 999)
     equal(f.model.settings.angles, Angles(front: 22, side: 90, rear: 175))
     await until { f.control.state.settings.angles == Angles(front: 22, side: 90, rear: 175) }
-    if case .angles(let sent)? = f.control.changes.last { equal(sent[.front], nil) }
+    if case .angles(let sent, _)? = f.control.changes.last { equal(sent[.front], nil) }
     await wait(0.05)
 
     // Typed, exactly
@@ -253,7 +254,7 @@ func angles() async {
     f.model.resetAngles()
     equal(f.model.settings.angles, Angles())
     await until { f.control.state.settings.angles == Angles() }
-    equal(f.control.changes.last, .angles([.front: 30, .side: 100, .rear: 145]))
+    equal(f.control.changes.last, .angles([.front: 30, .side: 100, .rear: 145], of: ""))
     await wait(0.2)
     equal(f.control.state.settings.angles, Angles())
     equal(f.control.state.settings.room, 0.25)
@@ -336,6 +337,142 @@ func hrtfs() async {
     let name = HRTFName.make(from: long, taken: [])
     equal(name.utf8.count, 126)
     check(HRTFName.make(from: long, taken: [name]).utf8.count <= 128)
+}
+
+/// Each HRTF has its own angles and room.
+@MainActor
+func hrtfValues() async {
+    let wide = Angles(front: 50, side: 110, rear: 160), narrow = Angles(front: 10, side: 70, rear: 130)
+    func fixture() async -> Fixture {
+        let f = await Fixture.connected()
+        f.control.state.settings.angles = wide
+        f.control.state.settings.room = 0.9
+        f.control.state.hrtfs = [HRTF(name: "KU100", shipped: true, room: 0.9, angles: wide),
+                                 HRTF(name: "Mine", shipped: false, room: 0.1, angles: narrow)]
+        f.control.sendState()
+        return f
+    }
+    func saved(_ f: Fixture, _ index: Int) -> Angles { f.control.state.hrtfs[index].angles }
+    /// All that is shown from now on, without repetitions.
+    func watch(_ f: Fixture, _ seen: @escaping (Settings) -> Void) -> AnyCancellable {
+        f.model.objectWillChange.sink { DispatchQueue.main.async { MainActor.assumeIsolated { seen(f.model.settings) } } }
+    }
+
+    // The new values are there at once and stay, however late the answer and the state are.
+    var f = await fixture()
+    f.control.delay = 0.1
+    f.control.holdsState = true
+    var shown: [Angles] = []
+    let watching = watch(f) { if shown.last != $0.angles { shown.append($0.angles) } }
+    f.model.choose(hrtf: "Mine")
+    equal(f.model.settings.angles, narrow)
+    equal(f.model.settings.room, 0.1)
+    f.control.sendState()  // from before
+    await wait(0.12)
+    f.control.sendState()
+    await wait(0.3)
+    equal(f.model.settings.angles, narrow)
+    equal(shown, [narrow])
+    f.model.choose(hrtf: "")
+    equal(f.model.settings.angles, wide)
+    equal(f.model.settings.room, 0.9)
+    await until { f.control.state.settings.hrtf == "" }
+    f.control.sendState()
+    await wait(0.3)
+    equal(shown, [narrow, wide])
+    watching.cancel()
+
+    // Moved just before another one is chosen: for the old one, at every speed of the daemon, also if the
+    // same is moved for the new one before the first has been sent.
+    for delay in [0, 0.03, 0.2] {
+        f = await fixture()
+        f.control.delay = delay
+        f.model.setAngle(.front, 40)
+        f.model.setRoom(0.8)
+        f.model.choose(hrtf: "Mine")
+        equal(f.model.settings.angles, narrow)
+        f.model.setAngle(.front, 20)
+        f.model.setAngle(.rear, 140)
+        equal(f.model.settings.angles, Angles(front: 20, side: 70, rear: 140))
+        equal(f.model.settings.room, 0.1)
+        await until { saved(f, 0).front == 40 && saved(f, 1).rear == 140 && f.control.state.hrtfs[0].room == 0.8 }
+        await wait(0.3)
+        equal(saved(f, 0), Angles(front: 40, side: 110, rear: 160))
+        equal(saved(f, 1), Angles(front: 20, side: 70, rear: 140))
+        equal(f.control.state.hrtfs[1].room, 0.1)
+        equal(f.model.settings, f.control.state.settings)
+        // There and back while they are under way: still shown for the one they are for.
+        f.model.setAngle(.side, 80)
+        f.model.choose(hrtf: "")
+        equal(f.model.settings.angles.side, 110)
+        f.model.choose(hrtf: "Mine")
+        equal(f.model.settings.angles.side, 80)
+        await until { saved(f, 1).side == 80 && f.control.state.settings.hrtf == "Mine" }
+        await wait(0.3)
+        equal(saved(f, 0).side, 110)
+        equal(f.model.settings, f.control.state.settings)
+        equal(f.model.messages, [:])
+    }
+    // Chosen by somebody else.
+    f = await fixture()
+    f.model.setAngle(.front, 40)
+    f.control.state.apply(.hrtf("Mine"))
+    f.control.sendState()
+    equal(f.model.settings.angles, narrow)
+    await until { saved(f, 0).front == 40 }
+    equal(saved(f, 1), narrow)
+
+    // Refused: back to the old one with its values, and what is under way for it.
+    f.control.delay = 0.02
+    f.control.refusal = Refusal(result: VSPK_ERROR_ARGUMENT, why: "the HRTF KU100 cannot be used: wrong size")
+    f.model.choose(hrtf: "")
+    await wait(0.005)
+    f.control.refusal = nil
+    f.model.setRoom(0.2, of: "Mine")
+    equal(f.model.settings.room, 0.9)
+    await until { f.model.messages[.rendering] != nil }
+    equal(f.model.settings.room, 0.2)
+    equal(f.model.settings.angles, narrow)
+    await until { f.control.state.hrtfs[1].room == 0.2 }
+
+    // If it cannot be removed, everything stays: the choice, its values, and what is under way for it.
+    f = await fixture()
+    f.control.delay = 0.1
+    f.control.deleteRefusal = Refusal(result: VSPK_ERROR_SAVE)
+    f.model.choose(hrtf: "Mine")
+    await until { f.model.state?.settings.hrtf == "Mine" }
+    f.model.setAngle(.front, 15)
+    await f.model.removeHRTF("Mine")
+    check(f.model.messages[.rendering]?.hasPrefix("“Mine” was not removed.") == true)
+    equal(f.model.settings.angles.front, 15)
+    await until { saved(f, 1).front == 15 }
+    equal(f.control.state.settings.hrtf, "Mine")
+
+    // The last movement for one that has gone by itself needs no message.
+    f = await fixture()
+    f.control.state.settings.hrtf = "lost"
+    f.control.sendState()
+    f.model.setAngle(.front, 15)
+    f.model.choose(hrtf: "Mine")
+    await until { f.control.changes.contains { $0.kind == .angles(of: "lost") } }
+    await wait(0.05)
+    equal(f.model.messages, [:])
+    equal(f.model.settings.angles, narrow)
+
+    // One that is removed takes with it what is under way for it, without a message.
+    f = await fixture()
+    f.model.choose(hrtf: "Mine")
+    f.model.setAngle(.front, 15)
+    await f.model.removeHRTF("Mine")
+    await wait(0.15)
+    equal(f.control.deleted, ["Mine"])
+    equal(f.model.settings.angles, wide)
+    equal(f.model.messages, [:])
+    check(!f.control.changes.contains { $0.kind == .angles(of: "Mine") })
+    // One that comes back has the defaults.
+    await f.model.importHRTF(from: URL(fileURLWithPath: "/x/Mine.sofa"))
+    equal(f.model.settings.angles, Angles())
+    equal(f.model.settings.room, 0.5)
 }
 
 @MainActor
@@ -481,6 +618,19 @@ func angleFields() async {
 
     f.model.resetAngles()
     await until { texts() == ["30", "100", "145"] }
+
+    // A number that is being typed when another HRTF is chosen is for the old one, although both have the
+    // same value now.
+    type("44", in: 0)
+    await wait(0.05)
+    f.model.choose(hrtf: "Mine")
+    await until { view.layoutSubtreeIfNeeded(); return f.control.state.hrtfs[0].angles.front == 44 }
+    window.makeFirstResponder(nil)
+    await wait(0.1)
+    equal(texts(), ["30", "100", "145"])
+    equal(f.control.state.hrtfs[1].angles, Angles())
+    f.model.choose(hrtf: "")
+    await until { view.layoutSubtreeIfNeeded(); return texts() == ["44", "100", "145"] }
     // Nothing of this is there for the downmix.
     f.model.choose(rendering: .downmix)
     await until { view.layoutSubtreeIfNeeded(); return fields().isEmpty }
@@ -570,8 +720,8 @@ func licenses() {
     let files = try! FileManager.default.contentsOfDirectory(
         atPath: source.appendingPathComponent("LICENSES").path)
     let all = License.all(in: source)
-    equal(all.first?.id, "LICENSE")
-    equal(Set(all.map(\.id)), Set(files + ["LICENSE"]))
+    equal(all.map(\.id).sorted(), files.sorted())
+    check(!all.contains { $0.id == "LICENSE" }, "the project's own license is not one of others")
     for license in all {
         check(License.isKnown(license.id), "\(license.id) needs a name in Licenses.swift")
         check(license.text.count > 500, license.id)
@@ -593,19 +743,34 @@ func fromC() {
         let empty = ServiceState(state)
         check(empty.settings.output == nil && empty.settings.apps.isEmpty && empty.router == nil)
         check(empty.error == nil && empty.hrtfs.isEmpty)
+        var one = vspk_hrtf(name: nil, shipped: true, room: 0.25, front_angle: 10, side_angle: 70, rear_angle: 130)
+        withUnsafePointer(to: &one) {
+            state.hrtfs = $0
+            state.hrtf_count = 1
+            equal(ServiceState(state).hrtfs, [HRTF(name: "", shipped: true, room: 0.25,
+                                                   angles: Angles(front: 10, side: 70, rear: 130))])
+        }
     }
     // There and back
     var out = Settings()
     for setting in [Setting.output("A"), .mode(.apps), .apps(["x", "ü"]), .hold(3), .rendering(.downmix),
-                    .hrtf("h"), .room(0.75), .angles([.side: 70]), .angles([.front: 10, .side: 80, .rear: 130]), .apps([]), .output(nil)] {
+                    .hrtf("h"), .room(0.75, of: ""), .angles([.side: 70], of: ""),
+                    .angles([.front: 10, .side: 80, .rear: 130], of: "h"), .apps([]), .output(nil)] {
         withC(setting) { c, which in
-            if case .angles(let angles) = setting {
-                equal(which.rawValue.nonzeroBitCount, angles.count)
+            if let owner = setting.kind.owner {
+                equal(which.rawValue & VSPK_SETTING_OF_HRTF.rawValue, VSPK_SETTING_OF_HRTF.rawValue)
+                equal(which.rawValue & VSPK_SETTING_HRTF.rawValue, 0)
+                equal(String(cString: c.pointee.hrtf), owner)
+                var count = 1
+                if case .angles(let angles, _) = setting { count = angles.count }
+                equal(which.rawValue.nonzeroBitCount, count + 1)
             } else {
                 equal(which.rawValue.nonzeroBitCount, 1)
             }
-            var expected = Settings()
-            setting.apply(to: &expected)
+            var changed = ServiceState()
+            if let owner = setting.kind.owner { changed.settings.hrtf = owner }
+            changed.apply(setting)
+            let expected = changed.settings
             out = Settings(c.pointee)
             switch setting.kind {
             case .output: equal(out.output, expected.output)
@@ -616,7 +781,7 @@ func fromC() {
             case .hrtf: equal(out.hrtf, expected.hrtf)
             case .room: equal(out.room, expected.room)
             case .angles:
-                guard case .angles(let angles) = setting else { break }
+                guard case .angles(let angles, _) = setting else { break }
                 for pair in angles.keys { equal(out.angles[pair], expected.angles[pair]) }
             }
         }
@@ -642,6 +807,7 @@ Task { @MainActor in
     await angles()
     await outputs()
     await hrtfs()
+    await hrtfValues()
     await meters()
     await keyboard()
     await angleFields()

@@ -27,6 +27,7 @@ public:
 
     // Replaces one of the same name. Empty, or the reason why not.
     std::string save(const std::string &name, const Hrtf &hrtf) const;
+    // The same; one that has gone already is no error.
     std::string remove(const std::string &name) const;
 
 private:

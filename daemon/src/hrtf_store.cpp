@@ -63,7 +63,7 @@ std::string HrtfStore::save(const std::string &name, const Hrtf &hrtf) const {
 }
 
 std::string HrtfStore::remove(const std::string &name) const {
-    if (unlink(path(name).c_str()) == 0) return "";
+    if (unlink(path(name).c_str()) == 0 || errno == ENOENT) return "";
     return std::string("the HRTF cannot be deleted: ") + std::strerror(errno);
 }
 

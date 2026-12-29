@@ -36,7 +36,8 @@ final class Demo: NSObject {
         state.settings.outputName = "USB Headphone Amplifier"
         state.router = Self.playingRouter
         state.renderingUsed = .binaural
-        state.hrtfs = [HRTF(name: "KU100", shipped: true), HRTF(name: "My ears 2026", shipped: false)]
+        state.hrtfs = [HRTF(name: "KU100", shipped: true), HRTF(name: "My ears 2026", shipped: false, room: 0.3,
+                            angles: Angles(front: 22, side: 100, rear: 150))]
         control.outputs = Self.outputs
         control.connection = .connected
         control.refusal = nil

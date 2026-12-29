@@ -127,11 +127,13 @@ func withC<Result>(_ setting: Setting,
     case .hrtf(let name):
         settings.hrtf = copy(name)
         return body(&settings, VSPK_SETTING_HRTF)
-    case .room(let amount):
+    case .room(let amount, let hrtf):
+        settings.hrtf = copy(hrtf)
         settings.room = amount
-        return body(&settings, VSPK_SETTING_ROOM)
-    case .angles(let angles):
-        var which: UInt32 = 0
+        return body(&settings, vspk_setting(VSPK_SETTING_OF_HRTF.rawValue | VSPK_SETTING_ROOM.rawValue))
+    case .angles(let angles, let hrtf):
+        settings.hrtf = copy(hrtf)
+        var which = VSPK_SETTING_OF_HRTF.rawValue
         if let front = angles[.front] {
             settings.front_angle = front
             which |= VSPK_SETTING_FRONT_ANGLE.rawValue
@@ -195,7 +197,8 @@ extension ServiceState {
         renderingUsed = Rendering(rawValue: c.rendering_used.rawValue) ?? .downmix
         error = text(c.error)
         hrtfs = UnsafeBufferPointer(start: c.hrtfs, count: c.hrtf_count).map {
-            HRTF(name: text($0.name) ?? "", shipped: $0.shipped)
+            HRTF(name: text($0.name) ?? "", shipped: $0.shipped, room: $0.room,
+                 angles: Angles(front: $0.front_angle, side: $0.side_angle, rear: $0.rear_angle))
         }
     }
 }

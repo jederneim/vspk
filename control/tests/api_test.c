@@ -42,6 +42,13 @@ int main(void) {
     CHECK(vspk_control_set(control, &settings, VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE, why,
                            sizeof why) == VSPK_ERROR_ARGUMENT);
     CHECK(strstr(why, "side-angle"));
+    settings.hrtf = "Mine";
+    CHECK(vspk_control_set(control, &settings, VSPK_SETTING_HRTF | VSPK_SETTING_OF_HRTF, why, sizeof why) ==
+          VSPK_ERROR_ARGUMENT);
+    settings.hrtf = "a/b";
+    CHECK(vspk_control_set(control, &settings, VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_OF_HRTF, why,
+                           sizeof why) == VSPK_ERROR_ARGUMENT);
+    CHECK(strstr(why, "of-hrtf"));
     // From before there were angles
     settings.size = offsetof(vspk_settings, front_angle);
     CHECK(vspk_control_set(control, &settings, VSPK_SETTING_FRONT_ANGLE, why, sizeof why) ==

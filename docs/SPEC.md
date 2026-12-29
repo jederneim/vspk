@@ -601,6 +601,12 @@ Everything that is a matter of taste is a number with a name, a range and a defa
 `dsp/src/render_settings.h`. The defaults of the LFE, the level and the room were chosen by listening (F-114, F-117,
 F-118).
 
+**What belongs to an HRTF.** The angles of the speakers and the amount of room, both below, are tuned by ear for one
+head and do not suit another. So each HRTF has its own, the shipped one too, and choosing another one brings back
+what was set for it. One that is used for the first time starts with the defaults. The values go when the HRTF is deleted
+and stay when it is imported again under the same name. Everything else is common to all: output, mode, buffer,
+margin, and the choice between binaural and downmix.
+
 **Angles of the speakers.** The user can set three angles, each for the left and the right speaker of a
 pair alike. The center stays at 0°, and the elevation too. The ranges do not overlap, so the order of the speakers stays.
 
@@ -641,12 +647,13 @@ other candidate (F-114, R-13).
   allocated; all values finite, no sample beyond ±1e6, and not silent. An HRTF that does not pass is refused
   with a message, and the router goes on with the one it has.
 - If the chosen HRTF is missing or damaged at the start, or gives no result at a rate, the shipped one is used,
-  and if that fails too, the downmix. The daemon reports either as an error; there is always sound. The setting
-  keeps the name.
+  and if that fails too, the downmix. The shipped one is then rendered with its own angles and room, not with
+  those of the one it stands in for. The daemon reports either as an error; there is always sound. The setting
+  keeps the name and the values.
 - An import replaces an HRTF of the same name, and at once if it is the chosen one, but does not choose it.
   Names that differ only in case are refused, since the file system takes them for the same, and so is the name
   of the shipped one. There can be 200.
-- If the chosen HRTF is deleted, the shipped one is chosen.
+- If the chosen HRTF is deleted, the shipped one is chosen. If a deletion fails, everything stays as it was.
 
 ## 6. Broker
 
@@ -691,7 +698,8 @@ vspk render --hrtf FILE [options] IN.wav OUT.wav   render a file offline (7.1)
 `set` takes `--device UID` or `--device none`, `--mode`, `--app`, `--hold`, `--buffer`, `--margin`,
 `--rendering binaural|downmix`, `--hrtf`, `--room`, and `--angles FRONT,SIDE,REAR` or `--angles default`,
 with the meanings below and in 5.9. What is not named
-stays as it is, and either all of it is changed or nothing. Every `--app` belongs to the new list, which
+stays as it is, and either all of it is changed or nothing. `--room` and `--angles` are for the HRTF that `--hrtf` names
+in the same command, else for the chosen one; `--hrtf` without them brings back the HRTF's own. Every `--app` belongs to the new list, which
 replaces the old one; `--app none` empties it. `--buffer 0` leaves the buffer as the output has it.
 `--hrtf FILE.sofa` imports the file first, under its name without the suffix, and `--hrtf default` is the
 shipped one. If the settings are accepted but the router has a problem, `set` succeeds and prints a warning.
@@ -863,8 +871,12 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `Margin` | 0 to 16384 frames; 256 |
   | `Rendering` | `binaural`, `downmix`; `binaural` |
   | `HRTF` | a name, or empty = the shipped one; empty |
-  | `Room` | 0 to 1; 0.5 |
-  | `FrontAngle`, `SideAngle`, `RearAngle` | degrees, ranges and defaults in 5.9 |
+  | `Room` | of the chosen HRTF: 0 to 1; 0.5 |
+  | `FrontAngle`, `SideAngle`, `RearAngle` | of the chosen HRTF: degrees, ranges and defaults in 5.9 |
+  | `HRTFSettings` | a dictionary with the last four keys for each of the other HRTFs, by name, the shipped one as `KU100`; none |
+
+  In a file from before there was `HRTFSettings` the values belong to the HRTF that is chosen in it. An entry whose name
+  is not one for an HRTF is ignored, and one that is no dictionary counts as missing. Unknown keys in an entry stay with it, and go when the HRTF is deleted.
 
 - A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
   the output cannot be used, or if it cannot be saved, everything stays as it was and the client gets the
@@ -887,13 +899,13 @@ the app and the CLI use its C API.
 
 | Request | Reply |
 |---|---|
-| state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs |
+| state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs, each with its angles and room |
 | outputs | what `vspk_list_outputs` gives |
 | set | done, or an error and its reason; all of the changes or none |
 | import HRTF, delete HRTF (5.9) | done, or an error and its reason |
 | subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
 
-A request carries the protocol's version (1) and its name; a reply has a result, the values of `vspk_result`, and
+A request carries the protocol's version (2) and its name; a reply has a result, the values of `vspk_result`, and
 for an error a text in English.
 
 - **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an
@@ -901,6 +913,10 @@ for an error a text in English.
   daemon when the file is in a protected folder.
 - Every message is checked like foreign data on both sides: types, ranges, sizes, UTF-8. A client with another
   protocol version is told so.
+- Angles and room in a `set` are for the HRTF that is chosen in the same request, else for the chosen one. They can
+  name the HRTF that they are meant for (`VSPK_SETTING_OF_HRTF`) and then never go to another, whatever has been
+  chosen meanwhile; that alone does not choose it. Both in one request are refused, and so is an HRTF that is
+  not there, unless it is the chosen one.
 - The state can be asked for at any time, also while the audio system does not answer: what may take long
   happens on queues of its own. A client may have 8 requests open, and 64 clients may be connected.
 - Any program of the same user may connect; a mach service of a LaunchAgent is only reachable in that user's
@@ -928,6 +944,9 @@ affect the sound.
   If the router plays something else than was chosen, the app says so. An imported HRTF gets the name of its file,
   with a number if there is one of that name, and is chosen at once. Removing one asks first; if it was in use, the
   shipped one takes its place.
+- Room and angles belong to the HRTF (5.9), and the app shows those of another one as soon as it is chosen, also if the
+  daemon takes its time. Every change of them names the HRTF whose values were shown when it was made. So a slider that
+  has just been moved, or a number that is still being typed, counts for that one, whatever is chosen meanwhile.
 - **Angles**, in the same tab and only for binaural: front, side and rear, each with a slider in whole degrees and a field
   for the number, also with decimals, and one button that sets the three back to their defaults, and nothing else. It is
   off while they have them. The reset is one change, and so are changes of several pairs that are under way together.
@@ -936,16 +955,16 @@ affect the sound.
   rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for
   only while the window can be seen.
 - Changes take effect at once; there is no Apply button. A refused change jumps back and says why, next to the setting.
-  One change is sent at a time, and of several for one setting only the last, so that a slider does not leave a queue
-  behind. A change stays visible until the daemon's state has it.
+  One change is sent at a time, and of several for one setting (of one HRTF) only the last, so that a slider does
+  not leave a queue behind. A change stays visible until the daemon's state has it.
 - If the daemon does not answer for 2 s, the app says so and what to do, and connects by itself when the daemon is back.
   A shorter pause, as after a crash, is not shown.
 - The daemon's and the router's messages are translated into words that need no knowledge of routers and brokers. What
   the app does not know is shown as it is.
-- **Open source licenses**, in a window of its own, opened from the app menu: the project's `LICENSE` and
-  every file in `LICENSES/`, among them `NullAudio.txt`, libmysofa and the HRTF data, each complete and with
-  the name of the part it applies to. They are read from the app's bundle, so the window works without the
-  daemon. A test compares the bundle with `LICENSES/`.
+- **Open source licenses**, in a window of its own, opened from the app menu: every file in `LICENSES/`, that is
+  `NullAudio.txt`, libmysofa and the HRTF data, each complete and with the name of the part it applies to. The
+  project's own `LICENSE` is in the bundle, but not in this list. The texts are read from the bundle, so the window
+  works without the daemon. A test compares the bundle with `LICENSES/`.
 - **Icon**: that of the driver, from `design/icons/`: compiled from `VirtualSpeakers.icon` for macOS 26 and
   later, `VirtualSpeakers.icns` before.
 - Usable with the keyboard and VoiceOver; every control has a label.

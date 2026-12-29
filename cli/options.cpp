@@ -47,7 +47,7 @@ const char kUsage[] =
     "  --margin FRAMES      latency margin\n"
     "  --rendering R        binaural or downmix\n"
     "  --hrtf NAME|FILE.sofa  for binaural; a file is imported first; default = the shipped one\n"
-    "  --room AMOUNT        0 to 1, for binaural\n"
+    "  --room AMOUNT        0 to 1, for binaural; every HRTF has its own, and its own angles\n"
     "  --angles F,S,R       of the front (5 to 60), side (60 to 120) and rear speakers (120 to\n"
     "                       175 degrees), for binaural; default = 30,100,145\n"
     "Exit codes: 0 success, 1 runtime error, 2 usage, 3 refused by the broker, 4 another router is\n"

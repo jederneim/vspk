@@ -53,6 +53,7 @@ typedef struct {
     vspk_rendering rendering;
     const char *hrtf;              // a name from vspk_control_state; "" = the one that is shipped, also if it
                                    // was set by its name
+                                   // What follows belongs to the HRTF and changes with it (SPEC 5.9).
     double room;                   // amount, 0 to 1
     double front_angle;            // of L and R, VSPK_FRONT_ANGLE_MIN to _MAX, and so on
     double side_angle;             // of Ls and Rs
@@ -62,6 +63,11 @@ typedef struct {
 typedef struct {
     const char *name;
     bool shipped;                  // cannot be deleted
+    // What vspk_settings has when this one is chosen.
+    double room;
+    double front_angle;
+    double side_angle;
+    double rear_angle;
 } vspk_hrtf;
 
 typedef struct {
@@ -126,23 +132,27 @@ typedef enum {
     VSPK_SETTING_ROOM = 1 << 8,
     VSPK_SETTING_FRONT_ANGLE = 1 << 9,
     VSPK_SETTING_SIDE_ANGLE = 1 << 10,
-    VSPK_SETTING_REAR_ANGLE = 1 << 11
+    VSPK_SETTING_REAR_ANGLE = 1 << 11,
+    // No setting: `hrtf` says which HRTF the room and the angles are meant for, and is not chosen. For a client
+    // that cannot know whether another one has been chosen meanwhile. Not together with VSPK_SETTING_HRTF.
+    VSPK_SETTING_OF_HRTF = 1 << 12
 } vspk_setting;
 
 // The functions below write why they fail to `why`, as text for people. It may be null.
 
-// Changes the settings that `which` names, all or none of them, and leaves the others alone. They take
+// Changes the settings that `which` names, all or none of them, and leaves the others alone. The room and the
+// angles are for the HRTF that is chosen then; another HRTF alone brings its own. They take
 // effect at once and are saved. Another buffer or margin interrupts the sound, and so does another
 // output.
 vspk_result vspk_control_set(vspk_control *control, const vspk_settings *settings, uint32_t which,
                              char *why, size_t why_size);
 
 // Imports a SOFA file under a name, for vspk_settings.hrtf, and replaces an HRTF that has it already.
-// Does not choose it. The caller opens the file, for reading, and closes it. Takes about a second, at
-// most 10.
+// Does not choose it. The room and the angles of the replaced one stay. The caller opens the file, for
+// reading, and closes it. Takes about a second, at most 10.
 vspk_result vspk_control_import_hrtf(vspk_control *control, const char *name, int file, char *why,
                                      size_t why_size);
-// If it is the chosen one, the shipped one is used from now on.
+// Its room and angles go with it. If it is the chosen one, the shipped one is used from now on.
 vspk_result vspk_control_delete_hrtf(vspk_control *control, const char *name, char *why,
                                      size_t why_size);
 

@@ -50,8 +50,8 @@ bool needs_new_router(const Settings &from, const Settings &to) {
 bool same_rendering(const Settings &a, const Settings &b) {
     return a.rendering == b.rendering &&
            (a.rendering == VSPK_RENDERING_DOWNMIX ||
-            (a.hrtf == b.hrtf && a.room == b.room && a.front_angle == b.front_angle &&
-             a.side_angle == b.side_angle && a.rear_angle == b.rear_angle));
+            // The shipped one may have to stand in for the chosen one, now or at another rate.
+            (a.hrtf == b.hrtf && a.values == b.values && a.values_of("") == b.values_of("")));
 }
 
 // Without links; empty if it is not known.
@@ -178,8 +178,10 @@ State Daemon::state() {
         const std::lock_guard guard(lock_);
         s.settings = settings_;
         s.rendering_used = rendering_used_;
-        s.hrtfs.push_back({kShippedHrtf, true});
-        for (const std::string &name : hrtfs_) s.hrtfs.push_back({name, false});
+        s.settings.others.clear();
+        s.hrtfs.push_back({kShippedHrtf, true, settings_.values_of("")});
+        for (const std::string &name : hrtfs_)
+            s.hrtfs.push_back({name, false, settings_.values_of(name)});
         if (!error_.empty()) {
             s.error = error_;
             s.error_time = error_time_;
@@ -289,14 +291,21 @@ vspk_result Daemon::keep_hrtf(const std::string &name, const Hrtf &hrtf, std::st
 vspk_result Daemon::drop_hrtf(const std::string &name, std::string *why) {
     if (name == kShippedHrtf) return *why = "the default HRTF stays", VSPK_ERROR_ARGUMENT;
     if (!has_hrtf(name)) return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
-    if (settings_.hrtf == name) {
-        Changes changes;
-        changes.hrtf = "";
-        const vspk_result result = change(changes, why);
+    const Settings old = settings_;
+    Settings next = old;
+    if (next.hrtf == name) next.choose_hrtf("");
+    next.others.erase(name);
+    // First the settings, since they can be taken back.
+    if (!(next == old)) {
+        const vspk_result result = take(std::move(next), why);
         if (result != VSPK_OK) return result;
     }
     *why = store_.remove(name);
-    if (!why->empty()) return VSPK_ERROR_SAVE;
+    if (!why->empty()) {
+        std::string ignored;
+        if (!(settings_ == old)) (void)take(old, &ignored);
+        return VSPK_ERROR_SAVE;
+    }
     list_hrtfs();
     system_.log(false, "deleted the HRTF " + name);
     changed_(kStatePart);
@@ -327,12 +336,15 @@ void Daemon::render(vspk_router *router, const Settings &settings) {
 // ---- Settings
 
 vspk_result Daemon::change(const Changes &changes, std::string *why) {
-    if (closing_) return *why = "the daemon ends", VSPK_ERROR_NO_DAEMON;
-    const Settings old = settings_;  // only this queue changes them
-    Settings next = old;
-    changes.apply(&next);
-    if (next.hrtf == kShippedHrtf) next.hrtf.clear();
-    if (!next.hrtf.empty() && next.hrtf != old.hrtf) {
+    Changes wanted = changes;
+    if (wanted.hrtf == kShippedHrtf) wanted.hrtf = "";
+    if (wanted.of_hrtf == kShippedHrtf) wanted.of_hrtf = "";
+    Settings next = settings_;  // only this queue changes them
+    // The chosen one may be missing.
+    if (const auto &of = wanted.of_hrtf; of && !of->empty() && *of != next.hrtf && !has_hrtf(*of))
+        return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
+    wanted.apply(&next);
+    if (!next.hrtf.empty() && next.hrtf != settings_.hrtf) {
         if (!has_hrtf(next.hrtf)) return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
         std::string damage;
         if (!read_hrtf_file(store_.path(next.hrtf), &damage)) {
@@ -340,6 +352,13 @@ vspk_result Daemon::change(const Changes &changes, std::string *why) {
             return VSPK_ERROR_ARGUMENT;
         }
     }
+    return take(std::move(next), why);
+}
+
+// Uses and saves them, or leaves everything as it was.
+vspk_result Daemon::take(Settings next, std::string *why) {
+    if (closing_) return *why = "the daemon ends", VSPK_ERROR_NO_DAEMON;
+    const Settings old = settings_;
     if (next.output.empty()) {
         next.output_name.clear();
     } else if (next.output != old.output) {

@@ -196,14 +196,18 @@ angles_are() {  # angles_are FRONT,SIDE,REAR
     renders_binaural && shows "daemon.angles=[$(sed 's/,/.000,/g; s/$/.000/' <<< "$1")]"
 }
 
+belongs_to() {  # belongs_to HRTF FRONT,SIDE,REAR ROOM
+    renders binaural "$1" && angles_are "$2" && shows "daemon.room=$3"
+}
+
 check_binaural() {
-    local name="$BASE test" before after
+    local name="$BASE test" before after round kept=1
     local file=$USER_FILES/hrtf/$name.vhrtf
     [ ! -e "$file" ] || rm "$file"  # of a test that was killed
     : > "$TEMP/empty.sofa"
     cp "$TOOLS/example.sofa" "$TEMP/$name.sofa"
     vspk set --rendering binaural --hrtf default || fail "binaural rendering"
-    start sound "$TONE" --seconds 60 --channels 2 --only 1 --gain 0.02
+    start sound "$TONE" --seconds 90 --channels 2 --only 1 --gain 0.02
     sound=$last
     check "a sound on L alone, binaural" eventually 5 plays
     check "  with the shipped HRTF" renders binaural default
@@ -237,6 +241,22 @@ check_binaural() {
     check "a SOFA file is imported and chosen" exits 0 vspk set --hrtf "$TEMP/$name.sofa"
     check "  it is in use" eventually 5 renders binaural "$name"
     check "  in both ears" both_ears
+    check "  with the default angles and room, not with those of the shipped one" \
+        belongs_to "$name" 30,100,145 0.500
+    check "angles and room for it" exits 0 vspk set --angles 40,110,170 --room 1
+    check "the shipped HRTF again" exits 0 vspk set --hrtf default
+    check "  brings back its own" eventually 5 belongs_to default 5,60,175 0.000
+    check "  in both ears" both_ears
+    for round in {1..5}; do
+        vspk set --hrtf "$name" && eventually 5 belongs_to "$name" 40,110,170 1.000 || kept=0
+        sleep 0.5
+        vspk set --hrtf default && eventually 5 belongs_to default 5,60,175 0.000 || kept=0
+        sleep 0.5
+    done
+    check "to and fro $round times, each time with its own" [ $kept = 1 ]
+    check "an HRTF together with new angles" exits 0 vspk set --hrtf "$name" --angles 35,105,165
+    check "  they are for that one, and its room stays" eventually 5 belongs_to "$name" 35,105,165 1.000
+    check "  in both ears" both_ears
     check "none of this loses a frame" clean_counters
     end_sound
     stop_daemon || fail "the job ends"
@@ -246,19 +266,26 @@ check_binaural() {
     check "the file is damaged at a start: plays within 5 s" eventually 5 plays
     check "  with the shipped HRTF" status_is "daemon.rendering_used=\"binaural\""
     check "  and says so" grep -q "^daemon.error=.*the HRTF $name cannot be used" "$TEMP/out"
+    check "  the setting and its angles stay" \
+        shows "daemon.hrtf=\"$name\"" "daemon.angles=[35.000,105.000,165.000]" "daemon.room=1.000"
     end_sound
-    vspk set --hrtf default --room 0.5 || fail "choose the shipped HRTF"
+    vspk set --hrtf default || fail "choose the shipped HRTF"
     check "the damaged one cannot be chosen" exits 1 vspk set --hrtf "$name"
-    check "the angles are as before the new start" angles_are 5,60,175
+    check "the angles and the room are as before the new start" belongs_to default 5,60,175 0.000
     vspk set --angles default --room 0.25 || fail "reset the angles"
     check "  and after a reset the defaults" angles_are 30,100,145
     check "  which changes nothing else" status_is "daemon.room=0.250"
     vspk set --room 0.5 || fail "the room of the other checks"
     check "it is imported again" exits 0 vspk set --hrtf "$TEMP/$name.sofa"
-    check "  and in use" eventually 5 renders binaural "$name"
+    check "  and in use, with its angles and room from before" \
+        eventually 5 belongs_to "$name" 35,105,165 1.000
     check "deleted while it is chosen" exits 0 run "$TOOLS/vspk-watch" --delete "$name"
     check "  the shipped HRTF is in use" eventually 5 renders binaural default
     check "  the file is gone" [ ! -e "$file" ]
+    check "imported once more after that: the defaults" exits 0 vspk set --hrtf "$TEMP/$name.sofa"
+    check "  are in use" eventually 5 belongs_to "$name" 30,100,145 0.500
+    run "$TOOLS/vspk-watch" --delete "$name" || fail "delete the HRTF"
+    eventually 5 renders binaural default || fail "the shipped HRTF"
     check "the shipped one cannot be deleted" exits 1 run "$TOOLS/vspk-watch" --delete KU100
     if [ -n "$other" ]; then
         begin_sound 25

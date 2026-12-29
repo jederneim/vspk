@@ -3,7 +3,10 @@
 
 #include <cstdio>
 #include <iterator>
+#include <map>
 #include <optional>
+
+#include "hrtf_store.h"
 
 namespace vspk {
 namespace {
@@ -51,6 +54,90 @@ void put(CFMutableDictionaryRef d, CFStringRef key, double number) {
     CFDictionarySetValue(d, key, value.get());
 }
 
+// ---- What belongs to an HRTF: for the chosen one at the top of the file, for the others in kOthers by name
+
+const CFStringRef kOthers = CFSTR("HRTFSettings");
+
+HrtfValues values_at(CFDictionaryRef d) {
+    HrtfValues v;
+    if (const auto room = real_at(d, CFSTR("Room")); room && valid_room(*room)) v.room = *room;
+    if (const auto front = real_at(d, CFSTR("FrontAngle")); front && valid_front_angle(*front))
+        v.front_angle = *front;
+    if (const auto side = real_at(d, CFSTR("SideAngle")); side && valid_side_angle(*side))
+        v.side_angle = *side;
+    if (const auto rear = real_at(d, CFSTR("RearAngle")); rear && valid_rear_angle(*rear))
+        v.rear_angle = *rear;
+    return v;
+}
+void put(CFMutableDictionaryRef d, const HrtfValues &v) {
+    put(d, CFSTR("Room"), v.room);
+    put(d, CFSTR("FrontAngle"), v.front_angle);
+    put(d, CFSTR("SideAngle"), v.side_angle);
+    put(d, CFSTR("RearAngle"), v.rear_angle);
+}
+
+// Calls take(key, value) for each entry.
+template <typename Take>
+void for_each(CFDictionaryRef d, Take take) {
+    CFDictionaryApplyFunction(
+        d,
+        [](const void *key, const void *value, void *context) {
+            // A property list has no other keys.
+            (*static_cast<Take *>(context))(static_cast<CFStringRef>(key), static_cast<CFTypeRef>(value));
+        },
+        &take);
+}
+
+// In the file the shipped one has its real name. Nothing if it is no name of an HRTF.
+std::optional<std::string> hrtf_from_file(CFStringRef key) {
+    std::string name = to_string(key);
+    if (name.empty() || !valid_hrtf(name)) return std::nullopt;
+    if (name == kShippedHrtf) name.clear();
+    return name;
+}
+
+std::map<std::string, HrtfValues> others_at(CFDictionaryRef d, const std::string &chosen) {
+    std::map<std::string, HrtfValues> others;
+    if (const auto all = entry<CFDictionaryRef>(d, kOthers, CFDictionaryGetTypeID()))
+        for_each(all, [&](CFStringRef key, CFTypeRef value) {
+            const std::optional<std::string> name = hrtf_from_file(key);
+            if (name && *name != chosen && CFGetTypeID(value) == CFDictionaryGetTypeID())
+                others[*name] = values_at(static_cast<CFDictionaryRef>(value));
+        });
+    return others;
+}
+void put_others(CFMutableDictionaryRef d, const Settings &s) {
+    const auto old = entry<CFDictionaryRef>(d, kOthers, CFDictionaryGetTypeID());
+    const CfRef<CFMutableDictionaryRef> all = new_dictionary(old);
+    if (old)
+        for_each(old, [&](CFStringRef key, CFTypeRef value) {
+            const std::optional<std::string> name = hrtf_from_file(key);
+            if (!name || s.others.count(*name)) return;
+            CFDictionaryRemoveValue(all.get(), key);
+            // The values of the chosen one are elsewhere, but not what this version does not know.
+            if (*name != s.hrtf || CFGetTypeID(value) != CFDictionaryGetTypeID()) return;
+            const CfRef<CFMutableDictionaryRef> rest = new_dictionary(static_cast<CFDictionaryRef>(value));
+            for (CFStringRef known : {CFSTR("Room"), CFSTR("FrontAngle"), CFSTR("SideAngle"), CFSTR("RearAngle")})
+                CFDictionaryRemoveValue(rest.get(), known);
+            if (CFDictionaryGetCount(rest.get()) > 0) CFDictionarySetValue(all.get(), key, rest.get());
+        });
+    for (const auto &[name, values] : s.others) {
+        const CfRef<CFStringRef> key = to_cf(name.empty() ? kShippedHrtf : name);
+        if (!key) continue;
+        const CfRef<CFMutableDictionaryRef> item =
+            new_dictionary(entry<CFDictionaryRef>(all.get(), key.get(), CFDictionaryGetTypeID()));
+        put(item.get(), values);
+        CFDictionarySetValue(all.get(), key.get(), item.get());
+    }
+    if (CFDictionaryGetCount(all.get()) > 0) CFDictionarySetValue(d, kOthers, all.get());
+    else CFDictionaryRemoveValue(d, kOthers);
+}
+
+void replace(CFMutableDictionaryRef to, CFDictionaryRef from) {
+    CFDictionaryRemoveAllValues(to);
+    for_each(from, [to](CFStringRef key, CFTypeRef value) { CFDictionarySetValue(to, key, value); });
+}
+
 }  // namespace
 
 Settings SettingsFile::load(std::string *problem) {
@@ -68,12 +155,7 @@ Settings SettingsFile::load(std::string *problem) {
     }
     if (!file) return s;
     CFDictionaryRef const d = file.get();
-    CFDictionaryApplyFunction(
-        d,
-        [](const void *key, const void *value, void *to) {
-            CFDictionarySetValue(static_cast<CFMutableDictionaryRef>(to), key, value);
-        },
-        loaded_.get());
+    replace(loaded_.get(), d);
 
     if (const auto uid = text_at(d, CFSTR("Output")); uid && valid_output(*uid)) s.output = *uid;
     if (const auto name = text_at(d, CFSTR("OutputName")); name && name->size() <= kMaxText)
@@ -95,19 +177,16 @@ Settings SettingsFile::load(std::string *problem) {
     if (const auto margin = integer_at(d, CFSTR("Margin")); margin && valid_margin(*margin))
         s.margin = static_cast<std::uint32_t>(*margin);
     name_at(d, CFSTR("Rendering"), kRenderings, &s.rendering);
-    if (const auto name = text_at(d, CFSTR("HRTF")); name && valid_hrtf(*name)) s.hrtf = *name;
-    if (const auto room = real_at(d, CFSTR("Room")); room && valid_room(*room)) s.room = *room;
-    if (const auto front = real_at(d, CFSTR("FrontAngle")); front && valid_front_angle(*front))
-        s.front_angle = *front;
-    if (const auto side = real_at(d, CFSTR("SideAngle")); side && valid_side_angle(*side))
-        s.side_angle = *side;
-    if (const auto rear = real_at(d, CFSTR("RearAngle")); rear && valid_rear_angle(*rear))
-        s.rear_angle = *rear;
+    if (const auto name = text_at(d, CFSTR("HRTF")); name && valid_hrtf(*name))
+        s.hrtf = *name == kShippedHrtf ? "" : *name;
+    s.values = values_at(d);
+    s.others = others_at(d, s.hrtf);
     return s;
 }
 
 bool SettingsFile::save(const Settings &s) {
-    CFMutableDictionaryRef const d = loaded_.get();
+    const CfRef<CFMutableDictionaryRef> next = new_dictionary(loaded_.get());
+    CFMutableDictionaryRef const d = next.get();
     put(d, CFSTR("Version"), kFileVersion);
     if (s.output.empty()) {
         CFDictionaryRemoveValue(d, CFSTR("Output"));
@@ -126,11 +205,11 @@ bool SettingsFile::save(const Settings &s) {
     put(d, CFSTR("Margin"), std::int64_t{s.margin});
     put(d, CFSTR("Rendering"), std::string(kRenderings[s.rendering]));
     put(d, CFSTR("HRTF"), s.hrtf);
-    put(d, CFSTR("Room"), s.room);
-    put(d, CFSTR("FrontAngle"), s.front_angle);
-    put(d, CFSTR("SideAngle"), s.side_angle);
-    put(d, CFSTR("RearAngle"), s.rear_angle);
-    return write_plist(path_, d);
+    put(d, s.values);
+    put_others(d, s);
+    if (!write_plist(path_, d)) return false;
+    replace(loaded_.get(), d);
+    return true;
 }
 
 }  // namespace vspk

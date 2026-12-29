@@ -1131,6 +1131,36 @@ rendering (calculated for 512 frames at 44.1 kHz and 2048 at 88.2 kHz, otherwise
   steps would be long in time (512 frames are 64 ms at 8 kHz), and a device that offers only such rates should get smaller ones; not measured.
 - Leaving out silent channels does more for the reserve than a larger buffer, and costs no latency. M13 should do both.
 
+## Settings for each HRTF
+
+**F-150 Angles and room change with the HRTF** (VM, 2026-12-29, virtual sound device at 48 and 96 kHz).
+
+- `tests/daemon-live.sh`, all of it in one run: 133 checks passed. The HRTF went to and fro 5 times during a sound, each time with its own angles
+  and room, without a late or lost frame. After a new start of the daemon the values were as before.
+- With the chosen file damaged at the start, the shipped HRTF stood in and the setting with its angles stayed.
+- An HRTF imported again kept its values. Deleted and then imported, it had the defaults.
+- The daemon took 9.8 % of a processor with binaural rendering and 0.4 % with plain stereo, with a tone on one channel.
+
+**F-151 A change that is under way in the app stays with its HRTF** (VM, 2026-12-29, the app with the real daemon, `settings.plist` read every 5 ms).
+
+- 44° typed for the front speakers and not entered, then another HRTF chosen: the file had the new HRTF first and, 0.1 s later, the 44° for the
+  old one. The new one kept its own.
+- The same with a slider: its value came 2.6 s after the new HRTF and went to the old one. The app was built for this with a wait of 3 s
+  instead of 0.15 s for the slider to rest, since the tool that operated it needs longer than 0.15 s from the slider to the list. In the app as
+  it is, the slider's value was therefore saved before the HRTF changed, for the old one too.
+
+**F-152 Angles and room change with the HRTF on the Mac as well** (2026-12-29, USB DAC at 44.1 and 48 kHz). The same run as in F-150: 133 checks
+passed, without a late or lost frame when the HRTF went to and fro during a sound. The daemon took 4.6 % of a processor with binaural rendering and
+0.6 % with plain stereo.
+
+**F-153 The app on macOS 12 keeps the values apart as well** (Mac, 2026-12-29, the app with the real daemon, operated through Screen Sharing).
+
+- Each of three HRTFs showed its own angles and room as soon as it was chosen.
+- 47° typed for the front speakers and not entered, then another HRTF chosen: saved 45 ms after the new HRTF, for the old one. A slider moved
+  just before was saved 1.5 s before the HRTF changed, for the old one too, so its wait of 0.15 s was over by then (F-151).
+- The chosen HRTF removed: the shipped one came back with its own values, in one change of the file. Imported again, it had the defaults.
+- The window with the licenses lists libmysofa, NullAudio and SADIE II only.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
