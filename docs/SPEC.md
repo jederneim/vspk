@@ -1,6 +1,6 @@
 # Specification
 
-Status: Phases 1 and 2 are implemented and accepted ([ROADMAP](ROADMAP.md)); how the targets were met is in F-129.
+Status: Phases 1 to 3 are implemented and accepted ([ROADMAP](ROADMAP.md)); how the targets were met is in F-181 and F-182.
 F- and R-numbers refer to [FINDINGS.md](FINDINGS.md).
 
 ## 1. Purpose and scope
