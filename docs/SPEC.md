@@ -955,8 +955,8 @@ affect the sound.
   rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for
   only while the window can be seen.
 - Changes take effect at once; there is no Apply button. A refused change jumps back and says why, next to the setting.
-  One change is sent at a time, and of several for one setting (of one HRTF) only the last, so that a slider does not leave a queue
-  behind. A change stays visible until the daemon's state has it.
+  One change is sent at a time, and of several for one setting (of one HRTF) only the last, so that a slider does
+  not leave a queue behind. A change stays visible until the daemon's state has it.
 - If the daemon does not answer for 2 s, the app says so and what to do, and connects by itself when the daemon is back.
   A shorter pause, as after a crash, is not shown.
 - The daemon's and the router's messages are translated into words that need no knowledge of routers and brokers. What
