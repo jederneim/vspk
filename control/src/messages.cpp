@@ -138,6 +138,21 @@ bool visit(vspk_status &s, Visitor each) {
            each("recording-lost", s.recording_lost_frames) && each("ahead", s.least_ahead_frames);
 }
 
+// ---- What belongs to an HRTF, in a dictionary with other things
+
+void set_values(xpc_object_t to, const HrtfValues &v) {
+    xpc_dictionary_set_double(to, "room", v.room);
+    xpc_dictionary_set_double(to, "front-angle", v.front_angle);
+    xpc_dictionary_set_double(to, "side-angle", v.side_angle);
+    xpc_dictionary_set_double(to, "rear-angle", v.rear_angle);
+}
+bool read_values(xpc_object_t from, HrtfValues *v) {
+    return read(at(from, "room"), &v->room) && valid_room(v->room) &&
+           read(at(from, "front-angle"), &v->front_angle) && valid_front_angle(v->front_angle) &&
+           read(at(from, "side-angle"), &v->side_angle) && valid_side_angle(v->side_angle) &&
+           read(at(from, "rear-angle"), &v->rear_angle) && valid_rear_angle(v->rear_angle);
+}
+
 XpcRef encode(const Settings &s) {
     const XpcRef to = new_dictionary();
     xpc_dictionary_set_string(to.get(), "output", s.output.c_str());
@@ -149,10 +164,7 @@ XpcRef encode(const Settings &s) {
     xpc_dictionary_set_int64(to.get(), "margin", s.margin);
     xpc_dictionary_set_int64(to.get(), "rendering", s.rendering);
     xpc_dictionary_set_string(to.get(), "hrtf", s.hrtf.c_str());
-    xpc_dictionary_set_double(to.get(), "room", s.values.room);
-    xpc_dictionary_set_double(to.get(), "front-angle", s.values.front_angle);
-    xpc_dictionary_set_double(to.get(), "side-angle", s.values.side_angle);
-    xpc_dictionary_set_double(to.get(), "rear-angle", s.values.rear_angle);
+    set_values(to.get(), s.values);
     return to;
 }
 
@@ -225,6 +237,10 @@ HrtfValues Settings::values_of(const std::string &name) const {
     const auto found = others.find(name);
     return found == others.end() ? HrtfValues() : found->second;
 }
+void Settings::set_values_of(const std::string &name, const HrtfValues &v) {
+    if (name == hrtf) values = v;
+    else others[name] = v;
+}
 void Settings::choose_hrtf(const std::string &name) {
     if (name == hrtf) return;
     const HrtfValues next = values_of(name);
@@ -245,11 +261,14 @@ void Changes::apply(Settings *s) const {
     if (margin) s->margin = *margin;
     if (rendering) s->rendering = *rendering;
     if (hrtf) s->choose_hrtf(*hrtf);
-    HrtfValues &values = s->values;
+    if (!room && !front_angle && !side_angle && !rear_angle) return;
+    const std::string &of = of_hrtf ? *of_hrtf : s->hrtf;
+    HrtfValues values = s->values_of(of);
     if (room) values.room = *room;
     if (front_angle) values.front_angle = *front_angle;
     if (side_angle) values.side_angle = *side_angle;
     if (rear_angle) values.rear_angle = *rear_angle;
+    s->set_values_of(of, values);
 }
 
 XpcRef encode(const Changes &c) {
@@ -262,6 +281,7 @@ XpcRef encode(const Changes &c) {
     if (c.margin) xpc_dictionary_set_int64(to.get(), "margin", *c.margin);
     if (c.rendering) xpc_dictionary_set_int64(to.get(), "rendering", *c.rendering);
     if (c.hrtf) xpc_dictionary_set_string(to.get(), "hrtf", c.hrtf->c_str());
+    if (c.of_hrtf) xpc_dictionary_set_string(to.get(), "of-hrtf", c.of_hrtf->c_str());
     if (c.room) xpc_dictionary_set_double(to.get(), "room", *c.room);
     if (c.front_angle) xpc_dictionary_set_double(to.get(), "front-angle", *c.front_angle);
     if (c.side_angle) xpc_dictionary_set_double(to.get(), "side-angle", *c.side_angle);
@@ -303,6 +323,8 @@ bool decode(xpc_object_t from, Changes *out, std::string *why) {
               out->rendering = static_cast<vspk_rendering>(number);
       } else if (name == "hrtf") {
           if ((good = read(value, kMaxHrtfName, &text) && valid_hrtf(text))) out->hrtf = text;
+      } else if (name == "of-hrtf") {
+          if ((good = read(value, kMaxHrtfName, &text) && valid_hrtf(text))) out->of_hrtf = text;
       } else if (name == "room") {
           if ((good = read(value, &real) && valid_room(real))) out->room = real;
       } else if (name == "front-angle") {
@@ -319,6 +341,10 @@ bool decode(xpc_object_t from, Changes *out, std::string *why) {
       if (!good) *why = "not a valid value for the setting " + name;
       return good;
     });
+    if (good && out->hrtf && out->of_hrtf) {
+        *why = "an HRTF is chosen in the same change as values are set for a certain one";
+        return false;
+    }
     return good;
 }
 
@@ -341,6 +367,7 @@ XpcRef encode(const State &s) {
         const XpcRef item = new_dictionary();
         xpc_dictionary_set_string(item.get(), "name", h.name.c_str());
         xpc_dictionary_set_bool(item.get(), "shipped", h.shipped);
+        set_values(item.get(), h.values);
         return item;
     });
     return to;
@@ -361,10 +388,7 @@ bool decode(xpc_object_t from, State *out) {
         read(at(settings, "margin"), &margin) && valid_margin(margin) &&
         read(at(settings, "rendering"), VSPK_RENDERING_DOWNMIX, &s.rendering) &&
         read(at(settings, "hrtf"), kMaxHrtfName, &s.hrtf) && valid_hrtf(s.hrtf) &&
-        read(at(settings, "room"), &s.values.room) && valid_room(s.values.room) &&
-        read(at(settings, "front-angle"), &s.values.front_angle) && valid_front_angle(s.values.front_angle) &&
-        read(at(settings, "side-angle"), &s.values.side_angle) && valid_side_angle(s.values.side_angle) &&
-        read(at(settings, "rear-angle"), &s.values.rear_angle) && valid_rear_angle(s.values.rear_angle);
+        read_values(settings, &s.values);
     if (!good) return false;
     s.buffer = static_cast<std::uint32_t>(buffer);
     s.margin = static_cast<std::uint32_t>(margin);
@@ -382,7 +406,7 @@ bool decode(xpc_object_t from, State *out) {
            read_list(at(from, "hrtfs"), kMaxList, &out->hrtfs, [](xpc_object_t item, HrtfInfo *h) {
                return is(item, XPC_TYPE_DICTIONARY) &&
                       read(at(item, "name"), kMaxHrtfName, &h->name) &&
-                      read(at(item, "shipped"), &h->shipped);
+                      read(at(item, "shipped"), &h->shipped) && read_values(item, &h->values);
            });
 }
 

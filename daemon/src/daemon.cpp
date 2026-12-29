@@ -178,8 +178,10 @@ State Daemon::state() {
         const std::lock_guard guard(lock_);
         s.settings = settings_;
         s.rendering_used = rendering_used_;
-        s.hrtfs.push_back({kShippedHrtf, true});
-        for (const std::string &name : hrtfs_) s.hrtfs.push_back({name, false});
+        s.settings.others.clear();
+        s.hrtfs.push_back({kShippedHrtf, true, settings_.values_of("")});
+        for (const std::string &name : hrtfs_)
+            s.hrtfs.push_back({name, false, settings_.values_of(name)});
         if (!error_.empty()) {
             s.error = error_;
             s.error_time = error_time_;
@@ -337,7 +339,11 @@ vspk_result Daemon::change(const Changes &changes, std::string *why) {
     if (closing_) return *why = "the daemon ends", VSPK_ERROR_NO_DAEMON;
     Changes wanted = changes;
     if (wanted.hrtf == kShippedHrtf) wanted.hrtf = "";
+    if (wanted.of_hrtf == kShippedHrtf) wanted.of_hrtf = "";
     Settings next = settings_;  // only this queue changes them
+    // The chosen one may be missing.
+    if (const auto &of = wanted.of_hrtf; of && !of->empty() && *of != next.hrtf && !has_hrtf(*of))
+        return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;
     wanted.apply(&next);
     if (!next.hrtf.empty() && next.hrtf != settings_.hrtf) {
         if (!has_hrtf(next.hrtf)) return *why = "there is no such HRTF", VSPK_ERROR_ARGUMENT;

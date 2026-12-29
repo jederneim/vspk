@@ -67,7 +67,9 @@ vspk::State copy(const vspk_control_state *s) {
     to.rendering_used = s->rendering_used;
     to.error = s->error ? s->error : "";
     for (std::size_t i = 0; i < s->hrtf_count; i++)
-        to.hrtfs.push_back({s->hrtfs[i].name, s->hrtfs[i].shipped});
+        to.hrtfs.push_back({s->hrtfs[i].name, s->hrtfs[i].shipped,
+                            {s->hrtfs[i].room, s->hrtfs[i].front_angle, s->hrtfs[i].side_angle,
+                             s->hrtfs[i].rear_angle}});
     return to;
 }
 
@@ -727,6 +729,29 @@ void hrtf_values() {
     CHECK(w.set([](vspk_settings *s) { s->hold_seconds = 3; }, VSPK_SETTING_HOLD) == VSPK_OK);
     CHECK(w.set_hrtf("One") == VSPK_OK && w.state().settings.hold == 3);
 
+    // For a certain one, chosen or not. Nothing else changes, and nothing is rendered for another.
+    const auto set_of = [&w](const char *hrtf, const vspk::HrtfValues &v) {
+        return w.set([&](vspk_settings *s) {
+            s->hrtf = hrtf;
+            s->room = v.room, s->front_angle = v.front_angle;
+            s->side_angle = v.side_angle, s->rear_angle = v.rear_angle;
+        }, kValues | VSPK_SETTING_OF_HRTF);
+    };
+    const auto listed = [&w](const vspk::HrtfValues &a, const vspk::HrtfValues &b, const vspk::HrtfValues &c) {
+        const vspk::State s = w.state();
+        return s.hrtfs.size() == 3 && s.hrtfs[0].values == a && s.hrtfs[1].values == b && s.hrtfs[2].values == c;
+    };
+    CHECK(listed(shipped, one, two_now));
+    rendered = w.rendered;
+    CHECK(set_of("Two", two) == VSPK_OK && w.has("One", one) && w.rendered == rendered);
+    CHECK(listed(shipped, one, two));
+    CHECK(set_of("One", normal) == VSPK_OK && w.has("One", normal) && w.rendered == ++rendered);
+    // The shipped one may have to stand in, so its values are always needed.
+    CHECK(set_of(vspk::kShippedHrtf, normal) == VSPK_OK && w.has("One", normal) && w.rendered == ++rendered);
+    CHECK(listed(normal, normal, two));
+    CHECK(set_of("", shipped) == VSPK_OK && set_of("One", one) == VSPK_OK && set_of("Two", two_now) == VSPK_OK);
+    CHECK(set_of("Nobody's", two) == VSPK_ERROR_ARGUMENT && listed(shipped, one, two_now));
+
     // What is refused or cannot be saved leaves everything as it was, also those of the others.
     const auto unchanged = [&] {
         CHECK(w.has("One", one));
@@ -772,6 +797,15 @@ void hrtf_values() {
     CHECK(w.set_hrtf("One") == VSPK_OK && w.has("One", normal));
     CHECK(w.set_hrtf("Two") == VSPK_OK && w.has("Two", normal));
     CHECK(w.set_hrtf("") == VSPK_OK && w.has("", shipped));
+
+    // One that is chosen and has gone can still be tuned.
+    CHECK(w.set_hrtf("Two") == VSPK_OK && unlink((w.hrtfs() + "/Two.vhrtf").c_str()) == 0);
+    w.stop();
+    w.start();
+    EVENTUALLY(w.in_state(VSPK_STATE_IDLE));
+    CHECK(w.hrtf_names().size() == 2 && set_of("Two", two) == VSPK_OK && w.has("Two", two));
+    CHECK(w.set_hrtf("") == VSPK_OK && set_of("Two", one) == VSPK_ERROR_ARGUMENT);
+    CHECK(w.import("Two", sofa) == VSPK_OK && w.set_hrtf("Two") == VSPK_OK && w.has("Two", two));
 
     // One whose file has gone can be deleted too.
     CHECK(w.set_hrtf("One") == VSPK_OK && unlink((w.hrtfs() + "/One.vhrtf").c_str()) == 0);

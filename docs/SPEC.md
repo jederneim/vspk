@@ -899,7 +899,7 @@ the app and the CLI use its C API.
 
 | Request | Reply |
 |---|---|
-| state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs |
+| state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs, each with its angles and room |
 | outputs | what `vspk_list_outputs` gives |
 | set | done, or an error and its reason; all of the changes or none |
 | import HRTF, delete HRTF (5.9) | done, or an error and its reason |
@@ -913,6 +913,10 @@ for an error a text in English.
   daemon when the file is in a protected folder.
 - Every message is checked like foreign data on both sides: types, ranges, sizes, UTF-8. A client with another
   protocol version is told so.
+- Angles and room in a `set` are for the HRTF that is chosen in the same request, else for the chosen one. They can
+  name the HRTF that they are meant for (`VSPK_SETTING_OF_HRTF`) and then never go to another, whatever has been
+  chosen meanwhile; that alone does not choose it. Both in one request are refused, and so is an HRTF that is
+  not there, unless it is the chosen one.
 - The state can be asked for at any time, also while the audio system does not answer: what may take long
   happens on queues of its own. A client may have 8 requests open, and 64 clients may be connected.
 - Any program of the same user may connect; a mach service of a LaunchAgent is only reachable in that user's

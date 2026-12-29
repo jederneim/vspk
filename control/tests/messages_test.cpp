@@ -36,7 +36,7 @@ State example() {
     s.rendering_used = VSPK_RENDERING_DOWNMIX;
     s.error = "why";
     s.error_time = 1e9;
-    s.hrtfs = {{"One", true}, {"Mine", false}};
+    s.hrtfs = {{"One", true, {1, 5, 120, 120}}, {"Mine", false, s.settings.values}};
     return s;
 }
 
@@ -54,15 +54,28 @@ void test_state() {
     CHECK(back.status->least_ahead_frames == s.status->least_ahead_frames);
     CHECK(back.error == "why" && back.error_time == 1e9);
     CHECK(back.hrtfs.size() == 2 && back.hrtfs[0].shipped && back.hrtfs[1].name == "Mine");
+    CHECK(back.hrtfs[0].values == s.hrtfs[0].values && back.hrtfs[1].values == s.settings.values);
     bool taken = false;
     with_c_state(back, [&](const vspk_control_state *c) {
         taken = true;
         CHECK(c->settings->app_count == 2 && std::string(c->settings->apps[1]) == "b");
         CHECK(c->settings->front_angle == 22 && c->settings->side_angle == 60);
         CHECK(c->settings->rear_angle == 170.5);
+        CHECK(c->hrtfs[0].room == 1 && c->hrtfs[0].front_angle == 5);
+        CHECK(c->hrtfs[0].side_angle == 120 && c->hrtfs[1].rear_angle == 170.5);
         CHECK(c->status->sample_rate == 44100 && std::string(c->error) == "why");
     });
     CHECK(taken);
+    for (const auto &spoil : {+[](HrtfValues *v) { v->room = 1.1; }, +[](HrtfValues *v) { v->front_angle = 61; },
+                              +[](HrtfValues *v) { v->side_angle = std::nan(""); },
+                              +[](HrtfValues *v) { v->rear_angle = 0; }}) {
+        State bad = s;
+        spoil(&bad.hrtfs[1].values);
+        CHECK(!decode(encode(bad).get(), &back));
+        bad = s;
+        spoil(&bad.settings.values);
+        CHECK(!decode(encode(bad).get(), &back));
+    }
 
     State empty;
     CHECK(decode(encode(empty).get(), &back) && !back.status);
@@ -125,6 +138,19 @@ void test_changes() {
     choice.apply(&s);
     CHECK(s.values == HrtfValues() && s.others.size() == 2 && s.values_of("Mine").room == 0.75);
 
+    // Values for a certain one do not choose it.
+    Changes of;
+    of.of_hrtf = "Mine";
+    of.side_angle = 80;
+    CHECK(decode(encode(of).get(), &back, &why) && back.of_hrtf == "Mine" && !back.hrtf);
+    const HrtfValues present = s.values;
+    back.apply(&s);
+    CHECK(s.hrtf == "New" && s.values == present);
+    CHECK(s.values_of("Mine") == (HrtfValues{0.75, 22, 80, 170.5}));
+    of.of_hrtf = "New";
+    of.apply(&s);
+    CHECK(s.values.side_angle == 80 && !s.others.count("New"));
+
     const auto refused = [](const std::function<void(Changes *)> &make) {
         Changes c, result;
         make(&c);
@@ -144,6 +170,8 @@ void test_changes() {
     refused([](Changes *c) { c->hrtf = "../x"; });
     refused([](Changes *c) { c->hrtf = ".x"; });
     refused([](Changes *c) { c->hrtf = "a\nb"; });
+    refused([](Changes *c) { c->of_hrtf = "../x"; });
+    refused([](Changes *c) { c->hrtf = "a", c->of_hrtf = "a", c->room = 1; });
     refused([](Changes *c) { c->room = 1.01; });
     for (const double angle : {4.9, 60.1, -30., 1e300, std::nan("")})
         refused([angle](Changes *c) { c->front_angle = angle; });

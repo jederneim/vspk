@@ -79,6 +79,7 @@ struct Settings {
 
     // The defaults for one that has never been in use.
     HrtfValues values_of(const std::string &name) const;
+    void set_values_of(const std::string &name, const HrtfValues &values);
     // Its values come with it, and those of the present one are kept.
     void choose_hrtf(const std::string &name);
     friend bool operator==(const Settings &, const Settings &) = default;
@@ -100,7 +101,7 @@ bool valid_rear_angle(double degrees);
 bool valid_utf8(const std::string &text);
 
 // What a client wants to change. An output that is an empty string means none. The room and the angles are
-// for the HRTF that is chosen then.
+// for of_hrtf, if that is there, else for the HRTF that is chosen then. Not both hrtf and of_hrtf.
 struct Changes {
     std::optional<std::string> output;
     std::optional<vspk_mode> mode;
@@ -110,6 +111,7 @@ struct Changes {
     std::optional<std::uint32_t> margin;
     std::optional<vspk_rendering> rendering;
     std::optional<std::string> hrtf;
+    std::optional<std::string> of_hrtf;
     std::optional<double> room;
     std::optional<double> front_angle;
     std::optional<double> side_angle;
@@ -120,6 +122,7 @@ struct Changes {
 struct HrtfInfo {
     std::string name;
     bool shipped = false;
+    HrtfValues values;
 };
 
 struct State {
@@ -160,7 +163,8 @@ void with_c_state(const State &s, Take take) {
     std::vector<const char *> apps;
     for (const std::string &app : s.settings.apps) apps.push_back(app.c_str());
     std::vector<vspk_hrtf> hrtfs;
-    for (const HrtfInfo &h : s.hrtfs) hrtfs.push_back({h.name.c_str(), h.shipped});
+    for (const HrtfInfo &h : s.hrtfs) hrtfs.push_back({h.name.c_str(), h.shipped, h.values.room, h.values.front_angle,
+                         h.values.side_angle, h.values.rear_angle});
     vspk_settings settings{};
     settings.size = sizeof settings;
     settings.output = s.settings.output.empty() ? nullptr : s.settings.output.c_str();

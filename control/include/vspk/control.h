@@ -63,6 +63,11 @@ typedef struct {
 typedef struct {
     const char *name;
     bool shipped;                  // cannot be deleted
+    // What vspk_settings has when this one is chosen.
+    double room;
+    double front_angle;
+    double side_angle;
+    double rear_angle;
 } vspk_hrtf;
 
 typedef struct {
@@ -127,7 +132,10 @@ typedef enum {
     VSPK_SETTING_ROOM = 1 << 8,
     VSPK_SETTING_FRONT_ANGLE = 1 << 9,
     VSPK_SETTING_SIDE_ANGLE = 1 << 10,
-    VSPK_SETTING_REAR_ANGLE = 1 << 11
+    VSPK_SETTING_REAR_ANGLE = 1 << 11,
+    // No setting: `hrtf` says which HRTF the room and the angles are meant for, and is not chosen. For a client
+    // that cannot know whether another one has been chosen meanwhile. Not together with VSPK_SETTING_HRTF.
+    VSPK_SETTING_OF_HRTF = 1 << 12
 } vspk_setting;
 
 // The functions below write why they fail to `why`, as text for people. It may be null.
