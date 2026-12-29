@@ -162,14 +162,15 @@ void vspk_router_config_init(vspk_router_config *config) {
 }
 
 vspk_result vspk::create_router(const vspk_router_config *config, const std::string &service,
-                                const std::function<RouterSystems(std::uint32_t)> &systems,
+                                const std::function<RouterSystems(const BufferChoice &, std::uint32_t)> &systems,
                                 vspk_router **out) {
     if (!out) return VSPK_ERROR_ARGUMENT;
     *out = nullptr;
     vspk_router_config c;
     vspk_router_config_init(&c);
     if (!copy_in(config, &c) || !c.output_uid || !*c.output_uid || !(c.gain >= 0) ||
-        !(c.gain <= kMaxGain) || !valid_hold(c.hold_seconds))
+        !(c.gain <= kMaxGain) || !valid_hold(c.hold_seconds) || c.buffer < VSPK_BUFFER_FRAMES ||
+        c.buffer > VSPK_BUFFER_STABLE)
         return VSPK_ERROR_ARGUMENT;
     return guarded([&] {
         Router::Options options;
@@ -179,6 +180,7 @@ vspk_result vspk::create_router(const vspk_router_config *config, const std::str
         options.hold_seconds = c.hold_seconds;
         options.output_uid = c.output_uid;
         options.margin_frames = c.margin_frames;
+        options.buffer = c.buffer;
         options.gain = c.gain;
         options.wait = c.wait;
         options.service = service;
@@ -196,7 +198,7 @@ vspk_result vspk::create_router(const vspk_router_config *config, const std::str
             };
         auto offsets = std::make_unique<OffsetFile>(c.offsets_path ? c.offsets_path
                                                                    : OffsetFile::default_path());
-        RouterSystems s = systems(c.buffer_frames);
+        RouterSystems s = systems({c.buffer, c.buffer_frames}, c.margin_frames);
         *out = new vspk_router{{std::move(options), std::move(s.audio), std::move(s.power),
                                 std::move(s.apps), std::move(offsets)}};
         return VSPK_OK;
@@ -206,8 +208,8 @@ vspk_result vspk::create_router(const vspk_router_config *config, const std::str
 vspk_result vspk_router_create(const vspk_router_config *config, vspk_router **out) {
     return vspk::create_router(
         config, VSPK_BROKER_SERVICE,
-        [](std::uint32_t buffer_frames) {
-            return vspk::RouterSystems{std::make_unique<vspk::CoreAudioSystem>(buffer_frames),
+        [](const vspk::BufferChoice &buffer, std::uint32_t margin_frames) {
+            return vspk::RouterSystems{std::make_unique<vspk::CoreAudioSystem>(buffer, margin_frames),
                                        vspk::make_power_system(), vspk::make_app_system()};
         },
         out);

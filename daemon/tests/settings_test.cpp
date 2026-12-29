@@ -33,7 +33,7 @@ std::string plist(const std::string &content) {
            "</dict></plist>";
 }
 
-const Settings kOther = {"uid", "Name \xC3\xA9", VSPK_MODE_APPS, {"com.example.a", "b"}, 0.5, 64, 0,
+const Settings kOther = {"uid", "Name \xC3\xA9", VSPK_MODE_APPS, {"com.example.a", "b"}, 0.5, {VSPK_BUFFER_FRAMES, 64}, 0,
                          VSPK_RENDERING_DOWNMIX, "Mine", {0.125, 22.5, 60, 175},
                          {{"", {1, 5, 120, 120}}, {"Eine \xC3\x84", {0, 60, 60, 175}}}};
 
@@ -94,6 +94,31 @@ void test_values() {
     write_file(path, plist("<key>FrontAngle</key><integer>22</integer><key>RearAngle</key><real>119</real>"));
     s = SettingsFile(path).load(&problem);
     CHECK(s.values == (HrtfValues{0.5, 22, 100, 145}) && problem.empty());
+    unlink(path.c_str());
+}
+
+void test_buffer() {
+    const std::string path = directory + "/settings.plist";
+    std::string problem;
+    const auto loaded = [&](const std::string &value) {
+        write_file(path, plist("<key>Version</key><integer>1</integer>" + value));
+        return SettingsFile(path).load(&problem).buffer;
+    };
+    const Buffer standard = {VSPK_BUFFER_STANDARD, 0};
+    // From before there were steps: 0 was the default, "as the output has it", and a number stays.
+    CHECK(loaded("") == standard && loaded("<key>Buffer</key><integer>0</integer>") == standard);
+    CHECK(loaded("<key>Buffer</key><integer>512</integer>") == (Buffer{VSPK_BUFFER_FRAMES, 512}));
+    for (const char *bad : {"<integer>13</integer>", "<integer>16385</integer>", "<string>fast</string>",
+                            "<string>512</string>", "<true/>"})
+        CHECK(loaded(std::string("<key>Buffer</key>") + bad) == standard);
+    CHECK(problem.empty());
+    for (const vspk_buffer step : {VSPK_BUFFER_LOW_LATENCY, VSPK_BUFFER_STANDARD, VSPK_BUFFER_STABLE}) {
+        SettingsFile file(path);
+        Settings s;
+        s.buffer = {step, 0};
+        CHECK(file.save(s) && SettingsFile(path).load(&problem) == s && problem.empty());
+        CHECK(read_file(path).find("<string>" + buffer_step_name(step) + "</string>") != std::string::npos);
+    }
     unlink(path.c_str());
 }
 
@@ -188,6 +213,7 @@ int main() {
     directory = name;
     test_round_trip();
     test_values();
+    test_buffer();
     test_hrtf_values();
     test_damage();
     test_no_place();

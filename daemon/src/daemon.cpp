@@ -457,7 +457,8 @@ vspk_result Daemon::build(const Settings &s, std::string *why) {
     config.bundle_ids = apps.data();
     config.bundle_id_count = apps.size();
     config.hold_seconds = s.hold;
-    config.buffer_frames = s.buffer;
+    config.buffer = s.buffer.step;
+    config.buffer_frames = s.buffer.frames;
     config.margin_frames = s.margin;
     config.wait = true;
     config.context = this;

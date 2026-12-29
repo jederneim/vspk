@@ -18,7 +18,7 @@
 namespace vspk {
 
 inline constexpr const char *kDaemonService = "io.github.jederneim.vspk.router";
-inline constexpr std::uint64_t kControlVersion = 2;
+inline constexpr std::uint64_t kControlVersion = 3;
 
 // Every message has the version. A request has kRequest and is answered with kResult (a vspk_result) and,
 // if that is not VSPK_OK, kMessage. A subscriber gets messages with kState, kOutputs or kLevels, any of
@@ -62,13 +62,21 @@ struct HrtfValues {
     friend bool operator==(const HrtfValues &, const HrtfValues &) = default;
 };
 
+// The IO buffer of the output: a step, whose frames follow the rate, or a number of frames. In a message, in the
+// file and for the CLI it is one value, either the name of the step or the number.
+struct Buffer {
+    vspk_buffer step = VSPK_BUFFER_STANDARD;
+    std::uint32_t frames = 0;  // only for VSPK_BUFFER_FRAMES
+    friend bool operator==(const Buffer &, const Buffer &) = default;
+};
+
 struct Settings {
     std::string output;  // empty = none
     std::string output_name;
     vspk_mode mode = VSPK_MODE_ON_DEMAND;
     std::vector<std::string> apps;
     double hold = 10;
-    std::uint32_t buffer = 0;
+    Buffer buffer;
     std::uint32_t margin = 256;
     vspk_rendering rendering = VSPK_RENDERING_BINAURAL;
     std::string hrtf;  // empty = the one that is shipped
@@ -90,7 +98,7 @@ bool valid_output(const std::string &uid);  // not empty
 bool valid_mode(std::int64_t mode);
 bool valid_apps(const std::vector<std::string> &apps);
 bool valid_hold(double seconds);
-bool valid_buffer(std::int64_t frames);
+bool valid_buffer(std::int64_t frames);  // not 0
 bool valid_margin(std::int64_t frames);
 bool valid_rendering(std::int64_t rendering);
 bool valid_hrtf(const std::string &name);  // a plain name, no path; or empty
@@ -100,6 +108,10 @@ bool valid_side_angle(double degrees);
 bool valid_rear_angle(double degrees);
 bool valid_utf8(const std::string &text);
 
+// The name of a step; empty for VSPK_BUFFER_FRAMES and what is no step.
+std::string buffer_step_name(vspk_buffer step);
+std::optional<vspk_buffer> buffer_step(const std::string &name);
+
 // What a client wants to change. An output that is an empty string means none. The room and the angles are
 // for of_hrtf, if that is there, else for the HRTF that is chosen then. Not both hrtf and of_hrtf.
 struct Changes {
@@ -107,7 +119,7 @@ struct Changes {
     std::optional<vspk_mode> mode;
     std::optional<std::vector<std::string>> apps;
     std::optional<double> hold;
-    std::optional<std::uint32_t> buffer;
+    std::optional<Buffer> buffer;
     std::optional<std::uint32_t> margin;
     std::optional<vspk_rendering> rendering;
     std::optional<std::string> hrtf;
@@ -175,7 +187,8 @@ void with_c_state(const State &s, Take take) {
     settings.apps = apps.data();
     settings.app_count = apps.size();
     settings.hold_seconds = s.settings.hold;
-    settings.buffer_frames = s.settings.buffer;
+    settings.buffer = s.settings.buffer.step;
+    settings.buffer_frames = s.settings.buffer.frames;
     settings.margin_frames = s.settings.margin;
     settings.rendering = s.settings.rendering;
     settings.hrtf = s.settings.hrtf.c_str();

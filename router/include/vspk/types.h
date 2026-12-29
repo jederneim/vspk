@@ -37,6 +37,16 @@ typedef enum {
     VSPK_MODE_APPS = 2        // as always while one of the listed apps runs, else as on demand
 } vspk_mode;
 
+// How the IO buffer of the output is chosen (SPEC 5.1). It counts twice in the latency.
+typedef enum {
+    VSPK_BUFFER_FRAMES = 0,       // a number of frames, the same at every rate
+    // Steps of about the same time at every rate, 5, 10 and 20 ms; the number of frames follows the rate.
+    VSPK_BUFFER_LOW_LATENCY = 1,  // may miss frames on a busy Mac
+    VSPK_BUFFER_STANDARD = 2,     // the default of the daemon
+    VSPK_BUFFER_STABLE = 3
+} vspk_buffer;
+#define VSPK_BUFFER_STEPS 3       // VSPK_BUFFER_LOW_LATENCY is the first
+
 typedef struct {
     const char *uid;
     const char *name;
@@ -91,6 +101,9 @@ typedef struct {
     uint64_t recording_lost_frames;    // not handed to on_audio, because it was too slow
     int64_t least_ahead_frames;        // in the last sound: the fewest frames that were written
                                        // beyond those a callback needed; INT64_MAX = none read yet
+    // The reported latency with each step of the buffer, with this output at sample_rate: what it is or would be.
+    // From VSPK_BUFFER_LOW_LATENCY on; 0 = not known, as while the output is missing.
+    uint32_t step_latency_frames[VSPK_BUFFER_STEPS];
 } vspk_status;
 
 // The highest absolute sample of each channel, 1 = full scale.

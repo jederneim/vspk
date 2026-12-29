@@ -312,9 +312,23 @@ router plays it.
 - Restarts an output that delivers no callbacks for 3 s while system audio is available (F-30), or
   for 1.5 s after system audio has become available again, until the first callback. Also restarts one that
   played less than half of its rate for 2.5 to 4 s (F-43).
-- Leaves the IO buffer of the output as it is, usually 512 frames, or asks for another size
-  (`buffer_frames`, `--buffer`), as far as the device allows it. The size holds only for the router's
-  process (F-91).
+- Asks the output for an **IO buffer** of a certain size. The size holds only for the router's process (F-91). It is
+  chosen in one of three steps, each about the same time at every rate, so that a high rate does not shorten it (F-136):
+
+  | Output's rate | Low latency | Standard | Stable |
+  |---|---|---|---|
+  | up to 8 kHz | 32 frames | 64 | 128 |
+  | up to 16 kHz | 64 | 128 | 256 |
+  | up to 32 kHz | 128 | 256 | 512 |
+  | 44.1 and 48 kHz | 256 | 512 | 1024 |
+  | 88.2 and 96 kHz | 512 | 1024 | 2048 |
+  | 176.4 kHz and above | 1024 | 2048 | 4096 |
+
+  The size is chosen anew whenever the output or its rate changes. It is limited to what the device allows, and to what
+  leaves the target of 5.2 below half the ring. The rows below 44.1 kHz and the rates above 192 kHz follow from the others and are not measured.
+- Instead of a step it can be a number of frames (`buffer_frames`), which then holds at every rate as far as the device
+  allows it, or be left as the output has it, usually 512 frames. The latter is the default of the library and of
+  `vspk run`; the daemon always chooses a size (11).
 - Every change of the output (another rate, ID or timing, a stall, a restarted audio system, new shared
   memory) leads to the same step: the output is built anew and the target computed again. An output
   that shows another timing whenever it is open, within 3 s of being built, is rebuilt only once for
@@ -337,6 +351,9 @@ router plays it.
 target   = 2 x output IO buffer + output safety offset + margin (default 256 frames)
 reported = target + processor latency + output device latency + latency of its first stream
 ```
+
+With the USB DAC that was measured and binaural rendering, the three steps give 15 to 21, 26 to 33 and 48 to 56 ms (F-136). The status of the
+router says for each of them what it reports, or would report with the present output and rate.
 
 The target is fixed for a device, rate and buffer size, and does not depend on when a sound
 starts (F-16). It is computed again whenever one of them changes. An output whose target exceeds
@@ -702,12 +719,15 @@ vspk render --hrtf FILE [options] IN.wav OUT.wav   render a file offline (7.1)
 with the meanings below and in 5.9. What is not named
 stays as it is, and either all of it is changed or nothing. `--room` and `--angles` are for the HRTF that `--hrtf` names
 in the same command, else for the chosen one; `--hrtf` without them brings back the HRTF's own. Every `--app` belongs to the new list, which
-replaces the old one; `--app none` empties it. `--buffer 0` leaves the buffer as the output has it.
+replaces the old one; `--app none` empties it. `--buffer` takes a step, `low-latency`, `standard` or `stable`, or a number of
+frames, 14 to 16384, which then holds at every rate (5.1). `--buffer 0` is the default, `standard`; it does not
+leave the buffer as the output has it any more, because nobody could tell the latency from that.
 `--hrtf FILE.sofa` imports the file first, under its name without the suffix, and `--hrtf default` is the
 shipped one. If the settings are accepted but the router has a problem, `set` succeeds and prints a warning.
 
 `status` also shows the daemon's part: its version, all settings, the rendering in use, the router's state and the
-last error. In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
+last error. `buffer` is the name of the step or the number of frames, and `step_latency` lists what the three steps give in reported
+latency, in frames, with the present output and rate (5.2; null if it is not known). In the JSON form that is the object `daemon`, or null if there is no daemon; in the text form its
 lines begin with `daemon.`.
 
 ### 7.1 Development commands
@@ -738,7 +758,7 @@ Options of `run`:
 | `--hold SECONDS` | Hold time of `on-demand` and `apps`, 0 to 86400, default 10 |
 | `--control PIPE` | Takes commands from an existing named pipe (`-` for standard input) while the router runs |
 | `--margin FRAMES` | Latency margin, default 256 |
-| `--buffer FRAMES` | IO buffer of the output, 14 to 16384, default as it is (usually 512); counts twice in the latency |
+| `--buffer SIZE` | IO buffer of the output: `low-latency`, `standard`, `stable` (5.1), or 14 to 16384 frames; default as it is (usually 512). Counts twice in the latency |
 | `--gain G` | Downmix gain, default 0.5 |
 | `--stats FILE` | JSON Lines: one record per second and one per event (`-` for stdout) |
 | `--record FILE.wav` | Also write the final two channels to a file |
@@ -831,10 +851,10 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   twice as many busy threads as processors: at the least 287 frames were left (F-94). Only two machines were
   measured. After a rate change as little as 13 frames were left once (F-42), though at least 266 in later
   measurements (F-82).
-- On an old Mac, sound can break off for some milliseconds at 176.4 and 192 kHz while other programs keep all processors
-  busy: 632 and 832 frames were missed in 12 s with 4 busy threads (F-128, F-129). With the screen saver running it also happened
-  without other load, in 1 of 4 runs. At 96 kHz it takes both at once (F-133); at 48 kHz and below no frame was missed. This is accepted;
-  larger buffers at these rates would mean more latency for every sound.
+- On an old Mac, sound can break off for some milliseconds at high rates while other programs keep all processors
+  busy and the screen saver runs. With 512 frames that happened at 176.4 and 192 kHz in every run with sound on 8 channels (F-132), and at
+  96 kHz in some (F-133). The step "Standard" nearly prevents it, for 11 to 12 ms more latency at 88.2 and 96 kHz and 16 to 17 ms above (F-136);
+  what remains is accepted. "Low latency" is for those who prefer less latency to that.
 - The first long sound on an output that was never measured drifts by about 1 ms, more than section 9 allows, until the
   output's rate is known (F-93). Later sounds do not.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
@@ -869,7 +889,7 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `Mode` | `always`, `on-demand`, `apps`; `on-demand` |
   | `Apps` | up to 256 bundle identifiers; none |
   | `Hold` | 0 to 86400 s; 10 |
-  | `Buffer` | 14 to 16384 frames, or 0 = as it is; 0 |
+  | `Buffer` | a step, `low-latency`, `standard` or `stable`, or a number of frames, 14 to 16384 (5.1); `standard` |
   | `Margin` | 0 to 16384 frames; 256 |
   | `Rendering` | `binaural`, `downmix`; `binaural` |
   | `HRTF` | a name, or empty = the shipped one; empty |
@@ -877,6 +897,8 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `FrontAngle`, `SideAngle`, `RearAngle` | of the chosen HRTF: degrees, ranges and defaults in 5.9 |
   | `HRTFSettings` | a dictionary with the last four keys for each of the other HRTFs, by name, the shipped one as `KU100`; none |
 
+  In a file from before there were steps `Buffer` is a number. 0 meant "as the output has it" and was the default, so it
+  counts as missing now and gives `standard`; any other number was chosen by somebody, and stays.
   In a file from before there was `HRTFSettings` the values belong to the HRTF that is chosen in it. An entry whose name
   is not one for an HRTF is ignored, and one that is no dictionary counts as missing. Unknown keys in an entry stay with it, and go when the HRTF is deleted.
 
@@ -901,13 +923,13 @@ the app and the CLI use its C API.
 
 | Request | Reply |
 |---|---|
-| state | version, settings, router status (as `vspk_status`), rendering in use, last error, HRTFs, each with its angles and room |
+| state | version, settings, router status (as `vspk_status`, with the latency that each step of the buffer gives), rendering in use, last error, HRTFs, each with its angles and room |
 | outputs | what `vspk_list_outputs` gives |
 | set | done, or an error and its reason; all of the changes or none |
 | import HRTF, delete HRTF (5.9) | done, or an error and its reason |
 | subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
 
-A request carries the protocol's version (2) and its name; a reply has a result, the values of `vspk_result`, and
+A request carries the protocol's version (3) and its name; a reply has a result, the values of `vspk_result`, and
 for an error a text in English.
 
 - **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an
@@ -915,6 +937,8 @@ for an error a text in English.
   daemon when the file is in a protected folder.
 - Every message is checked like foreign data on both sides: types, ranges, sizes, UTF-8. A client with another
   protocol version is told so.
+- The buffer is one value, in a `set` as in the state: a string with the name of the step, or an integer with the frames.
+  0 is refused here; the C API makes the default step of it.
 - Angles and room in a `set` are for the HRTF that is chosen in the same request, else for the chosen one. They can
   name the HRTF that they are meant for (`VSPK_SETTING_OF_HRTF`) and then never go to another, whatever has been
   chosen meanwhile; that alone does not choose it. Both in one request are refused, and so is an HRTF that is

@@ -48,7 +48,8 @@ typedef struct {
     const char *const *apps;       // bundle identifiers for VSPK_MODE_APPS; kept in the other modes
     size_t app_count;
     double hold_seconds;           // 0 to 86400
-    uint32_t buffer_frames;        // 14 to 16384, or 0 = as it is
+    uint32_t buffer_frames;        // 14 to 16384, the same at every rate, if `buffer` is VSPK_BUFFER_FRAMES;
+                                   // 0 = the default step
     uint32_t margin_frames;        // 0 to 16384
     vspk_rendering rendering;
     const char *hrtf;              // a name from vspk_control_state; "" = the one that is shipped, also if it
@@ -58,6 +59,10 @@ typedef struct {
     double front_angle;            // of L and R, VSPK_FRONT_ANGLE_MIN to _MAX, and so on
     double side_angle;             // of Ls and Rs
     double rear_angle;             // of Rls and Rrs
+
+    // Not one of the HRTF's any more. Together with buffer_frames it is one setting, VSPK_SETTING_BUFFER. What
+    // latency each step gives is in vspk_status.
+    vspk_buffer buffer;
 } vspk_settings;
 
 typedef struct {

@@ -97,6 +97,14 @@ OutputTiming timing_of(AudioObjectID device) {
     return t;
 }
 
+std::optional<BufferRange> buffer_range(AudioObjectID device) {
+    const auto range = get<AudioValueRange>(device, address(kAudioDevicePropertyBufferFrameSizeRange));
+    // Written so that NaN fails.
+    if (!range || !(range->mMinimum >= 0 && range->mMinimum <= range->mMaximum && range->mMaximum < UINT32_MAX))
+        return std::nullopt;
+    return BufferRange{static_cast<std::uint32_t>(range->mMinimum), static_cast<std::uint32_t>(range->mMaximum)};
+}
+
 // ---- Which devices can be used
 
 // An aggregate can hold another one. No real one is nested this deep.
@@ -139,6 +147,7 @@ DeviceResult describe(AudioObjectID id, OutputDevice *out) {
              id, address(kAudioDevicePropertyAvailableNominalSampleRates)))
         ranges.push_back({r.mMinimum, r.mMaximum});
     d.rates = offered_rates(ranges, d.rate);
+    d.buffers = buffer_range(id).value_or(BufferRange());
     *out = d;
     return DeviceResult::kOk;
 }
@@ -426,7 +435,8 @@ void CoreAudioSystem::follow(std::uint32_t id) {
     if (listeners_) listeners_->follow_output(id);
 }
 
-CoreAudioSystem::CoreAudioSystem(std::uint32_t buffer_frames) : buffer_frames_(buffer_frames) {
+CoreAudioSystem::CoreAudioSystem(BufferChoice buffer, std::uint32_t margin_frames)
+    : buffer_(buffer), margin_frames_(margin_frames) {
     // By default the HAL waits for the main thread's run loop to handle its notifications, which a
     // host may not have. It would never see a device come or go then (macOS 12).
     const AudioObjectPropertyAddress a = address(kAudioHardwarePropertyRunLoop);
@@ -434,19 +444,23 @@ CoreAudioSystem::CoreAudioSystem(std::uint32_t buffer_frames) : buffer_frames_(b
     AudioObjectSetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, sizeof none, &none);
 }
 
-// Each process has its own buffer size for a device. It is lost when the audio system restarts.
-void CoreAudioSystem::choose_buffer(std::uint32_t id) {
-    if (buffer_frames_ == 0) return;
+// Each process has its own buffer size for a device. It is lost when the audio system restarts. A step has
+// another size at another rate.
+void CoreAudioSystem::choose_buffer(std::uint32_t id, std::uint32_t rate) {
+    if (rate == 0 || (buffer_.step == VSPK_BUFFER_FRAMES && buffer_.frames == 0)) return;
+    const std::optional<BufferRange> range = buffer_range(id);
+    if (!range) return;
+    const UInt32 frames =
+        wanted_buffer(buffer_, rate, *range, timing_of(id).safety_offset, margin_frames_);
+    if (frames == 0) return;
     const AudioObjectPropertyAddress a = address(kAudioDevicePropertyBufferFrameSize);
-    const auto range = get<AudioValueRange>(id, address(kAudioDevicePropertyBufferFrameSizeRange));
-    if (!range || !(range->mMinimum <= range->mMaximum)) return;
-    const auto frames = static_cast<UInt32>(
-        std::clamp<double>(buffer_frames_, range->mMinimum, range->mMaximum));
     const UInt32 current = get<UInt32>(id, a).value_or(0);
-    const bool asked = id == asked_id_ && epoch() == asked_epoch_ && current == given_frames_;
+    const bool asked = id == asked_id_ && frames == asked_frames_ && epoch() == asked_epoch_ &&
+                       current == given_frames_;
     if (current == frames || asked) return;
     AudioObjectSetPropertyData(id, &a, 0, nullptr, sizeof frames, &frames);
     asked_id_ = id;
+    asked_frames_ = frames;
     asked_epoch_ = epoch();
     given_frames_ = get<UInt32>(id, a).value_or(0);
 }
@@ -470,7 +484,7 @@ DeviceResult CoreAudioSystem::find(const std::string &uid, OutputDevice *out) {
     if (id == kAudioObjectUnknown) return DeviceResult::kNotFound;
     const DeviceResult result = describe(id, out);
     if (result != DeviceResult::kOk) return result;
-    choose_buffer(id);
+    choose_buffer(id, out->rate);
     out->epoch = now;
     return result;
 }
@@ -483,7 +497,7 @@ bool CoreAudioSystem::look(const std::string &uid, OutputLook *out) {
     if (l.id == kAudioObjectUnknown || !alive(l.id)) return false;
     // An aggregate can be changed while it is in use. No rate: find() has to decide again.
     l.rate = contains_virtual_speakers(l.id, uid, kMaxNesting) ? 0 : nominal_rate(l.id);
-    if (l.rate != 0) choose_buffer(l.id);
+    choose_buffer(l.id, l.rate);
     l.timing = timing_of(l.id);
     *out = l;
     return true;

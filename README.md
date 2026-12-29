@@ -11,7 +11,7 @@ choice. With headphones, the channels sound like speakers around you.
 
 - **Nothing is resampled.** The virtual device runs at the sample rate of the physical one, and its
   clock follows that device's real clock.
-- **The latency is fixed**, about 30 ms with the usual 512-frame buffer plus the device's own, and
+- **The latency is fixed**, about 30 ms at 48 kHz with the standard buffer and a USB DAC, and
   reported to apps, so that players can keep video in sync.
 - **It recovers by itself** from rate changes, unplugged devices, sleep, and restarts of the audio
   system or of its own parts.

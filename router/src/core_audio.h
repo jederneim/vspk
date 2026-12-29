@@ -10,9 +10,9 @@ namespace vspk {
 // Plays through AUHAL. One thread at a time, as its listeners follow the devices.
 class CoreAudioSystem final : public AudioSystem {
 public:
-    // buffer_frames: the IO buffer that this process wants on the device it looks for, as far as the
-    // device allows it; 0 leaves it as it is.
-    explicit CoreAudioSystem(std::uint32_t buffer_frames = 0);
+    // buffer: the IO buffer that this process wants on the device it looks for, at the device's rate and as far as
+    // the device allows it. margin_frames is the rest of the latency target.
+    explicit CoreAudioSystem(BufferChoice buffer = {}, std::uint32_t margin_frames = 0);
     ~CoreAudioSystem() override;
     std::vector<OutputDevice> outputs() override;
     DeviceResult find(const std::string &uid, OutputDevice *out) override;
@@ -27,11 +27,13 @@ private:
     class Listeners;
     std::uint64_t epoch() const;
     void follow(std::uint32_t id);
-    void choose_buffer(std::uint32_t id);
+    void choose_buffer(std::uint32_t id, std::uint32_t rate);
 
-    const std::uint32_t buffer_frames_;
-    // The last device that was asked for them, and what it made of it: it is not asked again for that.
+    const BufferChoice buffer_;
+    const std::uint32_t margin_frames_;
+    // The last device that was asked for a size, and what it made of it: it is not asked again for that.
     std::uint32_t asked_id_ = 0;
+    std::uint32_t asked_frames_ = 0;
     std::uint64_t asked_epoch_ = 0;
     std::uint32_t given_frames_ = 0;
     std::unique_ptr<Listeners> listeners_;  // null before watch()

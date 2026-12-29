@@ -88,6 +88,24 @@ void set_apps(xpc_object_t to, const std::vector<std::string> &apps) {
     });
 }
 
+void set_buffer(xpc_object_t to, const Buffer &buffer) {
+    if (buffer.step == VSPK_BUFFER_FRAMES) xpc_dictionary_set_int64(to, "buffer", buffer.frames);
+    else xpc_dictionary_set_string(to, "buffer", buffer_step_name(buffer.step).c_str());
+}
+bool read(xpc_object_t from, Buffer *out) {
+    std::int64_t frames = 0;
+    std::string name;
+    if (read(from, &frames)) {
+        if (!valid_buffer(frames)) return false;
+        *out = {VSPK_BUFFER_FRAMES, static_cast<std::uint32_t>(frames)};
+        return true;
+    }
+    if (!read(from, kMaxText, &name)) return false;
+    const std::optional<vspk_buffer> step = buffer_step(name);
+    if (step) *out = {*step, 0};
+    return step.has_value();
+}
+
 // ---- The router's status. Everything but the size, by name; one list for both directions.
 
 struct Writer {
@@ -135,7 +153,9 @@ bool visit(vspk_status &s, Visitor each) {
            each("late", s.late_frames) && each("lost", s.lost_frames) &&
            each("missed", s.missed_frames) && each("skipped", s.skipped_frames) &&
            each("clipped", s.clipped_samples) && each("restarts", s.output_restarts) &&
-           each("recording-lost", s.recording_lost_frames) && each("ahead", s.least_ahead_frames);
+           each("recording-lost", s.recording_lost_frames) && each("ahead", s.least_ahead_frames) &&
+           each("low-latency", s.step_latency_frames[0]) && each("standard", s.step_latency_frames[1]) &&
+           each("stable", s.step_latency_frames[2]);
 }
 
 // ---- What belongs to an HRTF, in a dictionary with other things
@@ -160,7 +180,7 @@ XpcRef encode(const Settings &s) {
     xpc_dictionary_set_int64(to.get(), "mode", s.mode);
     set_apps(to.get(), s.apps);
     xpc_dictionary_set_double(to.get(), "hold", s.hold);
-    xpc_dictionary_set_int64(to.get(), "buffer", s.buffer);
+    set_buffer(to.get(), s.buffer);
     xpc_dictionary_set_int64(to.get(), "margin", s.margin);
     xpc_dictionary_set_int64(to.get(), "rendering", s.rendering);
     xpc_dictionary_set_string(to.get(), "hrtf", s.hrtf.c_str());
@@ -206,7 +226,21 @@ bool valid_apps(const std::vector<std::string> &apps) {
 }
 bool valid_hold(double seconds) { return seconds >= 0 && seconds <= kMaxHold; }
 bool valid_buffer(std::int64_t frames) {
-    return frames == 0 || (frames >= kMinBuffer && frames <= kMaxFramesSetting);
+    return frames >= kMinBuffer && frames <= kMaxFramesSetting;
+}
+std::string buffer_step_name(vspk_buffer step) {
+    switch (step) {
+    case VSPK_BUFFER_LOW_LATENCY: return "low-latency";
+    case VSPK_BUFFER_STANDARD: return "standard";
+    case VSPK_BUFFER_STABLE: return "stable";
+    case VSPK_BUFFER_FRAMES: break;
+    }
+    return {};
+}
+std::optional<vspk_buffer> buffer_step(const std::string &name) {
+    for (const vspk_buffer step : {VSPK_BUFFER_LOW_LATENCY, VSPK_BUFFER_STANDARD, VSPK_BUFFER_STABLE})
+        if (name == buffer_step_name(step)) return step;
+    return std::nullopt;
 }
 bool valid_margin(std::int64_t frames) { return frames >= 0 && frames <= kMaxFramesSetting; }
 bool valid_rendering(std::int64_t rendering) {
@@ -277,7 +311,7 @@ XpcRef encode(const Changes &c) {
     if (c.mode) xpc_dictionary_set_int64(to.get(), "mode", *c.mode);
     if (c.apps) set_apps(to.get(), *c.apps);
     if (c.hold) xpc_dictionary_set_double(to.get(), "hold", *c.hold);
-    if (c.buffer) xpc_dictionary_set_int64(to.get(), "buffer", *c.buffer);
+    if (c.buffer) set_buffer(to.get(), *c.buffer);
     if (c.margin) xpc_dictionary_set_int64(to.get(), "margin", *c.margin);
     if (c.rendering) xpc_dictionary_set_int64(to.get(), "rendering", *c.rendering);
     if (c.hrtf) xpc_dictionary_set_string(to.get(), "hrtf", c.hrtf->c_str());
@@ -313,8 +347,8 @@ bool decode(xpc_object_t from, Changes *out, std::string *why) {
       } else if (name == "hold") {
           if ((good = read(value, &real) && valid_hold(real))) out->hold = real;
       } else if (name == "buffer") {
-          if ((good = read(value, &number) && valid_buffer(number)))
-              out->buffer = static_cast<std::uint32_t>(number);
+          Buffer buffer;
+          if ((good = read(value, &buffer))) out->buffer = buffer;
       } else if (name == "margin") {
           if ((good = read(value, &number) && valid_margin(number)))
               out->margin = static_cast<std::uint32_t>(number);
@@ -378,19 +412,18 @@ bool decode(xpc_object_t from, State *out) {
     xpc_object_t const settings = at(from, "settings");
     if (!is(settings, XPC_TYPE_DICTIONARY)) return false;
     Settings &s = out->settings;
-    std::int64_t buffer = 0, margin = 0;
+    std::int64_t margin = 0;
     const bool good =
         read(at(settings, "output"), kMaxUid, &s.output) &&
         read(at(settings, "output-name"), kMaxText, &s.output_name) &&
         read(at(settings, "mode"), VSPK_MODE_APPS, &s.mode) &&
         read_apps(at(settings, "apps"), &s.apps) && read(at(settings, "hold"), &s.hold) &&
-        valid_hold(s.hold) && read(at(settings, "buffer"), &buffer) && valid_buffer(buffer) &&
+        valid_hold(s.hold) && read(at(settings, "buffer"), &s.buffer) &&
         read(at(settings, "margin"), &margin) && valid_margin(margin) &&
         read(at(settings, "rendering"), VSPK_RENDERING_DOWNMIX, &s.rendering) &&
         read(at(settings, "hrtf"), kMaxHrtfName, &s.hrtf) && valid_hrtf(s.hrtf) &&
         read_values(settings, &s.values);
     if (!good) return false;
-    s.buffer = static_cast<std::uint32_t>(buffer);
     s.margin = static_cast<std::uint32_t>(margin);
 
     out->status.reset();

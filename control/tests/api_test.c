@@ -37,6 +37,11 @@ int main(void) {
           VSPK_ERROR_ARGUMENT);
     CHECK(strlen(why) == 4);
     CHECK(vspk_control_set(control, &settings, 1u << 20, NULL, 0) == VSPK_ERROR_ARGUMENT);
+    settings.buffer = (vspk_buffer)(VSPK_BUFFER_STABLE + 1);
+    CHECK(vspk_control_set(control, &settings, VSPK_SETTING_BUFFER, why, sizeof why) == VSPK_ERROR_ARGUMENT);
+    settings.buffer = VSPK_BUFFER_FRAMES;
+    settings.buffer_frames = 13;
+    CHECK(vspk_control_set(control, &settings, VSPK_SETTING_BUFFER, why, sizeof why) == VSPK_ERROR_ARGUMENT);
     settings.front_angle = VSPK_FRONT_ANGLE_DEFAULT;
     settings.side_angle = VSPK_SIDE_ANGLE_MAX + 1;
     CHECK(vspk_control_set(control, &settings, VSPK_SETTING_FRONT_ANGLE | VSPK_SETTING_SIDE_ANGLE, why,

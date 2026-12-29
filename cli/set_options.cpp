@@ -19,6 +19,19 @@ std::optional<std::uint32_t> frames(const std::string &text, double low) {
     return static_cast<std::uint32_t>(*value);
 }
 
+}  // namespace
+
+std::optional<BufferOption> parse_buffer(const std::string &text) {
+    if (text == "low-latency") return BufferOption{VSPK_BUFFER_LOW_LATENCY};
+    if (text == "standard") return BufferOption{VSPK_BUFFER_STANDARD};
+    if (text == "stable") return BufferOption{VSPK_BUFFER_STABLE};
+    const std::optional<std::uint32_t> number = frames(text, 14);
+    if (!number || *number == 0) return std::nullopt;
+    return BufferOption{VSPK_BUFFER_FRAMES, *number};
+}
+
+namespace {
+
 // "FRONT,SIDE,REAR", or "default".
 std::optional<SetOptions::Angles> angles(const std::string &text) {
     if (text == "default") return SetOptions::Angles();
@@ -56,7 +69,7 @@ bool take(SetOptions *o, const std::string &option, const std::string &v, bool *
     } else if (option == "--hold") {
         return bool(o->hold = number(v, 0, 86400));
     } else if (option == "--buffer") {
-        return bool(o->buffer = frames(v, 14));
+        return bool(o->buffer = v == "0" ? BufferOption{VSPK_BUFFER_STANDARD} : parse_buffer(v));
     } else if (option == "--margin") {
         return bool(o->margin = frames(v, 0));
     } else if (option == "--rendering") {
