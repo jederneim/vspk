@@ -1356,7 +1356,7 @@ layout, and the hint went. With "5.1 Surround" there is no hint, as decided.
 **F-173 Music at full scale can come a little above it, and the levels turn red.** A song with its peak at exactly 0 dB (44.1 kHz, 24 bit, decoded: never above 1.0) stayed
 at or below 1.0000 in the ring when `afplay` played it. VLC 3.0.24 with its default settings, at a volume of 100 %, gave up to 1.0129 = +0.11 dB within 9 s of the same place.
 Its own resampling is the likely reason, but this was not isolated. The levels are right, but so small an excess in float samples says little: the router clips only what is above
-full scale after rendering.
+full scale after rendering. A tolerance of 1 dB was considered; the user decided to keep red from 0 dB on.
 
 ## Rejected alternatives
 
