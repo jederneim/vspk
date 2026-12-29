@@ -117,7 +117,7 @@ no menu bar app (FINDINGS R-10, R-11).
 | M9 | Voicing: HRTF, room, LFE, level | done 2026-12-28 |
 | M10 | App | done 2026-12-28 |
 | M10b | Angles of the speakers | done 2026-12-28 |
-| M11 | Acceptance | open |
+| M11 | Acceptance | done 2026-12-29, with a limit at 176.4 and 192 kHz accepted (F-128, F-129) |
 
 ```
 M7 ──> M9 ──┐

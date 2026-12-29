@@ -895,8 +895,8 @@ which stereo is as loud as in the downmix.
 - It takes 4 to 6 % of a processor with a sound on one channel (downmix: 0.4 to 0.6 %, as in F-112), 5 to 7 % with
   sounds on all eight.
 - The live tests of recovery and of the modes, whose routers use the downmix, still pass on both.
-- Not tested live: a damaged shipped HRTF, which needs a broken app bundle, and the binaural rendering in the 30 min run
-  and under load (M11). The unit tests cover the first.
+- Not tested live: a damaged shipped HRTF, which needs a broken app bundle. The unit tests cover it. The 30 min run and load
+  followed in M11 (F-129).
 
 **F-123 A change of an angle is in use after 0.1 to 0.5 s** (both), measured from the call of `vspk_control_set` until the
 levels of the output changed, with a tone on L and the front speakers going from 5 to 60° and back:
@@ -999,6 +999,8 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 - A voice that goes around on 7 channels was heard in the directions shown on the screen, and a film scene with 8 channels without dropouts or
   noise (the same). The daemon missed no frame meanwhile. The ear alone would not prove the directions: the user pointed out that a bad
   contact of the plug gives wrong ones that sound plausible. The recording of the same film (F-130) shows the order of the channels.
+- Some minutes of music and video as usual, with Safari and VLC open, had nothing to complain about, and no frame was missed (the same).
+- VoiceOver on macOS 12 spoke the names and values of the controls, and moved the slider of an angle by 1° each (the same).
 
 ## Microphone permission
 
@@ -1032,7 +1034,8 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 
 - Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
 - Developer ID and notarized signing.
-- Listening on outputs other than the USB DAC, and multichannel films or games: only test files with 6 and 8 channels.
+- Listening on outputs other than the USB DAC, and commercial multichannel films or games: only test files with 6 and 8 channels.
+- VoiceOver on macOS newer than 12.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.
 - The broker's checks for code of the other architecture (Rosetta is not installed on the VM).
