@@ -1161,6 +1161,55 @@ passed, without a late or lost frame when the HRTF went to and fro during a soun
 - The chosen HRTF removed: the shipped one came back with its own values, in one change of the file. Imported again, it had the defaults.
 - The window with the licenses lists libmysofa, NullAudio and SADIE II only.
 
+## Silent channels and buffer steps
+
+**F-160 The convolver of M13 gives the same bits as the one before, and takes no longer with sound on all channels.** Two programs with the old and the new
+source played 120 random patterns of 3 s in which channels start, pause and end, at 44.1 to 192 kHz, with fixed and random callback sizes, on arm64 and
+x86_64: no bit differs.
+
+- That holds only if both get memory with the same alignment and callbacks of the same sizes. Otherwise the last bit differs even between two runs of the
+  old one, because the functions of Accelerate take another path then. The unit test therefore allocates everything with one alignment.
+- `vspk-convolver-bench` on the Mac, 192 kHz, 8 channels, 2048 frames, old and new in turn: idle 15.8 and 15.8 % of the buffer in the mean of 4 runs; with load and screen
+  saver 52.5 and 51.5 % in the mean of 10 runs of 7 s, longest callback 81 and 83 %.
+
+**F-161 Every step works at every rate on both machines** (2026-12-29, installed daemon with binaural rendering, `tests/endurance-checks.sh --only steps`). For each of 18
+combinations on the USB DAC and 6 on the VM's output, which offers 48 and 96 kHz only: the step chosen during a sound, three starts, and a sound of 8 s on 8 channels.
+
+| Reported latency, USB DAC | 44.1 kHz | 48 | 88.2 | 96 | 176.4 | 192 |
+|---|---|---|---|---|---|---|
+| Low latency | 21.0 ms | 19.5 | 18.0 | 16.8 | 16.5 | 15.5 |
+| Standard | 32.6 ms | 30.1 | 29.6 | 27.5 | 28.1 | 26.1 |
+| Stable | 55.8 ms | 51.5 | 52.8 | 48.8 | 51.4 | 47.5 |
+
+- No frame was late, lost or missed, and every one-second mean of the latency was within 0.44 ms of the target. The output had the frames of SPEC 5.1 each time, and the latency that the
+  state had named before the step was chosen.
+- After a change of the rate during a sound the output played with the size for the new rate within 8 s, and after a change of the step within 5 s.
+- A step and a number of frames are there again after a new start of the daemon.
+- `tests/daemon-live.sh`, all of it: 153 checks passed on the VM and 166 on the Mac. With a tone on one channel the daemon took 3.0 % of a processor on the VM and
+  1.4 % on the Mac with binaural rendering, where it had been 9.8 and 4.6 % (F-150, F-152).
+- At the least 755 frames were written ahead of what a callback needed on the Mac, 594 on the VM.
+
+**F-162 The results of S1 at 176.4 and 192 kHz hold, but at 192 kHz the step Standard misses frames more often than F-132 suggests** (Mac, USB DAC, installed daemon with
+the time recording of S1, 12 s per run, load and screen saver together). Longest callback, and runs with missed frames:
+
+| Rate | Step | 8 channels | 2 channels |
+|---|---|---|---|
+| 176.4 kHz | Low latency, 1024 | 87 %, 1 of 3: 1152 frames | 43 %, 0 of 3 |
+| | Standard, 2048 | 69 %, 0 of 3 | 34 %, 0 of 3 |
+| | Stable, 4096 | 75 %, 0 of 3 | 28 %, 0 of 3 |
+| 192 kHz | Low latency, 1024 | 118 %, 3 of 3: 2132 to 3459 | 51 %, 0 of 3 |
+| | Standard, 2048 | 111 %, 3 of 9: 4520 to 13656 | 34 %, 0 of 3 |
+| | Stable, 4096 | 96 %, 0 of 9 | 34 %, 0 of 3 |
+
+- **Stereo sound misses nothing with any step**, and about half of the time or more is in reserve.
+- With 8 channels at 192 kHz, Standard missed frames in 3 of 9 runs here and in 1 of 9 in S1: 4 of 18 together. The convolver is not slower than then (F-160).
+  The runs differ that much by themselves: the first three missed nothing, three of the next six did.
+- Stable missed nothing in these 9 runs nor in the 5 of S1. So it does help at 192 kHz, more than F-136 could tell, though up to 96 % of a buffer was used.
+- Idle, with load alone and with the screen saver alone, 18 runs with 8 channels, one for each step, rate and condition: none missed a frame. The longest callbacks took 37, 36 and 62 %.
+- No frame was late or lost in any run.
+
+**F-163 The app as it was works with the new protocol** (VM, 2026-12-29). With the step Stable, chosen with the CLI, it showed 51 ms at 48 kHz, as the daemon reported.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,

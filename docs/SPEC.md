@@ -853,8 +853,8 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   measurements (F-82).
 - On an old Mac, sound can break off for some milliseconds at high rates while other programs keep all processors
   busy and the screen saver runs. With 512 frames that happened at 176.4 and 192 kHz in every run with sound on 8 channels (F-132), and at
-  96 kHz in some (F-133). The step "Standard" nearly prevents it, for 11 to 12 ms more latency at 88.2 and 96 kHz and 16 to 17 ms above (F-136);
-  what remains is accepted. "Low latency" is for those who prefer less latency to that.
+  96 kHz in some (F-133). With the step Standard no run up to 176.4 kHz missed any, for 11 to 12 ms more latency at 88.2 and 96 kHz and 16 to 17 ms above (F-136).
+  At 192 kHz it still happened in 4 of 18 such runs with 8 channels, and with Stable in none of 14 (F-162). That is accepted; stereo sound missed nothing with any step.
 - The first long sound on an output that was never measured drifts by about 1 ms, more than section 9 allows, until the
   output's rate is known (F-93). Later sounds do not.
 - Unlisted apps in `apps` mode, and all apps in `on-demand`, lose the beginning of a sound that
