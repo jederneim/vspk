@@ -998,8 +998,8 @@ affect the sound.
   - The ranges are drawn on the circle as bands, with gaps where two meet. Those of the pair under the pointer, being dragged,
     or with the keyboard focus are strong, its speakers have the accent color, and its angle is shown in the listener's
     head. Beside the speakers there would be no room for it at 5 and 175°.
-  - C stands at 0° and cannot be moved. LFE has no direction: it is a plain square inside the circle, to the left behind the
-    listener. Straight behind would look like a direction, and in front it is too crowded.
+  - C stands at 0° and cannot be moved. LFE has no direction: it is a plain square inside the circle, to the left in front of the
+    listener. Straight in front would look like a direction.
   - Each speaker glows with the level of its channel, larger and stronger the louder it is, red above 0 dB. That shows where
     the sound is; how loud it is can be read from the meters in "Output".
   - A speaker that was clicked, or reached with the tab key, is moved by the arrow keys, 1° each, **to where the arrow

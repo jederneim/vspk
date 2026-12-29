@@ -28,8 +28,8 @@ struct SpeakersView: View {
         Speaker(channel: 6, pair: .rear, side: .left), Speaker(channel: 7, pair: .rear, side: .right),
     ]
     private static let center = 2, lowFrequencies = 3
-    /// LFE has no direction. So it does not stand on the circle, nor straight behind, which would look like one.
-    private static let low = (azimuth: 145.0, distance: 0.54)
+    /// LFE has no direction. So it does not stand on the circle, nor straight in front, which would look like one.
+    private static let low = (azimuth: 42.0, distance: 0.58)
 
     var body: some View {
         GeometryReader { space in
