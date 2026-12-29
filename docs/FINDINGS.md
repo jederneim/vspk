@@ -1323,10 +1323,20 @@ a line with a button that sets 7.1 Rear Surround again, which any client may do 
   that 7.1 material loses its separate rear channels, in every player that mixes down, and altogether in clients like those of F-144.
 - `AVPlayer` with the AAC file puts the surround of 5.1 on Ls and Rs with both setups.
 
-**F-148 Both machines froze during a run with the `WKWebView` player; the cause is not known.** The Mac's log ends 0.5 s after the player had opened its second
+**F-148 Both machines seemed to freeze during a run with the `WKWebView` player.** For the Mac F-149 explains it; for the VM the cause is not known. The Mac's log ends 0.5 s after the player had opened its second
 file (5.1 AAC, setup 7.1 Rear), and half a second after a change of the display's power state. The VM, which showed the Mac's screen through Screen Sharing and evaluated
 recordings at that moment, froze as well. Both had to be restarted by hand. There was no panic report and no error in the logs. Neither the player nor this project's driver is shown to be
 at fault. The run was not repeated. QuickTime Player, tried after that with Screen Sharing closed, played without trouble.
+
+**F-149 A screen saver that a script ends leaves the screen locked and black, with only the pointer moving** (Mac, macOS 12.7, 2026-12-29). It looks like a freeze, but the
+system runs and answers over ssh. It happened twice after tests that had started `ScreenSaverEngine` with `open` and ended it by asking it to quit.
+
+- The screen saver locks the screen even if no password is required after it (`sysadminctl -screenLock status` says "off"). `loginwindow` takes the lock away when it is told that
+  the user has become active. In its log that message is missing after a screen saver that was told to quit: over 50 starts and ends in half an hour left the lock in
+  place all the time, and keys went to a lock screen that showed nothing.
+- At the first time the screen had been locked for two hours, since 15:14, when the user restarted the Mac at 17:13. So the player in F-148 was not the reason.
+- What helps, without a restart or a password: `pmset displaysleepnow`, some seconds, `caffeinate -u -t 5`. The user becomes inactive and active again, and the lock went at once.
+- The state is in `CGSSessionScreenIsLocked` of `ioreg -n Root -d1`, which is there only while the screen is locked. `IOConsoleLocked` stayed "No".
 
 ## Rejected alternatives
 

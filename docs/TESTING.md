@@ -348,7 +348,8 @@ what it says. Everything else is checked over ssh, with `vspk status --json` and
 
 1. Over ssh, `caffeinate -u -t 2`, then `caffeinate -d -i -t SECONDS` for the time of the visit. Without it
    the display goes to sleep.
-2. Check that the screen is not locked: `ioreg -n Root -d1` shows `"IOConsoleLocked" = No`. If it is locked,
+2. Check that the screen is not locked: `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` finds nothing (`IOConsoleLocked` does
+   not show it, F-149). If it is locked, try what section 4 says about the screen saver. If that does not help,
    stop and ask the user. Agents never type a password, not even into a login window on the remote screen.
 3. Open `vnc://$VSPK_REMOTE`; the user has saved the login once. Click a window once to bring it to the front,
    then use it. Send text as single key presses.
@@ -367,6 +368,8 @@ Do not use `screencapture` over ssh: it succeeds but shows no windows.
 - On an output with an input stream, run the CLI as a LaunchAgent in the user's session. From a
   terminal the microphone dialog would block the start (F-40, F-41).
 - Restore what a test changes: rates, default output, power settings, configuration.
+- A test that starts the screen saver leaves the screen locked and black when it ends it (F-149). Afterwards quit the screen saver, run
+  `pmset displaysleepnow`, wait 10 s, run `caffeinate -u -t 5`, and check that `CGSSessionScreenIsLocked` is gone.
 - For a real sleep, turn File Sharing off first (the user does this); it may hold the Mac in
   dark wake. Confirm in `pmset -g log` that it entered sleep.
 
