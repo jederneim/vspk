@@ -1008,7 +1008,8 @@ affect the sound.
   - A speaker that was clicked, or reached with the tab key, is moved by the arrow keys, 1° each, **to where the arrow
     points** on the screen: on the left side, the left arrow makes the front angle larger, on the right side smaller. The
     side speakers take only up and down, because left and right would turn around at 90°.
-  - The open hand over the speakers belongs to the view and goes with it, also if the tab changes under the pointer.
+  - Over every speaker that can be moved the pointer is an open hand, and while one is dragged a closed one, wherever the pointer
+    is. It belongs to the view and goes with it, also if the tab changes under the pointer.
 - **Numbers**: for front, side and rear a field, also with decimals, a stepper of 1°, and the range below. "Reset" sets the
   three angles back to their defaults, and nothing else. It is off while they have them. The reset is one change, and so are
   changes of several pairs that are under way together.

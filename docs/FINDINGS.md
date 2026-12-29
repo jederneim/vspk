@@ -1398,6 +1398,11 @@ daemon, and after a change to 96 kHz in the part recovery the output did not cal
 - "Out of bounds host time" of coreaudiod is no sign of trouble on the VM: it comes from the virtual output's clock, with a period of 260 ms where the driver's
   is 16384 frames, and as often in parts that passed.
 
+**F-183 A cursor rectangle did not give the hand over the speakers** (Mac, macOS 12.7, 2026-12-30, seen by the user). In the view from above the pointer
+became an open hand only over the speaker that had been clicked. Over the others, and during every drag, it was the arrow. The view had a cursor rectangle
+(`addCursorRect`) over each speaker; why AppKit did not follow it was not looked into. The app now sets the pointer itself at every movement
+over a speaker, and turns the window's cursor rectangles off while one is held.
+
 ## Rejected alternatives
 
 | | Alternative | Why not |

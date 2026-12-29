@@ -121,7 +121,7 @@ struct SpeakersView: View {
         let handle = Box(active: isEnabled && pair == active)
             .rotationEffect(.degrees(-azimuth))
             .frame(width: 40, height: 40).contentShape(Circle())
-            .overlay { if isEnabled { OpenHand() } }
+            .overlay { if isEnabled { Hand(closed: drag?.pair == pair && drag?.side == speaker.side) } }
             .help(Texts.channels[speaker.channel].long)
             .onHover { inside in
                 // A neighbor may have been entered before this one is left.
@@ -178,15 +178,77 @@ private extension ArrowKey {
     }
 }
 
-/// The pointer over what can be dragged. As a rectangle of the window it goes with the view. A cursor that is pushed when
-/// the pointer comes would stay if the view goes before the pointer does.
-private struct OpenHand: NSViewRepresentable {
+/// The pointer over what can be dragged: an open hand, and a closed one while it is held. It is set at every movement.
+/// A cursor rectangle of the window is not enough: over speakers that had not been clicked, and during a drag, the
+/// arrow showed (F-183).
+struct Hand: NSViewRepresentable {
+    let closed: Bool
+
     final class Area: NSView {
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+        /// The one whose hand is shown. A neighbor may be entered before the last one is left.
+        private static weak var shown: Area?
+        private weak var heldIn: NSWindow?
+
+        var closed = false {
+            didSet {
+                if closed {
+                    if heldIn == nil {
+                        // Else the text fields' rectangles, or the lack of one, would bring back the arrow.
+                        window?.disableCursorRects()
+                        heldIn = window
+                    }
+                    show()
+                } else if oldValue {
+                    release()
+                    if isUnderPointer { show() } else { hide() }
+                }
+            }
+        }
+
+        private var isUnderPointer: Bool {
+            guard let window = window else { return false }
+            return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
+
+        private func show() {
+            Self.shown = self
+            (closed ? NSCursor.closedHand : NSCursor.openHand).set()
+        }
+
+        private func hide() {
+            guard Self.shown === self else { return }
+            Self.shown = nil
+            NSCursor.arrow.set()
+        }
+
+        private func release() {
+            heldIn?.enableCursorRects()
+            heldIn = nil
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate,
+                                                                  .activeInKeyWindow, .inVisibleRect], owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { show() }
+        override func mouseMoved(with event: NSEvent) { show() }
+        override func cursorUpdate(with event: NSEvent) { show() }
+        override func mouseExited(with event: NSEvent) { if !closed { hide() } }
+
+        /// The hand goes with the view, also if that goes before the pointer does.
+        override func viewWillMove(toWindow new: NSWindow?) {
+            super.viewWillMove(toWindow: new)
+            guard new !== window else { return }
+            release()
+            hide()
+        }
+        /// Clicks are for the speaker below.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ area: Area, context: Context) {}
+    func updateNSView(_ area: Area, context: Context) { area.closed = closed }
 }
 
 /// Alone, so that the levels draw nothing else again.

@@ -783,6 +783,61 @@ func keyboard() async {
     equal(named("First")?.state, .on)
 }
 
+/// The hand over the speakers, in the real window, never shown.
+@MainActor
+func pointer() async {
+    let f = await Fixture.connected()
+    f.model.tab = .speakers
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 1600), styleMask: [.titled],
+                          backing: .buffered, defer: true)
+    let view = NSHostingView(rootView: MainView(model: f.model))
+    window.contentView = view
+    func areas(_ view: NSView) -> [Hand.Area] {
+        (view as? Hand.Area).map { [$0] } ?? view.subviews.flatMap(areas)
+    }
+    func event(_ type: NSEvent.EventType, _ place: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    func middle(_ area: NSView) -> NSPoint {
+        area.convert(NSPoint(x: area.bounds.midX, y: area.bounds.midY), to: nil)
+    }
+    await until { view.layoutSubtreeIfNeeded(); return areas(view).count == 6 }
+    // None has been clicked.
+    for area in areas(view) {
+        NSCursor.arrow.set()
+        area.mouseMoved(with: event(.mouseMoved, middle(area)))
+        equal(NSCursor.current, .openHand)
+        area.updateTrackingAreas()
+        equal(area.trackingAreas.count, 1)
+    }
+    // A neighbor is entered before the last one is left.
+    let two = areas(view)
+    two[0].mouseMoved(with: event(.mouseMoved, middle(two[0])))
+    two[1].mouseMoved(with: event(.mouseMoved, middle(two[1])))
+    two[0].mouseExited(with: event(.mouseMoved, middle(two[1])))
+    equal(NSCursor.current, .openHand)
+    two[1].mouseExited(with: event(.mouseMoved, .zero))
+    equal(NSCursor.current, .arrow)
+
+    // Held, and let go beside it. The gesture itself needs a window on the screen.
+    two[0].closed = true
+    equal(NSCursor.current, .closedHand)
+    check(!window.areCursorRectsEnabled)
+    two[0].mouseExited(with: event(.mouseMoved, .zero))
+    equal(NSCursor.current, .closedHand)
+    two[0].closed = false
+    equal(NSCursor.current, .arrow)
+    check(window.areCursorRectsEnabled)
+
+    // The view goes while a speaker is held.
+    two[0].closed = true
+    f.model.tab = .output
+    await until { view.layoutSubtreeIfNeeded(); return areas(view).isEmpty }
+    await until { NSCursor.current == .arrow }
+    check(window.areCursorRectsEnabled)
+}
+
 /// The fields for the angles in the real window.
 @MainActor
 func angleFields() async {
@@ -1045,6 +1100,7 @@ Task { @MainActor in
     await hrtfValues()
     await meters()
     await keyboard()
+    await pointer()
     await angleFields()
     shortcuts()
     print(failures == 0 ? "ok" : "\(failures) failed")
