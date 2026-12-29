@@ -2,7 +2,7 @@
 
 An eight-channel virtual output device for macOS. Apps play to **Virtual Speakers** as they would to
 a 7.1 system; a router process renders that to two channels and plays it on a physical device of your
-choice.
+choice. With headphones, the channels sound like speakers around you.
 
 ```
  apps ──> Virtual Speakers ──> shared memory ──> router ──> physical device
@@ -19,19 +19,17 @@ choice.
 
 ## Status
 
-Phase 1 is complete: the driver, the broker, the router library with its C API, and the command line
-router `vspk`. It is a development version:
+Everything but an installer is there: the driver, the broker, the router library with its C API, binaural
+rendering, the daemon that runs the router in the background, the app for its settings, and the command line tool
+`vspk`. It is a development version:
 
-- The router makes a **plain stereo downmix**. Binaural rendering, which will make the channels sound
-  like speakers around you, is being built in Phase 2. The background service that runs the router
-  and the app for its settings exist. An installer comes after that.
 - There are no signed releases. The only way to install it is the development setup below, which is
   meant for test machines.
 - It supports macOS 12 and later on Apple silicon and Intel, but has been tested on two machines
   only: a Mac with macOS 12 (Intel) and a virtual machine with macOS 27 (Apple silicon). Bluetooth
   outputs are untested.
 
-[FINDINGS.md](docs/FINDINGS.md) lists how the result compares with the targets (F-99) and what has not
+[FINDINGS.md](docs/FINDINGS.md) lists how the result compares with the targets (F-99, F-129) and what has not
 been tested.
 
 ## Build

@@ -99,3 +99,94 @@ show_skips() {
             }
             END { if (line) print line }' | head -40 | sed 's/^/     skipped an IO cycle: /'
 }
+
+# ---- The installed daemon with settings of the test. The user's settings and clock offsets are set aside.
+
+USER_FILES="${HOME:?}/Library/Application Support/$BASE"
+USER_FILE_NAMES="settings.plist rate-offsets.plist"
+set_aside() {
+    local name
+    mkdir "$TEMP/user" || return
+    for name in $USER_FILE_NAMES; do
+        [ ! -e "$USER_FILES/$name" ] || cp -p "$USER_FILES/$name" "$TEMP/user/" || return
+    done
+    rm -f "${USER_FILES:?}/settings.plist"
+    crash_reports > "$TEMP/reports"
+}
+bring_back() {
+    local name
+    [ -d "$TEMP/user" ] || return
+    for name in $USER_FILE_NAMES; do
+        if [ -e "$TEMP/user/$name" ]; then
+            cp -p "$TEMP/user/$name" "$USER_FILES/"
+        else
+            rm -f "${USER_FILES:?}/${name:?}"
+        fi
+    done
+    rmdir "$USER_FILES" 2> /dev/null
+}
+# A crash at the end of the process shows nowhere else.
+crash_reports() { find "$HOME/Library/Logs/DiagnosticReports" -name 'vspk-*' 2> /dev/null | sort; }
+no_new_crash() {
+    sleep 10
+    crash_reports | diff "$TEMP/reports" - > "$TEMP/out"
+    check "there is no new crash report of vspk" [ ! -s "$TEMP/out" ]
+}
+
+# daemon_router NAME ARGUMENT...: start_router for the daemon, with binaural rendering. It takes the arguments of
+# `vspk run` that are settings, and leaves out --check and --record. The statistics are in $TEMP/NAME.jsonl.
+watcher=
+daemon_router() {
+    local name=$1 mode=on-demand hold=10 buffer=0 apps=()
+    shift
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --check) shift; continue ;;
+        --mode) mode=$2 ;;
+        --hold) hold=$2 ;;
+        --buffer) buffer=$2 ;;
+        --app) apps+=(--app "$2") ;;
+        esac
+        shift 2
+    done
+    end_daemon_router
+    vspk set --device "$output" --mode "$mode" --hold "$hold" --buffer "$buffer" --margin 256 \
+        --rendering binaural --hrtf default --room 0.5 --angles default ${apps[@]+"${apps[@]}"} ||
+        return 1
+    tone --wait-present 5 || return 1
+    start "$name.watcher" "$TOOLS/vspk-daemon-stats" "$TEMP/$name.jsonl"
+    watcher=$last
+    eventually 10 running_once "$name" && eventually 10 renders_binaural
+}
+renders_binaural() { status_is "daemon.rendering_used=\"binaural\"" "daemon.error=null"; }
+# The next one is another router, whose counters begin at 0.
+end_daemon_router() {
+    [ -n "$watcher" ] || return 0
+    end "$watcher"
+    watcher=
+    vspk set --device none
+}
+daemon_pid() { daemon_job | sed -n 's/^.*[^a-z]pid = \([0-9]*\)$/\1/p' | head -1; }
+cpu_time() { ps -o time= -p "$(daemon_pid)" | awk -F: '{ print $(NF - 1) * 60 + $NF }'; }
+percent() { bc <<< "scale=1; ($2 - $1) * 100 / $3"; }
+
+# ---- A job that watches the machine beside the router (tests/witness.c). Its lines are in $TEMP/witness.
+WITNESS=$BASE.test.witness
+start_witness() {
+    local plist=$TEMP/$WITNESS.plist argument
+    {
+        printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n'
+        printf '<key>Label</key><string>%s</string>\n<key>RunAtLoad</key><true/>\n' "$WITNESS"
+        printf '<key>ProcessType</key><string>Interactive</string>\n'
+        printf '<key>StandardOutPath</key><string>%s</string>\n' "$TEMP/witness"
+        printf '<key>StandardErrorPath</key><string>%s</string>\n' "$TEMP/witness.err"
+        printf '<key>ProgramArguments</key><array>\n'
+        for argument in "$(cd "$TOOLS" && pwd)/vspk-witness" 20000 "$output" 64; do
+            printf '<string>%s</string>\n' "$argument"
+        done
+        printf '</array></dict></plist>\n'
+    } > "$plist"
+    launchctl bootout "$DOMAIN/$WITNESS" 2> /dev/null
+    launchctl bootstrap "$DOMAIN" "$plist"
+}
+stop_witness() { launchctl bootout "$DOMAIN/$WITNESS" 2> /dev/null; }

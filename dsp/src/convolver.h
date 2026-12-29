@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "impulse_responses.h"
@@ -16,12 +17,15 @@ namespace vspk {
 // Convolves 8 channels with the responses for two ears, without a latency of its own.
 //
 // With a block of B frames, the first 2B samples of each response (the head) are applied directly.
-// The rest (the tail) is cut into partitions of B samples that are applied with FFTs of 2B. The
-// part of the tail that needs a block of input is due one block after that block is complete, and
-// the work for it is spread over that time. So callbacks of the same size do the same work.
+// The rest is cut into partitions of B samples that are applied with FFTs of 2B. The part that needs a
+// block of input is due one block after that block is complete, and the work for it is spread over that
+// time. So callbacks of the same size do the same work.
+//
+// Small blocks make the head cheap and the rest expensive. So at high rates there are several stages:
+// small blocks from the head to where larger ones can take over, at twice their size.
 class Convolver final : public Processor {
 public:
-    // block_frames: a power of two from 16 to 8192, or 0 for a choice by the rate.
+    // block_frames: a power of two from 16 to 8192, for one stage only, or 0 for a choice by the rate.
     explicit Convolver(std::shared_ptr<const ImpulseResponses> responses,
                        std::uint32_t block_frames = 0);
     ~Convolver() override;
@@ -33,10 +37,12 @@ public:
     std::uint32_t latency_frames() const override { return responses_->latency_frames; }
     void process(const float *in, float *out, std::uint32_t frames) VSPK_REALTIME override;
 
-    std::uint32_t block_frames() const { return block_; }
-    // Work done for the tail since prepare(), in multiply_add() of one block. For tests.
+    // Of the last stage.
+    std::uint32_t block_frames() const { return stages_.empty() ? 0 : stages_.back().block; }
+    // Work done with FFTs since prepare(), in multiply_add() of one block of the first stage, and how much
+    // of it there is for such a block. For tests.
     std::uint64_t tail_work() const { return tail_work_; }
-    std::uint64_t tail_work_per_block() const { return block_work_; }
+    std::uint64_t tail_work_per_block() const;
 
 private:
     struct Step {
@@ -48,25 +54,53 @@ private:
         std::uint64_t work_before;  // of the block's steps up to here
     };
 
+    struct ReleaseSetup {
+        void operator()(FFTSetup setup) const { vDSP_destroy_fftsetup(setup); }
+    };
+    // The samples of the responses from 2 * block up to the next stage or to the end.
+    struct Stage {
+        Stage(std::uint32_t block, std::size_t end, const ImpulseResponses &responses, std::size_t history);
+
+        DSPSplitComplex split(std::vector<float> &memory, std::size_t index) VSPK_REALTIME;
+        DSPSplitComplex input_spectrum(std::size_t slot, std::size_t channel) VSPK_REALTIME;
+        DSPSplitComplex response_spectrum(std::size_t partition, std::size_t channel,
+                                          std::size_t ear) VSPK_REALTIME;
+        // Does the share of the block's work that belongs to its first position_ frames. Returns how much.
+        std::uint64_t run_steps(const float *input) VSPK_REALTIME;
+        void run(const Step &step, const float *input) VSPK_REALTIME;
+        void start_block(std::size_t write) VSPK_REALTIME;
+
+        const std::uint32_t block;
+        const std::size_t history;
+        vDSP_Length fft_log2;
+        std::unique_ptr<std::remove_pointer_t<FFTSetup>, ReleaseSetup> setup;
+        std::size_t partitions = 0;
+
+        std::vector<float> responses_spectra;
+        std::vector<float> input_spectra;  // of the last blocks, a ring of partitions slots
+        std::size_t newest_slot = 0;
+        std::size_t block_start;  // in the input: the block that is being transformed
+
+        std::vector<Step> steps;
+        std::size_t next_step = 0;
+        std::uint64_t block_work = 0;
+        std::uint32_t position = 0;  // in the block
+
+        std::vector<float> sums;       // spectra, one per ear
+        std::vector<float> temporary;  // for the FFT
+        std::vector<float> samples;    // of one FFT
+        std::array<std::vector<float>, kEars> tail;       // being played
+        std::array<std::vector<float>, kEars> next_tail;  // being computed
+    };
+
     void read_input(const float *in, std::uint32_t frames) VSPK_REALTIME;
     void add_head(std::uint32_t frames) VSPK_REALTIME;
-    void run_steps(std::uint32_t position) VSPK_REALTIME;
-    void run(const Step &step) VSPK_REALTIME;
-    void start_block() VSPK_REALTIME;
-
-    DSPSplitComplex input_spectrum(std::size_t slot, std::size_t channel) VSPK_REALTIME;
-    DSPSplitComplex response_spectrum(std::size_t partition, std::size_t channel,
-                                      std::size_t ear) VSPK_REALTIME;
-    DSPSplitComplex split(std::vector<float> &memory, std::size_t index) VSPK_REALTIME;
 
     const std::shared_ptr<const ImpulseResponses> responses_;
     const std::uint32_t wanted_block_;
     bool silent_ = true;
 
-    std::uint32_t block_ = 0;
-    vDSP_Length fft_log2_ = 0;
-    FFTSetup setup_ = nullptr;
-    std::size_t partitions_ = 0;
+    std::vector<Stage> stages_;  // the smallest block first
 
     // The last samples of each channel, every one stored twice, history_ apart, so that any
     // history_ of them can be read in one piece.
@@ -75,22 +109,7 @@ private:
     std::size_t write_ = 0;
 
     std::array<std::array<std::vector<float>, kEars>, VSPK_CHANNELS> head_;  // reversed
-    std::vector<float> responses_spectra_;
-    std::vector<float> input_spectra_;  // of the last blocks, a ring of partitions_ slots
-    std::size_t newest_slot_ = 0;
-    std::size_t block_start_ = 0;  // in input_: the block that is being transformed
-
-    std::vector<Step> steps_;
-    std::size_t next_step_ = 0;
-    std::uint64_t block_work_ = 0;
     std::uint64_t tail_work_ = 0;
-    std::uint32_t position_ = 0;  // in the block
-
-    std::vector<float> sums_;       // spectra, one per ear
-    std::vector<float> temporary_;  // for the FFT
-    std::vector<float> samples_;    // of one FFT
-    std::array<std::vector<float>, kEars> tail_;       // being played
-    std::array<std::vector<float>, kEars> next_tail_;  // being computed
     std::array<std::vector<float>, kEars> mix_;
     std::vector<float> scratch_;
 };

@@ -9,7 +9,8 @@
                                                     that many sounds started with the right latency;
                                                     print how much of their beginning was skipped.
                                                     With --complete that must be nothing
-    router_stats.py FILE endurance SECONDS          the last sound: as "latency", and since the first
+    router_stats.py FILE endurance SECONDS [--witness FILE --live STATS]
+                                                    the last sound: as "latency", and since the first
                                                     record no frame was late, lost, missed or skipped
                                                     and no output restarted. Prints the least margin
     router_stats.py FILE summary                    print states, events, callbacks and counters
@@ -32,11 +33,17 @@ outputs wander by more than that (F-73). With --wander, each start may be off by
 mean by N / 4 for 20 starts or more, for fewer by as much more as chance makes it vary: with 6, 1 of 20
 means exceeded N / 4, though the 120 starts together were 0.6 frames off.
 
+With --witness FILE --live STATS, "endurance" looks at what tests/witness.c wrote meanwhile; STATS is the file the
+router still writes. If frames were missed, or were late or lost, only in seconds in which the witness, which has nothing
+to do with the router, was stopped too, and for long enough, the machine had paused: exits 3 instead of 1. The latency has
+to be right all the same.
+
 Prints what it found and exits 1 if that is not good enough. Needs only the standard library.
 """
 import argparse
 import json
 import math
+import os
 import sys
 import time
 
@@ -81,14 +88,11 @@ def judge_starts(records, wanted, wander):
         if abs(errors[-1]) > limit:
             print("a sound at %.1f s: %+.2f frames off" % (start["time"], errors[-1]))
             failed = 1
-    last = records[-1]
-    for name in FRAME_COUNTERS:
-        if last[name]:
-            print("%s frames: %d" % (name, last[name]))
+    before, last = records[0], records[-1]
+    for name in FRAME_COUNTERS + ("restarts",):
+        if last[name] != before[name]:
+            print("%s: %d" % (name, last[name] - before[name]))
             failed = 1
-    if last["restarts"]:
-        print("output restarts: %d" % last["restarts"])
-        failed = 1
     if len(all_sounds) != wanted:
         print("%d sounds, not %d" % (len(all_sounds), wanted))
         failed = 1
@@ -164,19 +168,69 @@ def least_ahead(records):
     return min(values) if values else None
 
 
-def judge_endurance(records, seconds):
+def troubles(witness):
+    """What the witness saw: the time in seconds since 1970, and what."""
+    found = []
+    with open(witness, encoding="utf-8") as file:
+        for line in file:
+            parts = line.split()
+            if len(parts) == 3 and parts[1] != "end" and line.endswith("\n"):
+                found.append((float(parts[0]), parts[1], float(parts[2])))
+    return found
+
+
+def stopped(beside, rate):
+    """For how many seconds the witness was stopped, whichever part of it."""
+    spans = sorted((at - (value / rate if what == "cycle" else value / 1000), at) for at, what, value in beside)
+    total, end = 0, 0
+    for start, stop in spans:
+        total += max(0, stop - max(start, end))
+        end = max(end, stop)
+    return total
+
+
+def explain(records, witness, live):
+    """Prints when frames went wrong and what the witness saw then. True if it saw enough each time."""
+    last = read(live)[-1]
+    zero = os.stat(live).st_mtime - last["time"]
+    seen = troubles(witness)
+    explained = True
+    for before, after in zip(records, records[1:]):
+        wrong = ["%s %d" % (name, after[name] - before[name]) for name in FRAME_COUNTERS
+                 if after[name] != before[name]]
+        if not wrong:
+            continue
+        beside = [t for t in seen
+                  if zero + before["time"] - 0.3 <= t[0] <= zero + after["time"] + 0.1]
+        frames = sum(max(0, after[name] - before[name]) for name in FRAME_COUNTERS)
+        # A short stop can cost a whole buffer, and a long one more than its own time.
+        enough = beside and frames <= 2 * stopped(beside, after["rate"]) * after["rate"] + after["buffer"]
+        explained = explained and bool(enough)
+        print("%s: %s; the witness: %s" % (
+            time.strftime("%H:%M:%S", time.localtime(zero + after["time"])), ", ".join(wrong),
+            ", ".join("%s %s.%03d %g" % (what, time.strftime("%H:%M:%S", time.localtime(at)),
+                                         at % 1 * 1000, value) for at, what, value in beside) or
+            "nothing"))
+    return explained
+
+
+def judge_endurance(records, seconds, witness=None, live=None):
     failed = judge_latency(records, seconds)
     if not sounds(records):
         return 1
     before, last = records[0], records[-1]
+    wrong = False
     for name in FRAME_COUNTERS + ("restarts",):
         if last[name] != before[name]:
             print("%s: %d" % (name, last[name] - before[name]))
-            failed = 1
+            wrong = True
+            failed = failed or name == "restarts"
+    if wrong and not (witness and explain(records, witness, live)):
+        failed = 1
     ahead = least_ahead(records)
     print("spare %d at the start; at the least %s frames ahead, buffer %d" % (
         sounds(records)[-1][0]["spare"], ahead, last["buffer"]))
-    return failed
+    return failed or (3 if wrong else 0)
 
 
 def show_summary(records):
@@ -302,6 +356,8 @@ def main():
     parser.add_argument("--complete", action="store_true")
     parser.add_argument("--limit", type=float, default=5)
     parser.add_argument("--wander", type=float, default=0)
+    parser.add_argument("--witness")
+    parser.add_argument("--live")
     options = parser.parse_args()
     if options.what == "recovered":
         return wait_recovered(options.file, int(options.value), options.since, options.reason,
@@ -319,7 +375,7 @@ def main():
     if options.what == "latency":
         return judge_latency(records, float(options.value))
     if options.what == "endurance":
-        return judge_endurance(records, float(options.value))
+        return judge_endurance(records, float(options.value), options.witness, options.live)
     if options.what == "summary":
         return show_summary(records)
     if options.what == "spare":

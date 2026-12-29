@@ -130,6 +130,25 @@ void every_rate() {
         CHECK(y == 0);
 }
 
+// The stages have to meet without a gap, wherever the responses end.
+void stages() {
+    const std::vector<float> in = noise(12000 * VSPK_CHANNELS, 1);
+    for (const std::size_t longest : {std::size_t{500}, std::size_t{1000}, std::size_t{2048},
+                                      std::size_t{2049}, std::size_t{8192}, std::size_t{9001}}) {
+        const auto responses = random_responses(longest, 192000);
+        const std::vector<double> wanted = direct(*responses, in);
+        Convolver convolver(responses);
+        for (const std::uint32_t size : {14u, 100u, 255u, 256u, 300u, 512u, 1024u, 4096u}) {
+            convolver.prepare(192000, 4096);
+            check_equal(render(convolver, in, [size] { return size; }), wanted, 5e-5);
+        }
+        CHECK(convolver.block_frames() == 4096);
+        convolver.prepare(192000, 4096);
+        std::uniform_int_distribution<std::uint32_t> any(1, 1500);
+        check_equal(render(convolver, in, [&] { return any(generator); }), wanted, 5e-5);
+    }
+}
+
 // One bad sample must not be heard for longer than the responses are.
 void bad_input() {
     const auto responses = random_responses(1000);
@@ -156,13 +175,13 @@ void bad_input() {
     check_equal(late, std::vector<double>(wanted.begin() + 2000 * kEars, wanted.end()), 2e-5);
 }
 
-void even_work() {
-    const auto responses = random_responses(14400);
+void even_work(double rate, std::uint32_t block, std::size_t length) {
+    const auto responses = random_responses(length, rate);
     const std::vector<float> in(VSPK_CHANNELS * 4096);
     std::vector<float> out(kEars * 4096);
     for (const std::uint32_t size : {14u, 100u, 256u, 300u, 512u, 1024u, 4096u}) {
-        Convolver convolver(responses, 256);
-        convolver.prepare(48000, 4096);
+        Convolver convolver(responses, block);
+        convolver.prepare(rate, 4096);
         std::uint64_t least = ~std::uint64_t{0}, most = 0;
         for (int i = 0; i < 500; i++) {
             const std::uint64_t before = convolver.tail_work();
@@ -172,17 +191,20 @@ void even_work() {
             most = std::max(most, work);
         }
         const double mean = static_cast<double>(convolver.tail_work_per_block()) * size / 256;
-        // No more than one FFT from the mean.
-        CHECK(static_cast<double>(most) <= mean + 9);
-        CHECK(static_cast<double>(least) >= mean - 9);
+        // No more than one FFT of each stage from the mean.
+        double margin = 9;
+        if (block == 0)
+            for (const std::uint32_t b : {1024u, 4096u}) margin += 9 * b / 256;
+        CHECK(static_cast<double>(most) <= mean + margin);
+        CHECK(static_cast<double>(least) >= mean - margin);
     }
 }
 
 std::atomic<int> allocations{0};
 
-void no_allocation() {
-    Convolver convolver(random_responses(14400));
-    convolver.prepare(48000, 4096);
+void no_allocation(double rate) {
+    Convolver convolver(random_responses(14400, rate));
+    convolver.prepare(rate, 4096);
     const std::vector<float> in = noise(4096 * VSPK_CHANNELS, 1);
     std::vector<float> out(4096 * kEars);
     malloc_logger = [](uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) {
@@ -207,9 +229,12 @@ void no_allocation() {
 int main() {
     any_callback_size();
     every_rate();
+    stages();
     bad_input();
-    even_work();
-    no_allocation();
+    even_work(48000, 256, 14400);
+    even_work(192000, 0, 57600);
+    no_allocation(48000);
+    no_allocation(192000);
     puts("ok");
     return 0;
 }

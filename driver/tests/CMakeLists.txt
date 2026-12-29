@@ -24,6 +24,7 @@ endfunction()
 
 vspk_driver_process_test(driver_test)
 vspk_driver_process_test(driver_test-tsan -fsanitize=thread)
+target_link_libraries(driver_test-tsan PRIVATE vspk-tsan-map)
 set_tests_properties(driver.driver_test-tsan PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
 
 # The parts that need no HAL.

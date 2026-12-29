@@ -3,12 +3,18 @@
 #
 # The acceptance run: builds, runs the unit tests, installs the build on this machine and on the test
 # Mac, runs every live test that needs nobody there, uninstalls and prints a summary. The two machines
-# work side by side. A part that fails does not stop the others. Takes about 85 minutes, or about 30
+# work side by side. A part that fails does not stop the others. Takes about 115 minutes, or about 60
 # with --quick, which leaves out the 30 min sound and idle sleep. Interrupts audio on both machines.
 #
 #   tests/acceptance.sh [--quick] [--local | --remote] [--only PART,...] [--no-unit]
 #
-# Parts: broker driver router recovery modes daemon starts load buffers long, and on the test Mac sleep idle.
+# Parts: broker driver router recovery modes daemon starts load buffers render daemon-starts daemon-load
+# daemon-buffers rates long, and on the test Mac sleep daemon-sleep idle. The routers of the first ones are those of
+# `vspk run` and play the downmix. Those of the parts daemon..., rates, long and idle are the installed daemon's, with
+# binaural rendering. The part render measures the time of the render callbacks.
+#
+# The result "paused" means that frames were missed only while the whole machine had stopped, as virtual machines do
+# (docs/FINDINGS.md F-127). It is not a failure, but such a part shows less than one that passed.
 #
 # The settings come from the environment or, for those that are not set there, from the file
 # tests/acceptance.conf, which git ignores: lines NAME=VALUE without quotes.
@@ -18,6 +24,8 @@
 #   VSPK_..._RATE, VSPK_..._OTHER         its rate and another one it offers, default 48000 and 44100
 #   VSPK_..._WANDER                       for USB outputs, see tests/router_stats.py; default 0
 #   VSPK_..._LOAD                         numbers of busy threads for the load tests, default 2,4
+#   VSPK_..._BUFFERS                      IO buffer sizes for the buffer tests, default 64,256,2048, and
+#                                         also 128 and 1024 with the downmix
 #
 # Exit code: 0 everything passed, 1 something failed, 2 usage. Output in logs/acceptance-*/.
 set -uo pipefail
@@ -36,7 +44,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 for part in ${only//,/ }; do
-    [[ " broker driver router recovery modes daemon starts load buffers long sleep idle " == *" $part "* ]] || usage
+    [[ " broker driver router recovery modes daemon starts load buffers render daemon-starts daemon-load \
+daemon-buffers rates long sleep daemon-sleep idle " == *" $part "* ]] || usage
 done
 if [ -f "$ROOT/tests/acceptance.conf" ]; then
     while IFS='=' read -r name value; do
@@ -75,9 +84,10 @@ run() {
     "$@" > "$file" 2>&1 < /dev/null &
     child=$!
     wait $child || result=FAIL
+    [ $result = FAIL ] || ! grep -q '^PAUSED' "$file" || result=paused
     printf '%s %s %s %d\n' "$machine" "$part" $result $((SECONDS - began)) >> "$log/$machine.results"
-    printf '%s  %-6s  %-9s  %s\n' "$(date +%H:%M)" "$machine" "$part" $result
-    [ $result = pass ]
+    printf '%s  %-6s  %-14s  %s\n' "$(date +%H:%M)" "$machine" "$part" $result
+    [ $result != FAIL ]
 }
 
 # stop_tree PID: ends the scripts below a process; each cleans up after itself
@@ -112,6 +122,7 @@ run_machine() {
     setting() { local name=VSPK_${upper}_$1; echo "${!name:-$2}"; }
     output=$(setting OUTPUT "") rate=$(setting RATE 48000) other=$(setting OTHER 44100)
     wander=$(setting WANDER 0) load=$(setting LOAD 2,4)
+    local buffers=$(setting BUFFERS "")
     local common=(--rate "$rate" --wander "$wander") live=(--"$machine" --no-install)
     [ -z "$output" ] || common+=(--output "$output")
     local sleeping=(--wander "$wander")
@@ -139,6 +150,7 @@ run_machine() {
         run "$machine" "$name" "$@" || install > "$log/$machine-$name-reinstall.txt" 2>&1
     }
     endurance() { "$ROOT/tests/endurance-live.sh" "${live[@]}" -- "${common[@]}" --load "$load" "$@"; }
+    binaural() { endurance --with daemon "$@"; }
 
     part broker "$ROOT/tests/broker-live.sh" "${live[@]}"
     part driver "$ROOT/tests/driver-live.sh" "${live[@]}"
@@ -149,13 +161,19 @@ run_machine() {
     [ -z "$output" ] || daemon+=(--output "$output")
     part daemon "$ROOT/tests/daemon-live.sh" "${live[@]}" -- "${daemon[@]}"
     part starts endurance --only starts
-    part load endurance --only load
-    part buffers endurance --only buffers
-    [ -n "$quick" ] || part long endurance --only long
+    part load endurance --only load --load-seconds 60
+    part buffers endurance --only buffers --buffers "${buffers:-64,128,256,1024,2048}"
+    part render "$ROOT/tests/render-live.sh" --"$machine"
+    part daemon-starts binaural --only starts
+    part daemon-load binaural --only load
+    part daemon-buffers binaural --only buffers --buffers "${buffers:-64,256,2048}"
+    part rates binaural --only rates
+    [ -n "$quick" ] || part long binaural --only long
     if [ "$machine" = remote ]; then
         let_sleep
         part sleep "$ROOT/tests/sleep-live.sh" --no-install -- "${sleeping[@]}"
-        [ -n "$quick" ] || part idle "$ROOT/tests/sleep-live.sh" --no-install -- --only idle \
+        part daemon-sleep "$ROOT/tests/sleep-live.sh" --no-install -- --with daemon "${sleeping[@]}"
+        [ -n "$quick" ] || part idle "$ROOT/tests/sleep-live.sh" --no-install -- --with daemon --only idle \
             "${sleeping[@]}"
     fi
 }
@@ -163,11 +181,11 @@ run_machine() {
 summary() {
     local machine part result seconds
     echo
-    printf '%-8s %-10s %-6s %s\n' machine part result minutes
+    printf '%-8s %-14s %-6s %s\n' machine part result minutes
     cat "$log"/*.results | while read -r machine part result seconds; do
-        printf '%-8s %-10s %-6s %5.1f\n' "$machine" "$part" "$result" "$(bc <<< "scale=1; $seconds / 60")"
+        printf '%-8s %-14s %-6s %5.1f\n' "$machine" "$part" "$result" "$(bc <<< "scale=1; $seconds / 60")"
         [ "$result" = pass ] ||
-            grep -hE '^(FAIL|error:)|\*\*\*Failed|skipped an IO cycle' \
+            grep -hE '^(FAIL|PAUSED|error:)|\*\*\*Failed|skipped an IO cycle' \
                 "$log/$machine-$part.txt" | head -12 | cut -c 1-200 | sed 's/^/             /'
     done
 }
@@ -177,7 +195,7 @@ main() {
     echo "output: $log"
     if [ -n "$unit" ]; then
         ctest=$(sed -n 's/^CMAKE_CTEST_COMMAND:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")
-        build_and_test() { cmake --build "$BUILD_DIR" -j 4 && "$ctest" --test-dir "$BUILD_DIR" -j3; }
+        build_and_test() { cmake --build "$BUILD_DIR" -j 4 && "$ctest" --test-dir "$BUILD_DIR" -j3 --output-on-failure; }
         run build unit build_and_test
     fi
     if take_build "$copy" > "$log/copy.txt" 2>&1; then
@@ -198,7 +216,11 @@ main() {
         echo "SOMETHING FAILED"
         exit 1
     fi
-    echo "everything passed"
+    if grep -q " paused " "$log"/*.results; then
+        echo "everything passed, but a machine had paused"
+    else
+        echo "everything passed"
+    fi
     exit 0
 }
 main

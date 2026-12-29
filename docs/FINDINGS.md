@@ -720,6 +720,56 @@ in percent of the buffer's duration, mean and 99.9th percentile:
   less. At 96 kHz, 256 take 21 %, 512 take 17 %, 1024 take 19 %.
 - Without realtime scheduling the means are the same, but the 99.9th percentile was up to twice as high (Mac).
 - The tests of `dsp/` pass on macOS 12 on the Mac too, including the sandbox of F-106.
+- Above 96 kHz F-128 replaced the blocks.
+
+**F-128 Missed frames at 176.4 and 192 kHz, and blocks of several sizes above 96 kHz** (M11). On the Mac, with binaural
+rendering in the installed daemon, the output skipped IO cycles at 192 kHz: three single ones in 2 min with buffers of 512 frames, and
+53,841 frames in 1 min with 1024 frames and 4 busy threads, as single cycles or a few together in nearly every second. At 176.4 kHz it was 1640 in 12 s
+under load. With the downmix none were missed at 192 kHz, neither in 2 min nor in 1 min under load. Up to 96 kHz none were either.
+
+Then a daemon that recorded every render callback, each case 3 times for 60 s, in changing order, with one block of 1024
+as until then ("before") and with several ("after"). At 192 kHz a buffer of 512 frames lasts 2667 us, and one of 1024 lasts 5333:
+
+| Buffer | Busy threads | Before: mean, longest (us) | Skipped cycles in the 3 runs | After: mean, longest (us) | Skipped |
+|---|---|---|---|---|---|
+| 512 | 0 | 1074-1122, 2297 | 0, 0, 0 | 379-462, 1211 | 0, 0, 0 |
+| 512 | 4 | 1534-1645, 2720 | 3, 1, 0 | 725-765, 1584 | 0, 0, 0 |
+| 1024 | 0 | 2156-2172, 3219 | 0, 0, 0 | 786-809, 2029 | 0, 0, 0 |
+| 1024 | 4 | 3089-3551, 5293 | 0, 1, 0 | 1367-1905, 3321 | 0, 0, 0 |
+
+- Before every skipped cycle the callback had taken 2528 to 2720 us, or 5293, of processor time: about the whole buffer. Its elapsed time was the same,
+  so it was not held up but computed. The thread had its realtime priority (97) all the time, and the system reported no limit of the
+  processor's speed.
+- So the same work takes up to 2.5 times as long as in the mean without load. The two processors of this Mac run two threads each, which share it, and the
+  clock changes. The screen saver makes it worse; in the benchmark it doubled the time at every rate. Nobody knew whether it had run in the
+  first measurement.
+
+One block size does not suit both ends of the responses: with small blocks the end is expensive, with large ones the start, which is
+applied without FFTs. Above 96 kHz there are now blocks of 256 frames, of 1024 from sample 2048 on, and of 4096 from sample 8192 on. Processor time as in
+F-109, in percent of the buffer's duration, before and after:
+
+| Rate | Mac, mean | Mac, 99.9 % | VM, mean | VM, 99.9 % |
+|---|---|---|---|---|
+| 176.4 kHz | 36.7, 14.7 | 44, 18-19 | 46, 20 | 72-78, 42-47 |
+| 192 kHz | 41.4, 16.4 | 45, 20-21 | 48-49, 21-22 | 79-80, 48-49 |
+
+Not everything is solved. The installed daemon with the new blocks, 35 s per run, buffers of 512 and 1024 frames, 176.4 and 192 kHz (Mac):
+
+| | Runs with missed frames |
+|---|---|
+| Without the screen saver, 0 or 4 busy threads | 0 of 5, besides the 12 of 60 s above |
+| Screen saver, no busy thread | 1 of 4: 1104 frames |
+| Screen saver and 4 busy threads | 7 of 14: 532 to 9888 frames |
+| The same with the downmix, 192 kHz | 0 of 3 |
+| The same at 48 and at 96 kHz | 0 of 1 each |
+
+- Under load the daemon took 23 to 31 % of a processor in 9 runs, with missed frames in 1, and 42 to 48 % in 9 others of the same kind, with
+  missed frames in 6. So the processor was slower then; the system did not say so.
+- Other sizes on the Mac at 192 kHz: 256 and 1024 take 23 %, 256 and 2048 19 %. A first block of 128 saves another 1 to 2 %, but the
+  99.9th percentile rises to 22-47 %.
+- At 96 kHz and below nothing has changed, because the sound was judged there (F-114 to F-117): the output is the same to the bit (both, noise on 8 channels with
+  any callback sizes). For that the memory of both had to be aligned alike: the FFT of Accelerate rounds the last bit differently on
+  arm64 if its data does not start at a multiple of 64 bytes, so the version before did not always give the same bits either.
 
 ## Daemon
 
@@ -845,8 +895,8 @@ which stereo is as loud as in the downmix.
 - It takes 4 to 6 % of a processor with a sound on one channel (downmix: 0.4 to 0.6 %, as in F-112), 5 to 7 % with
   sounds on all eight.
 - The live tests of recovery and of the modes, whose routers use the downmix, still pass on both.
-- Not tested live: a damaged shipped HRTF, which needs a broken app bundle, and the binaural rendering in the 30 min run
-  and under load (M11). The unit tests cover the first.
+- Not tested live: a damaged shipped HRTF, which needs a broken app bundle. The unit tests cover it. The 30 min run and load
+  followed in M11 (F-129).
 
 **F-123 A change of an angle is in use after 0.1 to 0.5 s** (both), measured from the call of `vspk_control_set` until the
 levels of the output changed, with a tone on L and the front speakers going from 5 to 60° and back:
@@ -868,6 +918,89 @@ The sliders are drawn without an `NSView` of their own there, so a test in the p
 **F-125 The user set the angles by ear in the app** (28 December 2026, on the Mac with headphones on the USB DAC), with 22/100/150° to
 compare with. Asked about the change of the sound, clicks and breaks, and about the look and use of the app's part,
 they had no complaint. When they stopped, the angles were 22/100/145°, and no frame had been late or lost.
+
+## Acceptance of Phase 2
+
+From M11, 29 December 2026.
+
+**F-126 ThreadSanitizer and `mach_vm_deallocate`** (Xcode 27.3, VM). Its wrapper of `mach_vm_deallocate` really unmaps first and clears the
+sanitizer's own records of that memory after. If another thread allocates at the same address in between, the records of the new memory
+are damaged, and the test crashes in `__tsan::MetaMap`, then or later. The three crash reports of the test runs until then fit this. A small program
+without vspk, in which one thread maps and unmaps 1 MB while others allocate, crashed there in 4 of 4 runs of at most 10 s. The wrapper of
+`munmap` clears first and unmaps after: with it 3 of 3 runs went well, with about 135,000 maps each. So test builds for
+ThreadSanitizer unmap with `munmap` (`protocol/tests/tsan_map.c`); no report is suppressed. After that, with a load average of
+about 10, 15 of 15 runs of `daemon_test-tsan`, 15 of 15 of `modes_test-tsan`, and 30 of 30 of `daemon_test` passed. `daemon_test` had failed once
+before M11 with its output lost, and that has not come back or been explained.
+
+**F-127 The VM stops now and then, for up to 0.1 s, also without vspk.** `vspk-witness` has nothing to do with vspk. It has threads with
+realtime scheduling that only sleep for 5 ms again and again, and a silent client of an output.
+
+- With the daemon, binaural rendering and no other load, the output missed frames in three seconds of 12 min: 4608, 1456 (and 323
+  frames were late) and 1104. In the same milliseconds both sleeping threads of the witness woke up to 78, 24 and 11 ms late, and its client
+  skipped 4096 and 1024 frames in the first two. In the first, the system log has the player, the daemon and the witness as skipping
+  within 1 ms.
+- Without vspk installed and with nothing else to do, a witness with IO buffers of 64 frames skipped cycles 12 times in 8 min on the output of the VM, and
+  another one on `NullAudioDevice_UID` 9 times, 7 of these in the same millisecond as the first. Each time it was 100 to 308 frames, that is
+  2 to 7 ms. With 512 frames such short stops go unnoticed: none in 10 min, though the threads woke up 7 ms late once.
+- Only once in these 8 min did a sleeping thread notice, too. With a single processor of the VM stopped, the others go on.
+  So a router with small buffers can miss frames while most of the machine runs; it did, 704 frames with buffers of 64 in one second in which a
+  witness with 512 frames saw nothing.
+- In the acceptance runs, with buffers of 64 frames in the router and in the witness, the router missed frames at 4 moments: 124, 284 and 232 frames while the
+  witness was stopped too, and 200 while it was not.
+- In the 30 min of the acceptance run frames were missed at two moments (1555 and 836, with 593 late). At both, all four sleeping threads and the
+  client of the witness had stopped, for up to 62 and 16 ms.
+
+Without vspk there is no router that could hold anything up, so these stops come from below the guest system. The
+host's load cannot be seen from inside. The live tests use this: with a witness of 64 frames beside the router, frames that went wrong
+in a second in which it was stopped too, and for long enough, are reported as a pause, all others as a failure
+(`tests/router_stats.py`, TESTING 3).
+
+**F-129 The targets of SPEC 9 at the end of Phase 2, with binaural rendering in the installed daemon** (`tests/acceptance.sh`). Mac: USB DAC at
+44.1 kHz with a drift of about 38 ppm, if no other rate is named.
+
+| Target | Mac | VM, 48 kHz |
+|---|---|---|
+| No late, lost or skipped frame at starts, output running | met: 0 | met: 0 |
+| The same during 30 min | met: 0, also no missed frame and no restart | **not met**: 593 late and 2391 missed at two moments, at which the VM had stopped (F-127) |
+| Latency at a start, ± the wander on USB, else ±2 frames | met: -18.1 to +14.8 frames | met |
+| ±5 frames in the mean of 20 starts, USB | met: -1.3 (`vspk run`) | |
+| Latency during a sound within ±1 ms | met: 0.39 ms at worst in 30 min, 0.36 ms under load and with buffers of 64 to 2048 | met: below 0.01 ms |
+| Same latency in all modes | met (`vspk run`) | met (`vspk run`) |
+| Idle sleep not prevented in any mode, with the app open | met in all three | cannot be tested |
+| Time of a callback, mean, 512 frames | met: 4.9 to 17.1 % up to 96 kHz, 16.4 % at 192 kHz | no target: 8 to 29 %, 21 % at 192 kHz |
+| Recovery within 5 s, without user action | met in every check, 0.96 s after a dark wake with the daemon | met in every check |
+
+- With 4 or 8 busy threads, 120 s each, and with other buffers, no frame was late, lost or missed on the Mac up to 96 kHz. At 176.4 and 192 kHz 632 and
+  832 were missed in 12 s with 4 busy threads (F-128); the screen saver was seen running shortly after.
+- Binaural rendering at 44.1 kHz took 3.6 % of a processor in the 30 min.
+- A dark wake and a real sleep during a sound, with the daemon and the app open: the sound went on by itself.
+- The VM offers 48 and 96 kHz only, so every other rate was tested on the Mac alone.
+
+**F-130 Channels and modes with real players** (Mac, VLC 3, recorded with `vspk dump` while a voice went from one channel to the next).
+
+- VLC with a FLAC file of 8 channels, and `afplay` with a WAV file of 8: each voice only on its own channel.
+- VLC plays the side channels of a 5.1 file (AAC) on the rear speakers (Rls and Rrs, 145°), not on the side ones (Ls and Rs, 100°). That is VLC's
+  choice; the other channels were right.
+- VLC mixes up the channels of MOV files with uncompressed sound of 6 or 8 channels, and of AAC files in Apple's 7.1 order. In the first case the
+  result is what comes out if the order in the file is taken for VLC's own, so this happens before the sound gets to the device.
+- In the mode `apps` with VLC on the list and the daemon, the output ran as soon as VLC was open, without a sound, and stopped within 5 s
+  of its end with a hold time of 2 s. Safari, which was not on the list, did not start it.
+- QuickTime Player with a MOV file of 8 channels, uncompressed: each voice only on its own channel.
+
+**F-131 The app with the real daemon, operated by hand** (VM, if not named otherwise).
+
+- The arrow keys move the sliders of the angles by 3° each, and the daemon has the new value at once. As in every app on macOS, sliders only get
+  the keyboard focus if "Keyboard navigation" is on in the system settings, which it is not by default. The fields beside them always do.
+- "For certain apps": an app added from the menu "Add App" while it was open turned the output on, and off again after the hold time once it was
+  closed. The window said so both times.
+- With the USB DAC unplugged for 25 s during a sound (Mac, by the user), the window showed that the output was missing, and the sound came back without any
+  action within the 5 s of SPEC 9, as the user saw it.
+- A film with a flash and a beep at the same moment looked and sounded in sync (Mac, by the user, QuickTime Player).
+- A voice that goes around on 7 channels was heard in the directions shown on the screen, and a film scene with 8 channels without dropouts or
+  noise (the same). The daemon missed no frame meanwhile. The ear alone would not prove the directions: the user pointed out that a bad
+  contact of the plug gives wrong ones that sound plausible. The recording of the same film (F-130) shows the order of the channels.
+- Some minutes of music and video as usual, with Safari and VLC open, had nothing to complain about, and no frame was missed (the same).
+- VoiceOver on macOS 12 spoke the names and values of the controls, and moved the slider of an angle by 1° each (the same).
 
 ## Microphone permission
 
@@ -901,7 +1034,8 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 
 - Real hardware on macOS newer than 12; Bluetooth outputs; outputs with input on real hardware.
 - Developer ID and notarized signing.
-- Listening on outputs other than the USB DAC, and multichannel films or games: only test files with 6 and 8 channels.
+- Listening on outputs other than the USB DAC, and commercial multichannel films or games: only test files with 6 and 8 channels.
+- VoiceOver on macOS newer than 12.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.
 - The broker's checks for code of the other architecture (Rosetta is not installed on the VM).

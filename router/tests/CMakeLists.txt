@@ -69,8 +69,7 @@ function(vspk_router_process_test name source)
       "${router_src}/router.cpp" "${CMAKE_SOURCE_DIR}/common/plist_file.cpp")
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include"
       "${CMAKE_SOURCE_DIR}/common")
-    target_sources(${name} PRIVATE tsan_map.c)
-    target_compile_definitions(${name} PRIVATE mach_vm_map=vspk_tsan_vm_map)
+    target_link_libraries(${name} PRIVATE vspk-tsan-map)
     target_compile_options(${name} PRIVATE ${ARGN})
     target_link_options(${name} PRIVATE ${ARGN})
     target_link_libraries(${name} PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
@@ -94,23 +93,25 @@ vspk_router_process_test(modes_test modes_test.cpp)
 vspk_router_process_test(modes_test-tsan modes_test.cpp -fsanitize=thread)
 vspk_router_process_test(change_test change_test.cpp)
 vspk_router_process_test(change_test-tsan change_test.cpp -fsanitize=thread)
+# keep_output.sh: a failure under load may not come again.
+set(keep "${CMAKE_SOURCE_DIR}/tests/keep_output.sh" "${CMAKE_BINARY_DIR}/failed-tests")
 foreach(suffix IN ITEMS "" "-tsan")
   add_test(NAME router.router_test${suffix}
-    COMMAND router_test${suffix} "$<TARGET_FILE:test_broker>")
+    COMMAND ${keep} "$<TARGET_FILE:router_test${suffix}>" "$<TARGET_FILE:test_broker>")
   set(tests router.router_test${suffix})
   # Rate changes and recovery, from the specification, in groups that take less than 40 s each.
   foreach(group IN ITEMS changes losses waits)
     add_test(NAME router.recovery_test${suffix}-${group}
-      COMMAND recovery_test${suffix} "$<TARGET_FILE:test_broker>" ${group})
+      COMMAND ${keep} "$<TARGET_FILE:recovery_test${suffix}>" "$<TARGET_FILE:test_broker>" ${group})
     list(APPEND tests router.recovery_test${suffix}-${group})
   endforeach()
   # The operating modes, from the specification: all groups at once, in less than 30 s.
   add_test(NAME router.modes_test${suffix}
-    COMMAND modes_test${suffix} "$<TARGET_FILE:test_broker>")
+    COMMAND ${keep} "$<TARGET_FILE:modes_test${suffix}>" "$<TARGET_FILE:test_broker>")
   list(APPEND tests router.modes_test${suffix})
   # Another processor while the router runs, levels, and waiting at the start.
   add_test(NAME router.change_test${suffix}
-    COMMAND change_test${suffix} "$<TARGET_FILE:test_broker>")
+    COMMAND ${keep} "$<TARGET_FILE:change_test${suffix}>" "$<TARGET_FILE:test_broker>")
   list(APPEND tests router.change_test${suffix})
   set_tests_properties(${tests} PROPERTIES TIMEOUT 180
     ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")

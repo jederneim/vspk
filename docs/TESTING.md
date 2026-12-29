@@ -86,7 +86,7 @@ and the wrapper.
 `tests/acceptance.sh` runs everything below that needs nobody at a machine: it builds, runs the unit
 tests, installs the build on both machines, runs all live tests on them side by side, uninstalls and
 prints a summary. It exits with 0 only if every part passed and both machines were left clean. A part
-that fails does not stop the others. It takes about 85 minutes, or 30 with `--quick`, which leaves out
+that fails does not stop the others. It takes about 115 minutes, or 60 with `--quick`, which leaves out
 the 30 min sound and idle sleep. `--only PART,...`, `--local`, `--remote` and `--no-unit` do less.
 
 What is particular to a machine comes from the environment or from `tests/acceptance.conf`, which git
@@ -109,11 +109,11 @@ VSPK_REMOTE_LOAD=4,8
 | Device | `devctl`, audio | Properties, channel order, presence, rates, volume |
 | Router | `devctl`, audio | Starts, latency, change of the processor, recovery, modes |
 | Daemon | `devctl`, audio | Settings, clients, playing again after everything that can stop it |
-| Endurance | `devctl`, audio | 30 min, on the test Mac with drift; CPU load, IO buffer sizes, many starts, sleep |
+| Endurance | `devctl`, audio | With binaural rendering: 30 min, on the test Mac with drift; CPU load, IO buffer sizes, all rates, many starts, sleep. Shorter with the downmix |
 
-A ThreadSanitizer test can end with a crash in `__tsan::MetaMap`, right after the shared memory was mapped (twice in
-about 20 runs of `modes_test-tsan`), or when it is unmapped (once in 24 runs of `daemon_test-tsan`). That is the sanitizer's own bookkeeping for the new memory, not the
-router's: run the test again. A crash anywhere else, or a report, counts.
+The tests of router and daemon that play scenarios leave what they printed in `failed-tests/` in the build directory if they
+fail or CTest ends them. Builds for ThreadSanitizer map and unmap the shared memory in a way the sanitizer can follow
+(`protocol/tests/tsan_map.c`, F-126). Any crash or report counts.
 
 Tests are scripts that need no interaction, print one line per check and exit nonzero on
 failure. They judge from `vspk status --json`, the statistics file and recorded WAV files, not
@@ -200,6 +200,7 @@ The operating modes (SPEC 5.6) have one:
 - `tests/sleep-live.sh -- --only idle` lets the test Mac fall asleep by itself in each mode,
   with the router running, and checks that the power log names idle sleep as the cause. It takes about
   13 minutes, during which the Mac cannot be reached; `--modes` selects modes.
+- With `--with daemon` after `--`, it does either with the installed daemon and the app open.
 
 ```
 tests/modes-live.sh --local -- --output AVIODevice --other 96000
@@ -235,24 +236,37 @@ The build without the development commands (SPEC 7.1) has the preset `release`: 
 `cmake --build --preset release`, `ctest --preset release`. The live tests need the other build, since they use
 `vspk run` and `vspk dump`.
 
-Acceptance adds one:
+Acceptance adds two:
 
+- `tests/render-live.sh` measures the time of the convolver's callbacks, on the test Mac also against SPEC 9.
 - `tests/endurance-live.sh` plays one sound for 30 min; sounds while other threads compute, which it
   records and searches for breaks; sounds with other IO buffer sizes of the router and of the app; and
-  many sounds that have to start the output, with and without load. `--only` selects parts. The load
+  many sounds that have to start the output, with and without load. The part `rates`, which does not run by default,
+  plays at every rate the output offers up to 192 kHz. `--only` selects parts. With `--with daemon` the installed
+  daemon plays them with binaural rendering, otherwise `vspk run` with the downmix. The daemon cannot record what
+  it plays, so with it only the counters and the latency are judged. The load
   (`vspk-load`) has a time limit of its own and ends with the script. Begin with few threads on a
   virtual machine: one froze under load. The part `display`, which does not run by default, sends the
   display to sleep and wakes it while its own output runs.
 
 ```
 tests/endurance-live.sh --local -- --output AVIODevice --only load --load 1
-tests/endurance-live.sh --remote -- --rate 44100 --wander 20 --minutes 30 --only long
+tests/endurance-live.sh --remote -- --rate 44100 --wander 20 --minutes 30 --only long --with daemon
 tests/endurance-live.sh --remote -- --only display --display-output UID
 ```
 
-After each part the script shows from the system log which processes skipped IO cycles, and when. If frames
-were missed and several processes skipped in the same millisecond, the machine had paused (F-86, F-98). The
-part fails all the same.
+After each part the script shows from the system log which processes skipped IO cycles, and when.
+
+A virtual machine pauses now and then, and then the router misses frames like everything else on it (F-127). To tell
+that from a fault, `vspk-witness` runs beside the router in these tests: a thread with realtime scheduling for each processor that only
+has to wake up every 5 ms, and a silent client of the same output that has nothing to do with this project. If a sound has
+frames that are late, lost, missed or skipped, and in **each** second in which that happened the witness was stopped too, and for long enough,
+the check begins with `PAUSED` instead of `FAIL` on a virtual machine, and the acceptance run calls the part "paused". The checks print
+both sides with their times. Everything else still fails: another latency, a restart of the output, or one single second that
+the witness does not explain. A paused part shows less than a passed one; repeat it if it matters.
+On a real Mac it stays a failure, because a router that computes too long can hold up the witness, too (F-128). Even on a virtual machine
+the witness does not see every stop of a single processor, and with IO buffers of 64 frames every such stop costs frames: there
+`VSPK_LOCAL_BUFFERS=256,2048` leaves them out.
 
 Binaural rendering (`dsp/tests`) needs neither audio nor an installation. Every test runs twice, the second
 time with all libraries, libmysofa included, under AddressSanitizer and UndefinedBehaviorSanitizer (`-asan`).
@@ -272,7 +286,11 @@ names each channel, and one that asks where it is) and spoken announcements. `vs
 it, and `vspk-listening join` puts them into one file, each announced and equally loud. Play such files quietly
 at first, and announce everything, so that a lost sound is not taken for a version.
 
-`vspk-convolver-bench` is no test: it measures the time of render callbacks (F-109) at the pace of a real
+Before judging directions by ear, check the headphones' plug and cable with a voice on L alone and on R alone, in plain stereo: each must be
+in one ear only. With a bad contact the directions are wrong and can still sound plausible, so a "sounds right" proves little by
+itself. The order of the channels is therefore also checked in a recording (`vspk dump`).
+
+`vspk-convolver-bench` is no test: it measures the time of render callbacks (F-128) at the pace of a real
 output. It is one file, which can be copied to a machine without anything else. Measure while nothing else runs.
 
 ```
@@ -291,9 +309,9 @@ takes twice as long as the one before (F-74). Installing (unless only the broker
 changed) and uninstalling restart it once each, `tests/driver-checks.sh` once more. With `--keep` a live test leaves its build
 installed, and with `--no-install` the next one uses that and restarts nothing.
 
-On the VM a run of `tests/router-live.sh` sometimes fails because of missed frames alone, when the
-machine has paused (F-86). Look for "overload" in the system log at that time. If it is not there, the
-machine is not the cause.
+On the VM a run of `tests/router-live.sh` or `tests/daemon-live.sh` sometimes fails because of missed frames alone, when the
+machine has paused (F-86, F-127). These have no witness: look for "overload" in the system log at that time, and run
+the part again.
 
 The app has two kinds of tests, neither of which needs a daemon, and a visit on both machines (section 3.1):
 
