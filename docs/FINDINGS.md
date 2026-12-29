@@ -955,6 +955,27 @@ host's load cannot be seen from inside. The live tests use this: with a witness 
 in a second in which it was stopped too, and for long enough, are reported as a pause, all others as a failure
 (`tests/router_stats.py`, TESTING 3).
 
+**F-129 The targets of SPEC 9 at the end of Phase 2, with binaural rendering in the installed daemon** (`tests/acceptance.sh`). Mac: USB DAC at
+44.1 kHz with a drift of about 38 ppm, if no other rate is named.
+
+| Target | Mac | VM, 48 kHz |
+|---|---|---|
+| No late, lost or skipped frame at starts, output running | met: 0 | met: 0 |
+| The same during 30 min | met: 0, also no missed frame and no restart | **not met**: 593 late and 2391 missed at two moments, at which the VM had stopped (F-127) |
+| Latency at a start, ± the wander on USB, else ±2 frames | met: -18.1 to +14.8 frames | met |
+| ±5 frames in the mean of 20 starts, USB | met: -1.3 (`vspk run`) | |
+| Latency during a sound within ±1 ms | met: 0.39 ms at worst in 30 min, 0.36 ms under load and with buffers of 64 to 2048 | met: below 0.01 ms |
+| Same latency in all modes | met (`vspk run`) | met (`vspk run`) |
+| Idle sleep not prevented in any mode, with the app open | met in all three | cannot be tested |
+| Time of a callback, mean, 512 frames | met: 4.9 to 17.1 % up to 96 kHz, 16.4 % at 192 kHz | no target: 8 to 29 %, 21 % at 192 kHz |
+| Recovery within 5 s, without user action | met in every check, 0.96 s after a dark wake with the daemon | met in every check |
+
+- With 4 or 8 busy threads, 120 s each, and with other buffers, no frame was late, lost or missed on the Mac up to 96 kHz. At 176.4 and 192 kHz 632 and
+  832 were missed in 12 s with 4 busy threads (F-128); the screen saver was seen running shortly after.
+- Binaural rendering at 44.1 kHz took 3.6 % of a processor in the 30 min.
+- A dark wake and a real sleep during a sound, with the daemon and the app open: the sound went on by itself.
+- The VM offers 48 and 96 kHz only, so every other rate was tested on the Mac alone.
+
 **F-130 Channels and modes with real players** (Mac, VLC 3, recorded with `vspk dump` while a voice went from one channel to the next).
 
 - VLC with a FLAC file of 8 channels, and `afplay` with a WAV file of 8: each voice only on its own channel.
