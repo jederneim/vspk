@@ -18,7 +18,7 @@
 namespace vspk {
 
 inline constexpr const char *kDaemonService = "io.github.jederneim.vspk.router";
-inline constexpr std::uint64_t kControlVersion = 1;
+inline constexpr std::uint64_t kControlVersion = 2;
 
 // Every message has the version. A request has kRequest and is answered with kResult (a vspk_result) and,
 // if that is not VSPK_OK, kMessage. A subscriber gets messages with kState, kOutputs or kLevels, any of

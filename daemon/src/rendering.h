@@ -21,7 +21,8 @@ using RenderingUsed = std::function<void(vspk_rendering used, const std::string 
 // router prepares it for one: meanwhile the old processor plays on or, at a new rate, there is silence.
 // Every processor has the same latency, so that a change does not need a new output.
 //
-// If the chosen HRTF cannot be used it takes the shipped one, with the values that belong to that, and if that fails too, the downmix.
+// If the chosen HRTF cannot be used it takes the shipped one, with the values that belong to that, and
+// if that fails too, the downmix.
 class Rendering {
 public:
     // The directories with the HRTFs: the shipped one and the imported ones.

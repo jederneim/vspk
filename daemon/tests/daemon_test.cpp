@@ -1037,7 +1037,7 @@ void foreign_messages() {
     w.start();
     Raw raw(w);
     CHECK(raw.result([](xpc_object_t) {}) == VSPK_ERROR_ARGUMENT);
-    CHECK(raw.result([](xpc_object_t m) { xpc_dictionary_set_uint64(m, vspk::key::kVersion, 2); }) ==
+    CHECK(raw.result([](xpc_object_t m) { xpc_dictionary_set_uint64(m, vspk::key::kVersion, 1); }) ==
           VSPK_ERROR_VERSION);
     CHECK(raw.result([](xpc_object_t m) { xpc_dictionary_set_string(m, vspk::key::kVersion, "1"); }) ==
           VSPK_ERROR_VERSION);

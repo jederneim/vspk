@@ -336,7 +336,6 @@ void Daemon::render(vspk_router *router, const Settings &settings) {
 // ---- Settings
 
 vspk_result Daemon::change(const Changes &changes, std::string *why) {
-    if (closing_) return *why = "the daemon ends", VSPK_ERROR_NO_DAEMON;
     Changes wanted = changes;
     if (wanted.hrtf == kShippedHrtf) wanted.hrtf = "";
     if (wanted.of_hrtf == kShippedHrtf) wanted.of_hrtf = "";
@@ -358,6 +357,7 @@ vspk_result Daemon::change(const Changes &changes, std::string *why) {
 
 // Uses and saves them, or leaves everything as it was.
 vspk_result Daemon::take(Settings next, std::string *why) {
+    if (closing_) return *why = "the daemon ends", VSPK_ERROR_NO_DAEMON;
     const Settings old = settings_;
     if (next.output.empty()) {
         next.output_name.clear();

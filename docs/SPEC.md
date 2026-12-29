@@ -876,7 +876,7 @@ over 1 s only, and the error of the placement (up to 15 frames) adds to that of 
   | `HRTFSettings` | a dictionary with the last four keys for each of the other HRTFs, by name, the shipped one as `KU100`; none |
 
   In a file from before there was `HRTFSettings` the values belong to the HRTF that is chosen in it. An entry whose name
-  is not one for an HRTF is ignored. Unknown keys in an entry stay with it, and go when the HRTF is deleted.
+  is not one for an HRTF is ignored, and one that is no dictionary counts as missing. Unknown keys in an entry stay with it, and go when the HRTF is deleted.
 
 - A change takes effect at once and is saved if the router accepted it. If it is refused, for instance because
   the output cannot be used, or if it cannot be saved, everything stays as it was and the client gets the
@@ -905,7 +905,7 @@ the app and the CLI use its C API.
 | import HRTF, delete HRTF (5.9) | done, or an error and its reason |
 | subscribe | first everything as it is, from then on changes of settings, state and the list of outputs, and, only if asked for, levels about 25 times a second |
 
-A request carries the protocol's version (1) and its name; a reply has a result, the values of `vspk_result`, and
+A request carries the protocol's version (2) and its name; a reply has a result, the values of `vspk_result`, and
 for an error a text in English.
 
 - **No audio passes here**, and no request makes the daemon write or read a path that the client names. For an

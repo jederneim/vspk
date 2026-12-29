@@ -148,8 +148,8 @@ vspk_result vspk_control_set(vspk_control *control, const vspk_settings *setting
                              char *why, size_t why_size);
 
 // Imports a SOFA file under a name, for vspk_settings.hrtf, and replaces an HRTF that has it already.
-// Does not choose it. The room and the angles of the replaced one stay. The caller opens the file, for reading, and closes it. Takes about a second, at
-// most 10.
+// Does not choose it. The room and the angles of the replaced one stay. The caller opens the file, for
+// reading, and closes it. Takes about a second, at most 10.
 vspk_result vspk_control_import_hrtf(vspk_control *control, const char *name, int file, char *why,
                                      size_t why_size);
 // Its room and angles go with it. If it is the chosen one, the shipped one is used from now on.
