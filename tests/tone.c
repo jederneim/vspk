@@ -209,6 +209,32 @@ static int wait_for_presence(const char *uid, bool wanted, double limit) {
     return 0;
 }
 
+// For --wait-present and --wait-absent. A process whose HAL is still being set up when a device comes or goes can miss
+// that for good (macOS 12, F-180), so a new one takes over every second. The time already waited is in the environment.
+static int wait_in_new_processes(char **argv, const char *uid, bool wanted, double limit) {
+    static const char waited_name[] = "VSPK_TONE_WAITED";
+    const char *text = getenv(waited_name);
+    const double waited = text ? atof(text) : 0, start = now();
+    while ((find(uid) != kAudioObjectUnknown) != wanted) {
+        const double here = now() - start;
+        if (waited + here > limit) {
+            puts("timeout");
+            return 1;
+        }
+        if (here > 1) {
+            char total[32];
+            snprintf(total, sizeof total, "%.6f", waited + here);
+            setenv(waited_name, total, 1);
+            execv(argv[0], argv);
+            perror(argv[0]);
+            return 1;
+        }
+        usleep(5000);
+    }
+    printf("after %.0f ms\n", (waited + now() - start) * 1000);
+    return 0;
+}
+
 static void set_rate(AudioObjectID device, Float64 rate) {
     const AudioObjectPropertyAddress address = global(kAudioDevicePropertyNominalSampleRate);
     check("set the rate",
@@ -404,9 +430,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (action && !strcmp(action, "--wait-present"))
-        return wait_for_presence(uid, true, number(value, 0, 60));
+        return wait_in_new_processes(argv, uid, true, number(value, 0, 60));
     if (action && !strcmp(action, "--wait-absent"))
-        return wait_for_presence(uid, false, number(value, 0, 60));
+        return wait_in_new_processes(argv, uid, false, number(value, 0, 60));
 
     const AudioObjectID device = find(uid);
     if (device == kAudioObjectUnknown) {

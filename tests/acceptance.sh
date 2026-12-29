@@ -3,14 +3,14 @@
 #
 # The acceptance run: builds, runs the unit tests, installs the build on this machine and on the test
 # Mac, runs every live test that needs nobody there, uninstalls and prints a summary. The two machines
-# work side by side. A part that fails does not stop the others. Takes about 115 minutes, or about 60
+# work side by side. A part that fails does not stop the others. Takes about 125 minutes, or about 80
 # with --quick, which leaves out the 30 min sound and idle sleep. Interrupts audio on both machines.
 #
 #   tests/acceptance.sh [--quick] [--local | --remote] [--only PART,...] [--no-unit]
 #
 # Parts: broker driver router recovery modes daemon starts load buffers render daemon-starts daemon-load
-# daemon-buffers rates steps long, and on the test Mac sleep daemon-sleep idle. The routers of the first ones are those of
-# `vspk run` and play the downmix. Those of the parts daemon..., rates, steps, long and idle are the installed daemon's, with
+# daemon-buffers rates steps channels long, and on the test Mac sleep daemon-sleep idle. The routers of the first ones are those of
+# `vspk run` and play the downmix. Those of the parts daemon..., rates, steps, channels, long and idle are the installed daemon's, with
 # binaural rendering. The part render measures the time of the render callbacks.
 #
 # The result "paused" means that frames were missed only while the whole machine had stopped, as virtual machines do
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 for part in ${only//,/ }; do
     [[ " broker driver router recovery modes daemon starts load buffers render daemon-starts daemon-load \
-daemon-buffers rates steps long sleep daemon-sleep idle " == *" $part "* ]] || usage
+daemon-buffers rates steps channels long sleep daemon-sleep idle " == *" $part "* ]] || usage
 done
 if [ -f "$ROOT/tests/acceptance.conf" ]; then
     while IFS='=' read -r name value; do
@@ -169,6 +169,7 @@ run_machine() {
     part daemon-buffers binaural --only buffers --buffers "${buffers:-64,256,2048}"
     part rates binaural --only rates
     part steps binaural --only steps
+    part channels binaural --only channels
     [ -n "$quick" ] || part long binaural --only long
     if [ "$machine" = remote ]; then
         let_sleep

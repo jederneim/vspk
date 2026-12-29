@@ -3,7 +3,7 @@
 #
 # Checks the installed router over a long time, under CPU load, with other IO buffer sizes and with
 # many sounds that have to start the output. Plays silence, and in the part "load" a tone at about -52
-# dBFS. Changes nothing on the machine that lasts. Needs devctl, the staging directory and somebody
+# dBFS; with the daemon always tones at -80 dBFS on all 8 channels, since it does not compute silent ones. Changes nothing on the machine that lasts. Needs devctl, the staging directory and somebody
 # logged in at the console. Prints one line per check, exits nonzero if one fails. Run by
 # tests/endurance-live.sh.
 #
@@ -23,7 +23,11 @@
 #   rates    sounds at every rate the output offers up to 192 kHz, without load and with the first of
 #            --load; the output gets its rate back
 #   steps    not run by default, and only with --with daemon: every step of the buffer at every rate the output offers
-#            up to 192 kHz, chosen during a sound, with short sounds and one of 8 s; takes about 20 s for each
+#            up to 192 kHz, chosen during a sound, with short sounds, one of 8 s, and another with the first of --load;
+#            takes about 30 s for each
+#   channels not run by default, and only with --with daemon: at the output's highest rate up to 192 kHz a sound on one
+#            channel, while others come and go on all 8, without load and with the first of --load. Compares the
+#            processor time with one channel and with 8
 #   display  not run by default: the display goes to sleep and wakes up while --display-output runs,
 #            which should be the display's own
 #
@@ -67,6 +71,8 @@ done
 . "$TOOLS/router-lib.sh"
 
 loads=(${load//,/ })
+# Silent channels take no time to render (SPEC 5.9), so with silence nothing would be tested.
+if [ $with = daemon ]; then quiet=(--channels 8 --gain 0.0001); else quiet=(--gain 0); fi
 busy=
 
 begin_load() {  # begin_load THREADS SECONDS
@@ -133,9 +139,18 @@ end_cpu() {
 measured() { grep -q '"offset_source":"measured"' "$TEMP/$name.jsonl"; }
 # The first router lets the output's rate be measured, and saves it for the others.
 measure_rate() {
+    [ $with = run ] || check "the daemon gets sound on all 8 channels" all_sound
     eventually 60 measured || { fail "the output's clock has been measured"; return 1; }
     sleep 12  # the smoothing of its time stamps
     mark
+}
+
+all_sound() {
+    start sound "$TONE" --seconds 5 "${quiet[@]}"
+    sleep 2
+    run "$TOOLS/vspk-watch" 1.5 levels
+    finish "$last"
+    awk '$1 == "levels" { for (i = 2; i <= 9; i++) if ($i <= 0) exit 1; found = 1 } END { exit !found }' "$TEMP/out"
 }
 
 # ---- Checks
@@ -145,7 +160,7 @@ check_long() {
     begin long --mode always --check || return
     measure_rate || return
     begin_cpu
-    tone --seconds "$seconds" --channels 8 --gain 0 || fail "a sound"
+    tone --seconds "$seconds" --channels 8 "${quiet[@]}" || fail "a sound"
     end_cpu
     sleep 1.5
     steady "$minutes min: no frame late, lost, missed or skipped, no restart, latency within 1 ms" \
@@ -154,14 +169,15 @@ check_long() {
 }
 
 check_load() {
-    local threads i=0
+    local threads i=0 sound=(--gain 0.005)
+    [ $with = run ] || sound=("${quiet[@]}")
     for threads in "${loads[@]}"; do
         i=$((i + 1))
         begin "load$threads" --mode always --record "$TEMP/load.wav" --check || return
         measure_rate || return
         begin_load "$threads" $((load_seconds + 30))
         begin_cpu
-        tone --seconds "$load_seconds" --gain 0.005 || fail "a sound"
+        tone --seconds "$load_seconds" "${sound[@]}" || fail "a sound"
         end_cpu
         echo "     load average $(load_average)"
         end_load
@@ -182,18 +198,18 @@ sounds_with() {
     local i
     mark
     for i in 1 2 3 4 5 6; do
-        tone --seconds 1.6 --gain 0 "$@" || fail "a sound"
+        tone --seconds 1.6 "${quiet[@]}" "$@" || fail "a sound"
         sleep 0.6
     done
     sleep 1
     check "  6 starts" judge starts 6 --wander "$wander"
     mark
-    tone --seconds 12 --gain 0 "$@" || fail "a sound"
+    tone --seconds 12 "${quiet[@]}" "$@" || fail "a sound"
     sleep 1.5
     steady "  12 s" 8
     mark
     begin_load "${loads[0]}" 30
-    tone --seconds 12 --gain 0 "$@" || fail "a sound"
+    tone --seconds 12 "${quiet[@]}" "$@" || fail "a sound"
     end_load
     sleep 1.5
     steady "  12 s with ${loads[0]} busy threads" 8
@@ -268,7 +284,7 @@ check_steps() {
         elif [ "$hz" -le 96000 ]; then standard=1024
         else standard=2048; fi
         vspk set --buffer standard || fail "the step standard"
-        start sound "$TONE" --seconds 60 --channels 8 --gain 0
+        start sound "$TONE" --seconds 60 "${quiet[@]}"
         eventually 5 state_is running || fail "a sound"
         run "$TONE" --device "$output" --set-rate "$hz" || fail "set the rate"
         check "the output changes to $hz Hz during a sound: plays within 8 s with $standard frames" \
@@ -279,7 +295,7 @@ check_steps() {
             step=${steps[$i]} frames=$((standard * (1 << i) / 2))
             vspk status
             foretold=$(sed -n 's/^daemon.step_latency=\[\(.*\)\]$/\1/p' "$TEMP/out" | cut -d, -f$((i + 1)))
-            start sound "$TONE" --seconds 60 --channels 8 --gain 0
+            start sound "$TONE" --seconds 60 "${quiet[@]}"
             sleep 1
             check "  $step during a sound" exits 0 vspk set --buffer "$step"
             check "    plays within 5 s with $frames frames" eventually 5 uses "$hz" "$frames"
@@ -289,13 +305,19 @@ check_steps() {
             end "$last"
             sleep 1
             mark
-            for _ in 1 2 3; do tone --seconds 1.6 --channels 8 --gain 0 || fail "a sound"; sleep 0.6; done
+            for _ in 1 2 3; do tone --seconds 1.6 "${quiet[@]}" || fail "a sound"; sleep 0.6; done
             sleep 1
             check "    3 starts" judge starts 3 --wander "$wander"
             mark
-            tone --seconds 8 --channels 8 --gain 0 || fail "a sound"
+            tone --seconds 8 "${quiet[@]}" || fail "a sound"
             sleep 1.5
             steady "    8 s" 5
+            mark
+            begin_load "${loads[0]}" 30
+            tone --seconds 8 "${quiet[@]}" || fail "a sound"
+            end_load
+            sleep 1.5
+            steady "    8 s with ${loads[0]} busy threads" 5
         done
     done
     vspk set --buffer standard || fail "the step standard"
@@ -304,13 +326,56 @@ check_steps() {
     ends_well steps
 }
 
+# cpu_of SECONDS: what the daemon takes meanwhile, in percent of a processor
+cpu_of() {
+    local before
+    before=$(cpu_time)
+    sleep "$1"
+    percent "$before" "$(cpu_time)" "$1"
+}
+come_and_go() {
+    local i
+    for i in 1 2 3 4 5 6 7 8; do tone --seconds 0.7 "${quiet[@]}" || fail "a sound"; sleep 0.6; done
+}
+check_channels() {
+    local hz one all sound
+    [ $with = daemon ] || { fail "the part channels needs --with daemon"; return; }
+    begin channels --mode always || return
+    measure_rate || return
+    hz=$(offered_rates | tr ' ' '\n' | sort -n | tail -1)
+    run "$TONE" --device "$output" --set-rate "$hz" || fail "set the rate"
+    check "the output runs at $hz Hz: ready within 8 s" eventually 8 at_rate "$hz"
+    sleep 12
+    mark
+    start one "$TONE" --seconds 120 --channels 2 --only 1 --gain 0.0001
+    sound=$last
+    sleep 4  # the sounds before have died away
+    one=$(cpu_of 12)
+    start all "$TONE" --seconds 14 "${quiet[@]}"
+    sleep 1
+    all=$(cpu_of 12)
+    finish "$last"
+    echo "     the daemon took $one % of a processor with sound on one channel, $all % on 8"
+    check "one channel takes less than 0.8 of the time of 8" [ "$(bc <<< "$one < 0.8 * $all")" = 1 ]
+    come_and_go
+    begin_load "${loads[0]}" 40
+    come_and_go
+    end_load
+    end "$sound"
+    sleep 1.5
+    steady "  the others came and went during a sound on one channel, also with ${loads[0]} busy threads" 40
+    run "$TONE" --device "$output" --set-rate "$rate" || fail "set the rate back"
+    eventually 8 at_rate "$rate" || fail "the output is back at $rate Hz"
+    ends_well channels
+}
+
 start_often() {  # start_often DESCRIPTION
     local i
     mark
     for ((i = 0; i < starts; i++)); do
         eventually 8 state_is idle || fail "idle again"
         sleep 1.5  # an output that has only just stopped starts faster (F-88)
-        tone --seconds 1.6 --gain 0 || fail "sound $i"
+        tone --seconds 1.6 "${quiet[@]}" || fail "sound $i"
     done
     sleep 1.5
     # Right after its start the output's time stamps cannot be smoothed, so the wander counts for the

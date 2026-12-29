@@ -86,7 +86,7 @@ and the wrapper.
 `tests/acceptance.sh` runs everything below that needs nobody at a machine: it builds, runs the unit
 tests, installs the build on both machines, runs all live tests on them side by side, uninstalls and
 prints a summary. It exits with 0 only if every part passed and both machines were left clean. A part
-that fails does not stop the others. It takes about 115 minutes, or 60 with `--quick`, which leaves out
+that fails does not stop the others. It takes about 125 minutes, or 80 with `--quick`, which leaves out
 the 30 min sound and idle sleep. `--only PART,...`, `--local`, `--remote` and `--no-unit` do less.
 
 What is particular to a machine comes from the environment or from `tests/acceptance.conf`, which git
@@ -239,14 +239,17 @@ The build without the development commands (SPEC 7.1) has the preset `release`: 
 
 Acceptance adds two:
 
-- `tests/render-live.sh` measures the time of the convolver's callbacks, on the test Mac also against SPEC 9.
+- `tests/render-live.sh` measures the time of the convolver's callbacks, with 512 frames and with those of the step "standard", on the
+  test Mac also against SPEC 9.
 - `tests/endurance-live.sh` plays one sound for 30 min; sounds while other threads compute, which it
   records and searches for breaks; sounds with other IO buffer sizes of the router and of the app; and
   many sounds that have to start the output, with and without load. The part `rates`, which does not run by default,
   plays at every rate the output offers up to 192 kHz. So does the part `steps`, only with the daemon: with each of the
-  three steps of the buffer, chosen during a sound, and changes the rate during a sound as well. `--only` selects parts. With `--with daemon` the installed
+  three steps of the buffer, chosen during a sound, with and without load, and changes the rate during a sound as well. The part
+  `channels`, also only with the daemon, plays at the highest rate on one channel while the others come and go. `--only` selects parts. With `--with daemon` the installed
   daemon plays them with binaural rendering, otherwise `vspk run` with the downmix. The daemon cannot record what
-  it plays, so with it only the counters and the latency are judged. The load
+  it plays, so with it only the counters and the latency are judged. With it the sounds are quiet tones (-80 dBFS) on all 8 channels and
+  never silence: silent channels are not computed (SPEC 5.9), so silence would test nothing. The load
   (`vspk-load`) has a time limit of its own and ends with the script. Begin with few threads on a
   virtual machine: one froze under load. The part `display`, which does not run by default, sends the
   display to sleep and wakes it while its own output runs.

@@ -821,9 +821,12 @@ Recording and logging happen outside the render callback, which only fills a pre
 | Latency during a sound | within ±1 ms of the target |
 | Same latency in all modes | yes |
 | Idle sleep with an idle router | not prevented in any mode |
-| Time of a render callback with binaural processing, test Mac, 512 frames | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 192 kHz, in the mean; met: 5 to 17 % (F-109), and 16 % at 192 kHz (F-128) |
+| Time of a render callback with binaural processing, test Mac, sound on 8 channels, 512 frames and the frames of the step Standard (5.1) | at most a quarter of the buffer's duration at 44.1-96 kHz, half at 176.4 and 192 kHz, in the mean; met: 5 to 17 % and 14 to 17 % (F-181) |
 | Latency added by binaural processing | below 1 ms (0.5 ms), and part of the reported latency |
 | Recovery after any event in section 8 | without user action, within 5 s of the cause ending; a sleep ends when the system has woken its drivers (F-85) |
+
+The first target holds with other programs busy, too, with one known exception on the test Mac: at 192 kHz with sound on
+8 channels, heavy load and a screen saver together, the step Standard can miss frames. The step Stable did not (F-162).
 
 The second value for the latency at a start is needed for USB outputs. Their time stamps swing around the
 true line by up to 0.4 ms with a period of seconds (F-73), and the latency of a single start is measured
@@ -1005,7 +1008,8 @@ affect the sound.
   - A speaker that was clicked, or reached with the tab key, is moved by the arrow keys, 1° each, **to where the arrow
     points** on the screen: on the left side, the left arrow makes the front angle larger, on the right side smaller. The
     side speakers take only up and down, because left and right would turn around at 90°.
-  - The open hand over the speakers belongs to the view and goes with it, also if the tab changes under the pointer.
+  - Over every speaker that can be moved the pointer is an open hand, and while one is dragged a closed one, wherever the pointer
+    is. It belongs to the view and goes with it, also if the tab changes under the pointer.
 - **Numbers**: for front, side and rear a field, also with decimals, a stepper of 1°, and the range below. "Reset" sets the
   three angles back to their defaults, and nothing else. It is off while they have them. The reset is one change, and so are
   changes of several pairs that are under way together.
