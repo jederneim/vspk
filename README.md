@@ -29,7 +29,7 @@ rendering, the daemon that runs the router in the background, the app for its se
   only: a Mac with macOS 12 (Intel) and a virtual machine with macOS 27 (Apple silicon). Bluetooth
   outputs are untested.
 
-[FINDINGS.md](docs/FINDINGS.md) lists how the result compares with the targets (F-99, F-129) and what has not
+[FINDINGS.md](docs/FINDINGS.md) lists how the result compares with the targets (F-181, F-182) and what has not
 been tested.
 
 ## Build
@@ -61,13 +61,13 @@ tools/deploy.sh uninstall       # the driver, the broker, the app and the daemon
 tools/devctl-remove.sh          # also the passwordless setup
 ```
 
-What remains are your settings and a small file with the measured clock offsets of your devices, in
+What remains are your settings, the HRTFs you imported, and a small file with the measured clock offsets of your devices, in
 `~/Library/Application Support/io.github.jederneim.vspk/`.
 
 ## Use
 
-Open **Virtual Speakers** in the Applications folder and choose an output. The app shows and changes everything
-below, and the angles and the room of each HRTF, and need not stay open. The same from the command line:
+Open **Virtual Speakers** in the Applications folder and choose an output. The app shows and changes the
+settings below and need not stay open. The same from the command line:
 
 ```bash
 vspk="/Applications/Virtual Speakers.app/Contents/MacOS/vspk"
@@ -85,6 +85,35 @@ daemon has no output.
 
 If the physical device also has an input, macOS may ask for access to the microphone, and playback waits
 for your answer. The router never uses the input, and works if you refuse.
+
+If Audio MIDI Setup has another speaker setup for Virtual Speakers than "7.1 Rear Surround", apps may leave channels
+out or mix them together. The app says so, except for 5.1, and has a button to set it right.
+
+### Headphones and loudspeakers
+
+With headphones, use binaural rendering, the default. For loudspeakers there is plain stereo:
+`vspk set --rendering downmix`.
+
+Binaural rendering uses an **HRTF**, which describes how a head and its ears change sound from each direction. One is
+included, and you can import others from SOFA files. Each HRTF keeps its own angles of the front, side and
+rear speakers and its own amount of room. In the app you drag the speakers in a view from above. On the command line:
+
+```bash
+"$vspk" set --hrtf FILE.sofa            # imports and chooses it; later by its name, or "default"
+"$vspk" set --angles 30,100,145 --room 0.5
+```
+
+### Buffer
+
+`vspk set --buffer` weighs latency against reserve. The latencies are those of a USB DAC at 48 kHz:
+
+| Buffer | Latency | For |
+|---|---|---|
+| `low-latency` | about 20 ms | games and instruments; the sound may break up when the Mac is busy |
+| `standard` (default) | about 30 ms | nearly everything |
+| `stable` | about 52 ms | sound that breaks up with `standard`, as it can at high sample rates on a busy Mac |
+
+At other rates the times are similar.
 
 ### Modes
 
@@ -114,8 +143,11 @@ the mode while the router runs. Programs can use the router through the C API in
 | `router/` | Router library `libvspkrouter` and its C API |
 | `daemon/` | The daemon: settings, the life of the router, the server for its clients |
 | `control/` | Client library `libvspkcontrol` and the messages of the control protocol |
+| `dsp/` | Binaural rendering: the convolver, the HRTFs and their import |
 | `cli/` | The executable `vspk`: command line and daemon |
 | `app/` | The settings app in Swift, a demo of it that needs no installation, and the bundle that also holds `vspk` |
+| `common/` | Small helpers that several parts share |
+| `third_party/` | libmysofa, which reads SOFA files |
 | `design/icons/` | The icon and its layered source |
 | `tests/`, `tools/` | Live tests, deployment |
 
@@ -130,5 +162,5 @@ the mode while the router runs. Programs can use the router through the C API in
 
 [Boost Software License 1.0](LICENSE). The driver is derived from Apple's NullAudio sample, whose
 [MIT license](LICENSES/NullAudio.txt) also applies to it. `vspk` contains libmysofa
-([BSD licenses](LICENSES/libmysofa.txt)). The HRTFs in `dsp/data` are from the SADIE II database of the
+([BSD licenses](LICENSES/libmysofa.txt)). The HRTF in `dsp/data` is from the SADIE II database of the
 University of York ([Apache License 2.0](LICENSES/SADIE-II.txt)).
