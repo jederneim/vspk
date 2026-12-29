@@ -2,7 +2,8 @@
 
 # Ad-hoc signs a target after linking, with the hardened runtime and a fixed identifier. The
 # broker and the devctl wrapper check the identifier and the code directory hashes. Also adds a
-# test that inspects the result.
+# test that inspects the result. What belongs into a bundle has to be there before: copy it with a command after the
+# link that is added before this call.
 function(vspk_sign target identifier)
   get_target_property(is_bundle ${target} BUNDLE)
   if(is_bundle)

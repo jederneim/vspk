@@ -8,8 +8,7 @@ target_link_libraries(vspk-driver-core PUBLIC vspk-protocol
   "-framework CoreAudio" "-framework CoreFoundation")
 
 set(icon "${PROJECT_SOURCE_DIR}/design/icons/VirtualSpeakers.icns")
-set_source_files_properties("${icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-add_library(vspk-driver MODULE driver.c "${icon}")
+add_library(vspk-driver MODULE driver.c)
 set_target_properties(vspk-driver PROPERTIES
   OUTPUT_NAME VirtualSpeakers
   BUNDLE ON
@@ -19,6 +18,12 @@ set_target_properties(vspk-driver PROPERTIES
   LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in;${icon}"
   C_VISIBILITY_PRESET hidden)
 target_link_libraries(vspk-driver PRIVATE vspk-driver-core)
+# Not with MACOSX_PACKAGE_LOCATION: that copies independently of the link, and so possibly after the signature.
+# Commands after the link run in the order in which they are added.
+add_custom_command(TARGET vspk-driver POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:vspk-driver>/Resources"
+  COMMAND ${CMAKE_COMMAND} -E copy "${icon}" "$<TARGET_BUNDLE_CONTENT_DIR:vspk-driver>/Resources"
+  VERBATIM)
 vspk_sign(vspk-driver "${VSPK_BASE_ID}.driver")
 
 add_executable(driver-load-test load_test.c)
