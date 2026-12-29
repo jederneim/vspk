@@ -1014,8 +1014,8 @@ denied silently, without a dialog or a delay, if the process is its own responsi
 
 ## Speaker setup in Audio MIDI Setup
 
-Study S2, December 2026. So far on the VM only (macOS 27.3); the Mac is still to come. The setup was chosen in Audio
-MIDI Setup ("Configure Speakers") or set through the HAL as Audio MIDI Setup does it, and the channels were read from
+Study S2, December 2026, on the VM (macOS 27.3) and the Mac (macOS 12.7). Both gave the same results except where a system is named. The setup
+was chosen in Audio MIDI Setup ("Configure Speakers") or set through the HAL as Audio MIDI Setup does it, and the channels were read from
 recordings with `vspk dump`, with a tone of its own on each channel.
 
 **F-140 coreaudiod keeps the setup itself, and the driver never hears of it.** `kAudioDevicePropertyPreferredChannelLayout`
@@ -1026,21 +1026,25 @@ made no difference: it was not called once, neither for a change nor at a start.
 and nothing in it can prevent one.
 
 **F-141 Any client can read, watch and set the setup.** An ordinary process of the user got one notification for each property
-(`srnd` and `dch2`, output scope) when Audio MIDI Setup applied a setup, and then read the new values. The daemon could therefore follow it
+(`srnd` and `dch2`, output scope) when Audio MIDI Setup applied a setup, and then read the new values. On the Mac only `srnd` came, since the stereo pair stayed 1 and 2. The daemon could therefore follow it
 as a client of the HAL, without a change of the shared memory protocol. After a restart of coreaudiod
 the listener has to be registered again with the new object (F-32).
 
 **F-142 The setup survives** a restart of coreaudiod, the device being hidden and returning, and the installation of another driver with the same UID.
 It is right as soon as the device is there again. Uninstalling the driver does not remove it from macOS's settings (as in
 F-54). A stored setup cannot be deleted through the HAL, only replaced by one with the driver's labels. A later version of the driver with
-another layout would thus not get through on a machine with a stored one. Not tested yet: a new login.
+another layout would thus not get through on a machine with a stored one.
+
+A new login is only half tested. After a hard restart of the Mac (F-148) with a new login the stored entry was still there, but its values were the
+driver's own at that time, so this does not show that a different setup comes back. It is to be expected: the entry is in a file of the
+system, not of the user, and coreaudiod reads it again at each of its starts.
 
 **F-143 What Audio MIDI Setup offers for the 8 channels.** It recognizes the driver's layout as "7.1 Rear Surround".
 
 | Setup | Labels of the channels 1 to 8 afterwards |
 |---|---|
 | (the driver's), 7.1 Rear Surround | L R C LFE Ls Rs Rls Rrs |
-| Stereo | L R - - - - - - |
+| Stereo, 2.0 Surround (macOS 12 only) | L R - - - - - - |
 | Quadraphonic | L R - - Ls Rs - - |
 | 5.1 Surround | L R C LFE Ls Rs - - |
 | 6.1 Surround | L R C LFE Ls Rs Cs - |
@@ -1049,6 +1053,7 @@ another layout would thus not get through on a machine with a stored one. Not te
 | Octagonal | L R C **Cs** Ls Rs **Lw Rw** |
 | 5.1.2 | refused: "Overlapping Channels" |
 
+- On macOS 12 the list is the same but for "2.0 Surround". Of its entries, 5.1, 7.1, 7.1 Rear and 2.0 were applied there, with the labels of this table.
 - "-" is the label `Unknown`. The number of channels stays 8.
 - The entry that reads like the usual one, "7.1 Surround", is the old cinema layout with five speakers in front. Its Lc and Rc are the channels that this
   project renders behind the listener, and the Cs of Hexagonal and Octagonal is the one rendered as LFE, through a low-pass.
@@ -1067,7 +1072,8 @@ another layout would thus not get through on a machine with a stored one. Not te
 The assignment by label (F-10) still works for every channel the setup has. With "Stereo", the dialog of a film from such a client is gone.
 
 **F-145 Players that use AVFoundation mix down to the setup themselves**, before the sound gets to the driver. QuickTime Player, `AVPlayer` and
-a `WKWebView` (the engine of Safari) gave the same result with AAC files:
+a `WKWebView` (the engine of Safari) gave the same result with AAC files. On the Mac this holds for `AVPlayer` and QuickTime Player; of the
+`WKWebView` there is only stereo with 7.1 Rear (F-148). Safari itself was not tested on either system.
 
 | Material | 7.1 Rear | 5.1 | Stereo |
 |---|---|---|---|
@@ -1078,20 +1084,41 @@ a `WKWebView` (the engine of Safari) gave the same result with AAC files:
 - QuickTime Player follows a change during playback, checked 1 s after it, in both directions.
 - Stereo material plays on L and R with every setup, so for music a setup changes nothing.
 - 5.1 material whose surround channels are labeled Rls and Rrs, like a WAV file with the usual channel mask 0x3F, plays on the rear speakers with 7.1 Rear, also in
-  `AVPlayer`. With 5.1 it plays on the side ones, at 0.71. That fits what VLC does in F-130; VLC itself is not tested with the setups yet.
+  `AVPlayer`. With 5.1 it plays on the side ones, at 0.71.
 
-**F-146 Recommendation: do not follow the setup.** It can be done, with a listener in the daemon and no change of driver or protocol, but it gives the user nothing.
+**F-146 Recommendation: do not follow the setup.** This holds for both systems. It can be done, with a listener in the daemon and no change of driver
+or protocol, but it gives the user nothing.
 
-- *Channels that apps send*: macOS already sees to that, without us. The project cannot improve on it, and every setup but 7.1 Rear Surround only takes away: the
-  player folds the surround into stereo before it is rendered binaurally, or the channels are lost.
+- *Channels that apps send*: macOS already sees to that, without us. The project cannot improve on it, and every setup but 7.1 Rear Surround takes channels away: the
+  player folds the surround into stereo before it is rendered binaurally, or the channels are lost. The one use of a smaller setup, 5.1 for films in VLC (F-147),
+  works without us as well.
 - *Speakers in the app*: showing fewer speakers would present this loss as a feature.
 - *Angles by label*: the labels say which channel is which, not where the listener wants it. The app sets the angles already, and the unusual setups would need
   directions that it does not have (Lc, Rc, Cs, Lw, Rw).
 - *Computation*: silent channels are left out anyway (M13), and a stereo song is silent on the other six with any setup.
 
-What is worth having is small: **a hint when the stored setup is not the driver's**. Someone who once chose "Stereo" or "7.1 Surround" for Virtual Speakers gets worse sound,
-for good, and nothing says why. The daemon would read the property and listen for it, the state would get a flag, and the app
+What is worth having is small: **a hint when the stored setup is neither 7.1 Rear Surround nor 5.1**. Someone who once chose "Stereo" or "7.1 Surround" for Virtual Speakers gets worse sound,
+for good, and nothing says why. 5.1 is left out because it can be a sensible choice (F-147). Nothing is ever set back without the user. The daemon would read the property and listen for it, the state would get a flag, and the app
 a line with a button that sets 7.1 Rear Surround again, which any client may do (F-141). This could be a part of M15 instead of an M14.
+
+**F-147 VLC plays 5.1 on the side speakers if the setup is 5.1** (Mac, VLC 3 with its default settings, WAV and AAC files).
+
+| Material | 7.1 Rear | 5.1 | Stereo |
+|---|---|---|---|
+| Stereo | L R | L R | L R |
+| 5.1 | L R C LFE, **surround on Rls Rrs** | L R C LFE, **surround on Ls Rs** | L + 0.71 (C + Ls), right alike, no LFE |
+| 7.1 | all 8 | side and rear on Ls Rs, at 0.5 each | L + 0.71 C + 0.25 (Ls + Rls), right alike, no LFE |
+
+- This explains F-130. VLC reads the setup when it opens the output. Its log says "swapping Surround and RearSurround channels for 7.1 Rear Surround", and it opens an
+  output with all 7.1 channels, on whose rear speakers it puts the surround of 5.1. With the setup 5.1 it finds only one pair and uses it.
+- So whoever wants the surround of 5.1 films in VLC at the side (100° instead of 145°) can choose "5.1 Surround" in Audio MIDI Setup. The price is
+  that 7.1 material loses its separate rear channels, in every player that mixes down, and altogether in clients like those of F-144.
+- `AVPlayer` with the AAC file puts the surround of 5.1 on Ls and Rs with both setups.
+
+**F-148 Both machines froze during a run with the `WKWebView` player; the cause is not known.** The Mac's log ends 0.5 s after the player had opened its second
+file (5.1 AAC, setup 7.1 Rear), and half a second after a change of the display's power state. The VM, which showed the Mac's screen through Screen Sharing and evaluated
+recordings at that moment, froze as well. Both had to be restarted by hand. There was no panic report and no error in the logs. Neither the player nor this project's driver is shown to be
+at fault. The run was not repeated. QuickTime Player, tried after that with Screen Sharing closed, played without trouble.
 
 ## Rejected alternatives
 
