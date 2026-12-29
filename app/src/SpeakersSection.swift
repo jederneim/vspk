@@ -63,7 +63,8 @@ struct SpeakersSection: View {
                     Button("Remove…") { removing = current?.id }
                         .disabled(current?.removable != true || model.importing)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    // The label of the menu was seen to be lost at times (macOS 27). Then that of the picture counts.
+                    Image(systemName: "ellipsis.circle").accessibilityLabel("Import or remove an HRTF")
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
