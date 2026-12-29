@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSL-1.0
 #
 # Measures the time of the convolver's render callbacks (vspk-convolver-bench) on this machine or the test Mac
-# (VSPK_REMOTE=user@host) and compares the means with SPEC 9: at 512 frames at most a quarter of the buffer's
-# duration up to 96 kHz, and half above. Needs no installation and plays nothing. Takes about a minute.
+# (VSPK_REMOTE=user@host). On the test Mac it compares the means with SPEC 9: at 512 frames at most a quarter of the
+# buffer's duration up to 96 kHz, and half above. The target is for that machine only. Needs no installation and plays nothing. Takes about a minute.
 #
 #   tests/render-live.sh --local | --remote
 set -uo pipefail
@@ -26,6 +26,7 @@ else
         result=$?; rm -f "$f"; exit $result' < "$copy/tools/vspk-convolver-bench"
 fi > "$copy/table" || { echo "FAIL the benchmark"; cat "$copy/table"; exit 1; }
 cat "$copy/table"
+[ "$1" = --remote ] || exit 0
 # The mean in percent of the buffer is the first number after the second bar.
 awk -F'|' 'NR > 1 {
         split($1, setup, " "); split($3, percent, " ")

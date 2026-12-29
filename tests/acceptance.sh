@@ -24,6 +24,8 @@
 #   VSPK_..._RATE, VSPK_..._OTHER         its rate and another one it offers, default 48000 and 44100
 #   VSPK_..._WANDER                       for USB outputs, see tests/router_stats.py; default 0
 #   VSPK_..._LOAD                         numbers of busy threads for the load tests, default 2,4
+#   VSPK_..._BUFFERS                      IO buffer sizes for the buffer tests, default 64,256,2048, and
+#                                         also 128 and 1024 with the downmix
 #
 # Exit code: 0 everything passed, 1 something failed, 2 usage. Output in logs/acceptance-*/.
 set -uo pipefail
@@ -120,6 +122,7 @@ run_machine() {
     setting() { local name=VSPK_${upper}_$1; echo "${!name:-$2}"; }
     output=$(setting OUTPUT "") rate=$(setting RATE 48000) other=$(setting OTHER 44100)
     wander=$(setting WANDER 0) load=$(setting LOAD 2,4)
+    local buffers=$(setting BUFFERS "")
     local common=(--rate "$rate" --wander "$wander") live=(--"$machine" --no-install)
     [ -z "$output" ] || common+=(--output "$output")
     local sleeping=(--wander "$wander")
@@ -159,11 +162,11 @@ run_machine() {
     part daemon "$ROOT/tests/daemon-live.sh" "${live[@]}" -- "${daemon[@]}"
     part starts endurance --only starts
     part load endurance --only load --load-seconds 60
-    part buffers endurance --only buffers
+    part buffers endurance --only buffers --buffers "${buffers:-64,128,256,1024,2048}"
     part render "$ROOT/tests/render-live.sh" --"$machine"
     part daemon-starts binaural --only starts
     part daemon-load binaural --only load
-    part daemon-buffers binaural --only buffers --buffers 64,256,2048
+    part daemon-buffers binaural --only buffers --buffers "${buffers:-64,256,2048}"
     part rates binaural --only rates
     [ -n "$quick" ] || part long binaural --only long
     if [ "$machine" = remote ]; then

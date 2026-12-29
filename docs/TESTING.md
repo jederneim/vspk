@@ -238,7 +238,7 @@ The build without the development commands (SPEC 7.1) has the preset `release`: 
 
 Acceptance adds two:
 
-- `tests/render-live.sh` measures the time of the convolver's callbacks and compares the means with SPEC 9.
+- `tests/render-live.sh` measures the time of the convolver's callbacks, on the test Mac also against SPEC 9.
 - `tests/endurance-live.sh` plays one sound for 30 min; sounds while other threads compute, which it
   records and searches for breaks; sounds with other IO buffer sizes of the router and of the app; and
   many sounds that have to start the output, with and without load. The part `rates`, which does not run by default,
@@ -261,9 +261,12 @@ A virtual machine pauses now and then, and then the router misses frames like ev
 that from a fault, `vspk-witness` runs beside the router in these tests: a thread with realtime scheduling for each processor that only
 has to wake up every 5 ms, and a silent client of the same output that has nothing to do with this project. If a sound has
 frames that are late, lost, missed or skipped, and in **each** second in which that happened the witness was stopped too, and for long enough,
-the check begins with `PAUSED` instead of `FAIL`, and the acceptance run calls the part "paused". The checks print
+the check begins with `PAUSED` instead of `FAIL` on a virtual machine, and the acceptance run calls the part "paused". The checks print
 both sides with their times. Everything else still fails: another latency, a restart of the output, or one single second that
 the witness does not explain. A paused part shows less than a passed one; repeat it if it matters.
+On a real Mac it stays a failure, because a router that computes too long can hold up the witness, too (F-128). Even on a virtual machine
+the witness does not see every stop of a single processor, and with IO buffers of 64 frames every such stop costs frames: there
+`VSPK_LOCAL_BUFFERS=256,2048` leaves them out.
 
 Binaural rendering (`dsp/tests`) needs neither audio nor an installation. Every test runs twice, the second
 time with all libraries, libmysofa included, under AddressSanitizer and UndefinedBehaviorSanitizer (`-asan`).

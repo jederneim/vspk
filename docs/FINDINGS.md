@@ -945,8 +945,12 @@ realtime scheduling that only sleep for 5 ms again and again, and a silent clien
 - Only once in these 8 min did a sleeping thread notice, too. With a single processor of the VM stopped, the others go on.
   So a router with small buffers can miss frames while most of the machine runs; it did, 704 frames with buffers of 64 in one second in which a
   witness with 512 frames saw nothing.
+- In the acceptance runs, with buffers of 64 frames in the router and in the witness, the router missed frames at 4 moments: 124, 284 and 232 frames while the
+  witness was stopped too, and 200 while it was not.
+- In the 30 min of the acceptance run frames were missed at two moments (1555 and 836, with 593 late). At both, all four sleeping threads and the
+  client of the witness had stopped, for up to 62 and 16 ms.
 
-Neither a thread that does nothing nor a client of another device can be held up by the router, so these stops come from below the guest system. The
+Without vspk there is no router that could hold anything up, so these stops come from below the guest system. The
 host's load cannot be seen from inside. The live tests use this: with a witness of 64 frames beside the router, frames that went wrong
 in a second in which it was stopped too, and for long enough, are reported as a pause, all others as a failure
 (`tests/router_stats.py`, TESTING 3).

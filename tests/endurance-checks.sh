@@ -81,13 +81,19 @@ judge() {
     stats_say "$TEMP/part.stats" "$@"
 }
 # steady DESCRIPTION SECONDS: judges the last sound. If frames went wrong only while something that has nothing
-# to do with the router was stopped too, the machine had paused, which no router can help (F-127).
+# to do with the router was stopped too, a virtual machine had paused, which no router can help (F-127). On a real
+# one the router itself may have held up the witness, by computing too long (F-128).
 steady() {
     local status=0
     judge endurance "$2" --witness "$TEMP/witness" --live "$TEMP/$name.jsonl" || status=$?
     case $status in
     0) ok "$1" ;;
-    3) echo "PAUSED $1" ;;
+    3) if [ "$(sysctl -n kern.hv_vmm_present 2> /dev/null)" = 1 ]; then
+           echo "PAUSED $1"
+           paused=1
+       else
+           fail "$1"
+       fi ;;
     *) fail "$1" ;;
     esac
 }
@@ -95,7 +101,7 @@ state_is() { status_is "state=\"$1\""; }
 begin() {  # begin NAME ARGUMENT...
     name=$1
     shift
-    marked=0
+    marked=0 paused=
     [ -z "$router_buffer" ] || [[ " $* " == *" --buffer "* ]] || set -- "$@" --buffer "$router_buffer"
     if [ $with = daemon ]; then daemon_router "$name" "$@"; else start_router "$name" "$@"; fi ||
         { fail "the router runs"; return 1; }
@@ -103,6 +109,11 @@ begin() {  # begin NAME ARGUMENT...
 end_router() { if [ $with = daemon ]; then end_daemon_router; else stop_router; fi; }
 # ends_well [NAME]: --check at its end, or for the daemon that it had no error and never fell back to the downmix.
 ends_well() {
+    if [ $with = run ] && [ -n "$paused" ]; then
+        # --check knows no pauses. Everything it looks at has been judged above, but it must not end in another way.
+        check "  SIGTERM ends the router; --check fails because of the pause" router_exits 6 "$1"
+        return
+    fi
     if [ $with = run ]; then
         check "  SIGTERM ends the router, --check passes" router_exits 0 "$1"
         return
