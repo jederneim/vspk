@@ -570,8 +570,8 @@ func licenses() {
     let files = try! FileManager.default.contentsOfDirectory(
         atPath: source.appendingPathComponent("LICENSES").path)
     let all = License.all(in: source)
-    equal(all.first?.id, "LICENSE")
-    equal(Set(all.map(\.id)), Set(files + ["LICENSE"]))
+    equal(all.map(\.id).sorted(), files.sorted())
+    check(!all.contains { $0.id == "LICENSE" }, "the project's own license is not one of others")
     for license in all {
         check(License.isKnown(license.id), "\(license.id) needs a name in Licenses.swift")
         check(license.text.count > 500, license.id)

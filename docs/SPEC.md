@@ -942,10 +942,10 @@ affect the sound.
   A shorter pause, as after a crash, is not shown.
 - The daemon's and the router's messages are translated into words that need no knowledge of routers and brokers. What
   the app does not know is shown as it is.
-- **Open source licenses**, in a window of its own, opened from the app menu: the project's `LICENSE` and
-  every file in `LICENSES/`, among them `NullAudio.txt`, libmysofa and the HRTF data, each complete and with
-  the name of the part it applies to. They are read from the app's bundle, so the window works without the
-  daemon. A test compares the bundle with `LICENSES/`.
+- **Open source licenses**, in a window of its own, opened from the app menu: every file in `LICENSES/`, that is
+  `NullAudio.txt`, libmysofa and the HRTF data, each complete and with the name of the part it applies to. The
+  project's own `LICENSE` is in the bundle, but not in this list. The texts are read from the bundle, so the window
+  works without the daemon. A test compares the bundle with `LICENSES/`.
 - **Icon**: that of the driver, from `design/icons/`: compiled from `VirtualSpeakers.icon` for macOS 26 and
   later, `VirtualSpeakers.icns` before.
 - Usable with the keyboard and VoiceOver; every control has a label.
