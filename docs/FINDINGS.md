@@ -1004,7 +1004,7 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 
 ## Settings for each HRTF
 
-**F-150 Angles and room change with the HRTF** (VM, 2026-12-29, virtual sound device at 48 and 96 kHz; the Mac is still to come).
+**F-150 Angles and room change with the HRTF** (VM, 2026-12-29, virtual sound device at 48 and 96 kHz).
 
 - `tests/daemon-live.sh`, all of it in one run: 133 checks passed. The HRTF went to and fro 5 times during a sound, each time with its own angles
   and room, without a late or lost frame. After a new start of the daemon the values were as before.
@@ -1019,6 +1019,10 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 - The same with a slider: its value came 2.6 s after the new HRTF and went to the old one. The app was built for this with a wait of 3 s
   instead of 0.15 s for the slider to rest, since the tool that operated it needs longer than 0.15 s from the slider to the list. In the app as
   it is, the slider's value was therefore saved before the HRTF changed, for the old one too.
+
+**F-152 Angles and room change with the HRTF on the Mac as well** (2026-12-29, USB DAC at 44.1 and 48 kHz). The same run as in F-150: 133 checks
+passed, without a late or lost frame when the HRTF went to and fro during a sound. The daemon took 4.6 % of a processor with binaural rendering and
+0.6 % with plain stereo.
 
 ## Microphone permission
 
