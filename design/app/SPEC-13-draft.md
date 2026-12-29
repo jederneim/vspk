@@ -74,10 +74,9 @@ mode, changes, failures, messages, licenses, icon) stay as they are in SPEC 13, 
 
 - **Latencies of the three steps.** The 26, 32 and 55 ms in the pictures are invented; the steps come from S1 and M13. The app
   needs the latency of the two steps that are not in use, which the control protocol does not give yet.
-- **Speaker setup of Audio MIDI Setup.** The design works without it. By what S2 has found so far, players mix down to
-  that setup before Virtual Speakers gets the sound, so at most a hint fits, "Audio MIDI Setup is not set to 7.1 Rear Surround",
-  at the top of "Output". The prototype can also draw the speakers that are left out with dashed lines; the user has not decided on
-  either.
+- **Speaker setup of Audio MIDI Setup.** Decided by the user after S2: a hint at the top of "Output" if the setup is neither
+  "7.1 Rear Surround" nor "5.1 Surround", with a button that sets "7.1 Rear Surround" (M15 in `docs/ROADMAP.md`). The dashed
+  speakers of the prototype are not needed. The words of the hint are still to be written.
 - **Where messages appear.** The model puts a refused change of binaural or plain stereo with those of the HRTF. It belongs to
   "Output" now, and the buffer to "Operation".
 - **To test on macOS 12**, where the prototype has not run: focus and arrow keys in the view from above, also after a click;

@@ -215,23 +215,24 @@ Decided by the user on 2026-12-29:
   keeps the choice in frames. The steps are those of F-136, and **the middle one is the default**, although it adds 11 to 12 ms
   at 88.2 and 96 kHz and 16 to 17 ms at 176.4 and 192 kHz.
 - The angles stay **alike for left and right**.
+- The speaker setup of Audio MIDI Setup is **not followed** (M14). The app gives a hint instead if it takes channels away (M15).
 
 | | Milestone | Needs | Machines | Status |
 |---|---|---|---|---|
 | S1 | Study: buffers and the cost of rendering | | test Mac | done 2026-12-29 (F-132 to F-136) |
-| S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | done 2026-12-29 (F-140 to F-148); recommends to withdraw M14 |
+| S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | done 2026-12-29 (F-140 to F-148) |
 | S3 | Study: design of the app | | none | done 2026-12-29, design in `design/app` |
 | M12 | Settings for each HRTF | | both, after S1 and S2 | |
 | M13 | Silent channels, three buffer steps | S1, M12 | both | |
-| M14 | Following the speaker setup, if S2 finds it worthwhile | S2, M13 | both | |
-| M15 | New design of the app | S3, M12 to M14 | both | |
+| M14 | Following the speaker setup | | | withdrawn 2026-12-29 (F-146) |
+| M15 | New design of the app, hint about the speaker setup | S2, S3, M13 | both | |
 | M16 | Acceptance | all | both | |
 
 ```
-S1 ───────┐
-M12 ──────┴─> M13 ──> M14 ──┐
-S2 ───────────────────^     ├──> M15 ──> M16
-S3 ─────────────────────────┘
+S1 ───┐
+M12 ──┴─> M13 ──┐
+S2 ─────────────┼─> M15 ──> M16
+S3 ─────────────┘
 ```
 
 S1, S2, S3 and M12 run in parallel. From M12 on, one milestone at a time changes the code, since they touch the
@@ -303,9 +304,16 @@ a late or lost frame.
 
 ### M14 Following the speaker setup
 
-Specified after S2, or withdrawn with the reason in FINDINGS.md.
+Withdrawn by the user on 2026-12-29, after S2. It could be done, but macOS and the players already act on the setup before the
+sound gets to the driver, so following it gives the user nothing (F-146). What remains is the hint in M15.
 
 ### M15 New design of the app
+
+- The design chosen in S3: `design/app/SPEC-13-draft.md`, with what it lists as open.
+- **Hint about the speaker setup**: if the setup stored for Virtual Speakers is neither "7.1 Rear Surround" nor "5.1 Surround", the
+  app says so, with a button that sets "7.1 Rear Surround". 5.1 is left out because it has a use with VLC (F-147). Nothing is set back
+  without the user. The daemon reads the setup as a client of the HAL, listens for changes, also after a restart of coreaudiod (F-141),
+  and reports it in its state; the driver and the shared memory protocol stay as they are.
 
 **Done when** the chosen design is there, every item of SPEC 13 works on both machines, and the user has tried it.
 
