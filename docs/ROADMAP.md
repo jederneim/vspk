@@ -220,7 +220,7 @@ Decided by the user on 2026-12-29:
 | S1 | Study: buffers and the cost of rendering | | test Mac | |
 | S2 | Study: speaker setup in Audio MIDI Setup | | VM; test Mac after S1 | |
 | S3 | Study: design of the app | | none | |
-| M12 | Settings for each HRTF | | both, after S1 and S2 | code and unit tests done; live tests on both machines open |
+| M12 | Settings for each HRTF | | both, after S1 and S2 | done on the VM (F-150, F-151); live tests on the Mac open |
 | M13 | Silent channels, three buffer steps | S1, M12 | both | |
 | M14 | Following the speaker setup, if S2 finds it worthwhile | S2, M13 | both | |
 | M15 | New design of the app | S3, M12 to M14 | both | |

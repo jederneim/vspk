@@ -1002,6 +1002,24 @@ in a second in which it was stopped too, and for long enough, are reported as a 
 - Some minutes of music and video as usual, with Safari and VLC open, had nothing to complain about, and no frame was missed (the same).
 - VoiceOver on macOS 12 spoke the names and values of the controls, and moved the slider of an angle by 1° each (the same).
 
+## Settings for each HRTF
+
+**F-150 Angles and room change with the HRTF** (VM, 2026-12-29, virtual sound device at 48 and 96 kHz; the Mac is still to come).
+
+- `tests/daemon-live.sh`, all of it in one run: 133 checks passed. The HRTF went to and fro 5 times during a sound, each time with its own angles
+  and room, without a late or lost frame. After a new start of the daemon the values were as before.
+- With the chosen file damaged at the start, the shipped HRTF stood in and the setting with its angles stayed.
+- An HRTF imported again kept its values. Deleted and then imported, it had the defaults.
+- The daemon took 9.8 % of a processor with binaural rendering and 0.4 % with plain stereo, with a tone on one channel.
+
+**F-151 A change that is under way in the app stays with its HRTF** (VM, 2026-12-29, the app with the real daemon, `settings.plist` read every 5 ms).
+
+- 44° typed for the front speakers and not entered, then another HRTF chosen: the file had the new HRTF first and, 0.1 s later, the 44° for the
+  old one. The new one kept its own.
+- The same with a slider: its value came 2.6 s after the new HRTF and went to the old one. The app was built for this with a wait of 3 s
+  instead of 0.15 s for the slider to rest, since the tool that operated it needs longer than 0.15 s from the slider to the list. In the app as
+  it is, the slider's value was therefore saved before the HRTF changed, for the old one too.
+
 ## Microphone permission
 
 **F-40 Outputs that also have an input trigger the microphone prompt** when a client starts IO,
