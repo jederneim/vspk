@@ -55,7 +55,11 @@ final class FakeControl: Control, @unchecked Sendable {
             }
             state.settings.outputName = output.name
         }
-        setting.apply(to: &state.settings)
+        if let hrtf = setting.kind.owner, !hrtf.isEmpty, hrtf != state.settings.hrtf,
+           !state.hrtfs.contains(where: { $0.name == hrtf }) {
+            return Refusal(result: VSPK_ERROR_ARGUMENT, why: "there is no such HRTF")
+        }
+        state.apply(setting)
         if state.settings.output == nil {
             state.settings.outputName = nil
             state.router = nil
@@ -72,21 +76,20 @@ final class FakeControl: Control, @unchecked Sendable {
         await wait()
         if let refusal = importRefusal { return refusal }
         imported.append(name)
-        // One of the same name is replaced.
-        state.hrtfs.removeAll { $0 == HRTF(name: name, shipped: false) }
-        state.hrtfs.append(HRTF(name: name, shipped: false))
+        // One of the same name is replaced, and its values stay.
+        if !state.hrtfs.contains(where: { $0.name == name }) { state.hrtfs.append(HRTF(name: name, shipped: false)) }
         sendState()
         return nil
     }
 
     @MainActor func deleteHRTF(name: String) async -> Refusal? {
         await wait()
-        guard state.hrtfs.contains(HRTF(name: name, shipped: false)) else {
+        guard state.hrtfs.contains(where: { $0.name == name && !$0.shipped }) else {
             return Refusal(result: VSPK_ERROR_ARGUMENT, why: "there is no such HRTF")
         }
         deleted.append(name)
+        if state.settings.hrtf == name { state.apply(.hrtf("")) }
         state.hrtfs.removeAll { $0.name == name }
-        if state.settings.hrtf == name { state.settings.hrtf = "" }
         sendState()
         return nil
     }

@@ -62,13 +62,26 @@ struct Settings: Equatable, Sendable {
     var angles = Angles()
 }
 
-/// One change of one setting.
+/// One change of one setting. HRTFs have the names of the setting: "" = the shipped one.
 enum Setting: Equatable, Sendable {
     case output(String?), mode(Mode), apps([String]), hold(Double)
-    case rendering(Rendering), hrtf(String), room(Double)
-    case angles([SpeakerPair: Double])  // of these pairs only
+    case rendering(Rendering), hrtf(String)
+    // These belong to an HRTF, which need not be the chosen one by the time the daemon gets them.
+    case room(Double, of: String)
+    case angles([SpeakerPair: Double], of: String)  // of these pairs only
 
-    enum Kind: Sendable { case output, mode, apps, hold, rendering, hrtf, room, angles }
+    /// Of several changes of one kind only the last counts.
+    enum Kind: Hashable, Sendable {
+        case output, mode, apps, hold, rendering, hrtf, room(of: String), angles(of: String)
+
+        /// The HRTF that it belongs to.
+        var owner: String? {
+            switch self {
+            case .room(let hrtf), .angles(let hrtf): return hrtf
+            default: return nil
+            }
+        }
+    }
 
     var kind: Kind {
         switch self {
@@ -78,28 +91,9 @@ enum Setting: Equatable, Sendable {
         case .hold: return .hold
         case .rendering: return .rendering
         case .hrtf: return .hrtf
-        case .room: return .room
-        case .angles: return .angles
+        case .room(_, let hrtf): return .room(of: hrtf)
+        case .angles(_, let hrtf): return .angles(of: hrtf)
         }
-    }
-
-    func apply(to settings: inout Settings) {
-        switch self {
-        case .output(let uid): settings.output = uid
-        case .mode(let mode): settings.mode = mode
-        case .apps(let apps): settings.apps = apps
-        case .hold(let seconds): settings.hold = seconds
-        case .rendering(let rendering): settings.rendering = rendering
-        case .hrtf(let name): settings.hrtf = name
-        case .room(let amount): settings.room = amount
-        case .angles(let angles): for (pair, degrees) in angles { settings.angles[pair] = degrees }
-        }
-    }
-
-    func isIn(_ settings: Settings) -> Bool {
-        var changed = settings
-        apply(to: &changed)
-        return changed == settings
     }
 }
 
@@ -112,6 +106,9 @@ struct Output: Equatable, Sendable {
 struct HRTF: Equatable, Sendable {
     var name: String
     var shipped: Bool
+    // What the settings have when it is chosen.
+    var room = 0.5
+    var angles = Angles()
 }
 
 enum RouterState: UInt32, Sendable {
@@ -134,6 +131,47 @@ struct ServiceState: Equatable, Sendable {
     var renderingUsed = Rendering.downmix
     var error: String?
     var hrtfs: [HRTF] = []
+
+    /// The chosen HRTF, "" for the shipped one also if it was set by its name.
+    var chosenHRTF: String {
+        hrtfs.first { $0.shipped }?.name == settings.hrtf ? "" : settings.hrtf
+    }
+
+    private func index(of hrtf: String) -> Int? {
+        hrtfs.firstIndex { hrtf.isEmpty ? $0.shipped : $0.name == hrtf && !$0.shipped }
+    }
+
+    /// Changes it as the daemon would.
+    mutating func apply(_ setting: Setting) {
+        switch setting {
+        case .output(let uid): settings.output = uid
+        case .mode(let mode): settings.mode = mode
+        case .apps(let apps): settings.apps = apps
+        case .hold(let seconds): settings.hold = seconds
+        case .rendering(let rendering): settings.rendering = rendering
+        case .hrtf(let name):
+            guard name != settings.hrtf else { return }
+            settings.hrtf = name
+            // One that is not in the list has just been imported.
+            let own = index(of: chosenHRTF).map { hrtfs[$0] } ?? HRTF(name: name, shipped: false)
+            settings.room = own.room
+            settings.angles = own.angles
+        case .room(let amount, let hrtf):
+            if hrtf == chosenHRTF { settings.room = amount }
+            if let index = index(of: hrtf) { hrtfs[index].room = amount }
+        case .angles(let angles, let hrtf):
+            for (pair, degrees) in angles {
+                if hrtf == chosenHRTF { settings.angles[pair] = degrees }
+                if let index = index(of: hrtf) { hrtfs[index].angles[pair] = degrees }
+            }
+        }
+    }
+
+    func has(_ setting: Setting) -> Bool {
+        var changed = self
+        changed.apply(setting)
+        return changed == self
+    }
 }
 
 enum Connection: Equatable, Sendable {

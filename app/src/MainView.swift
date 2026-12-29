@@ -270,9 +270,12 @@ private struct RenderingSection: View {
                 Divider()
                 hrtf
                 Divider()
-                room(settings.room)
+                // With the HRTF these change as a whole, so that a movement or a typed number does not go on
+                // with the values of another one.
+                let shown = model.selectedHRTF
+                room(settings.room, of: shown).id(shown)
                 Divider()
-                AnglesView(model: model, angles: settings.angles)
+                AnglesView(model: model, hrtf: shown, angles: settings.angles).id(shown)
             }
         }
         .alert("Remove “\(removing ?? "")”?", isPresented: Binding(
@@ -313,13 +316,13 @@ private struct RenderingSection: View {
         }
     }
 
-    private func room(_ amount: Double) -> some View {
+    private func room(_ amount: Double, of hrtf: String) -> some View {
         HStack(spacing: 12) {
             Text("Room")
                 .accessibilityHidden(true)
             // Not as the slider's own labels: to VoiceOver those are buttons.
             end("None")
-            Slider(value: Binding(get: { amount }, set: { model.setRoom($0) }), in: 0...1) { Text("Room") }
+            Slider(value: Binding(get: { amount }, set: { model.setRoom($0, of: hrtf) }), in: 0...1) { Text("Room") }
             .labelsHidden()
             .accessibilityValue("\(percent(amount)) percent")
             .help("How much of a room is heard. It moves the sound out of the head.")
@@ -348,6 +351,7 @@ private struct RenderingSection: View {
 
 private struct AnglesView: View {
     @ObservedObject var model: SettingsModel
+    let hrtf: String
     let angles: Angles
     @State private var resets = 0
 
@@ -358,7 +362,7 @@ private struct AnglesView: View {
                 Spacer(minLength: 12)
                 Button("Reset") {
                     resets += 1
-                    model.resetAngles()
+                    model.resetAngles(of: hrtf)
                 }
                 .disabled(angles == Angles())
                 .help("Set the three angles back to their defaults")
@@ -375,18 +379,19 @@ private struct AnglesView: View {
         let label = "Angle of the \(Texts.name(pair).lowercased()) speakers"
         return HStack(spacing: 12) {
             Text(Texts.name(pair)).frame(width: 40, alignment: .leading).accessibilityHidden(true)
-            Slider(value: Binding(get: { degrees }, set: { model.setAngle(pair, $0) }), in: pair.range) {
+            Slider(value: Binding(get: { degrees }, set: { model.setAngle(pair, $0, of: hrtf) }), in: pair.range) {
                 Text(label)
             }
             .labelsHidden()
             .accessibilityValue("\(NumberText.text(degrees)) degrees")
             // By itself it moves by a tenth of the range.
-            .accessibilityAdjustableAction { model.setAngle(pair, degrees + ($0 == .increment ? 1 : -1)) }
+            .accessibilityAdjustableAction { model.setAngle(pair, degrees + ($0 == .increment ? 1 : -1), of: hrtf) }
             .help("\(Int(pair.range.lowerBound)) to \(Int(pair.range.upperBound)) degrees")
             HStack(spacing: 3) {
                 NumberField(title: "Degrees", label: label + " in degrees", value: degrees, width: 56,
-                            resets: resets, enter: { model.setAngle(pair, text: $0) },
-                            isLeft: { model.tab != .rendering || model.settings.rendering != .binaural })
+                            resets: resets, enter: { model.setAngle(pair, text: $0, of: hrtf) },
+                            isLeft: { model.tab != .rendering || model.settings.rendering != .binaural
+                                || model.selectedHRTF != hrtf })
                 Text("°").accessibilityHidden(true)
             }
         }

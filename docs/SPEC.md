@@ -944,6 +944,9 @@ affect the sound.
   If the router plays something else than was chosen, the app says so. An imported HRTF gets the name of its file,
   with a number if there is one of that name, and is chosen at once. Removing one asks first; if it was in use, the
   shipped one takes its place.
+- Room and angles belong to the HRTF (5.9), and the app shows those of another one as soon as it is chosen, also if the
+  daemon takes its time. Every change of them names the HRTF whose values were shown when it was made. So a slider that
+  has just been moved, or a number that is still being typed, counts for that one, whatever is chosen meanwhile.
 - **Angles**, in the same tab and only for binaural: front, side and rear, each with a slider in whole degrees and a field
   for the number, also with decimals, and one button that sets the three back to their defaults, and nothing else. It is
   off while they have them. The reset is one change, and so are changes of several pairs that are under way together.
@@ -952,7 +955,7 @@ affect the sound.
   rendering, from -60 to 0 dB, red above that; they rise at once and fall by 40 dB per second. Levels are asked for
   only while the window can be seen.
 - Changes take effect at once; there is no Apply button. A refused change jumps back and says why, next to the setting.
-  One change is sent at a time, and of several for one setting only the last, so that a slider does not leave a queue
+  One change is sent at a time, and of several for one setting (of one HRTF) only the last, so that a slider does not leave a queue
   behind. A change stays visible until the daemon's state has it.
 - If the daemon does not answer for 2 s, the app says so and what to do, and connects by itself when the daemon is back.
   A shorter pause, as after a crash, is not shown.

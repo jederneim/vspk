@@ -88,9 +88,13 @@ final class SettingsModel: ObservableObject {
     // ---- What is shown
 
     /// The daemon's settings with the changes that are under way.
-    var settings: Settings {
-        var shown = state?.settings ?? Settings()
-        for change in pending.values { change.setting.apply(to: &shown) }
+    var settings: Settings { shown.settings }
+
+    private var shown: ServiceState {
+        var shown = state ?? ServiceState()
+        // First which HRTF it is: its own values come with it, and then those that are under way for it.
+        if let choice = pending[.hrtf] { shown.apply(choice.setting) }
+        for (kind, change) in pending where kind != .hrtf { shown.apply(change.setting) }
         return shown
     }
 
@@ -122,10 +126,7 @@ final class SettingsModel: ObservableObject {
     }
 
     /// The shipped one can be set by its name too.
-    var selectedHRTF: String {
-        let name = settings.hrtf
-        return state?.hrtfs.first { $0.shipped }?.name == name ? "" : name
-    }
+    var selectedHRTF: String { shown.chosenHRTF }
 
     /// Set when something else plays than was chosen, although a router is there to play.
     var otherRenderingUsed: Rendering? {
@@ -160,33 +161,40 @@ final class SettingsModel: ObservableObject {
         return true
     }
 
-    func setRoom(_ amount: Double) { slide(.room(min(max(amount, 0), 1))) }
+    // The room and the angles belong to an HRTF. A control names the one it shows, since another may have been
+    // chosen by the time its value comes; without a name it is the one that is selected.
+
+    func setRoom(_ amount: Double, of hrtf: String? = nil) {
+        slide(.room(min(max(amount, 0), 1), of: hrtf ?? selectedHRTF))
+    }
 
     /// From a slider: whole degrees are fine enough for the hand.
-    func setAngle(_ pair: SpeakerPair, _ degrees: Double) {
-        slide(.angles([pair: min(max(degrees.rounded(), pair.range.lowerBound), pair.range.upperBound)]))
+    func setAngle(_ pair: SpeakerPair, _ degrees: Double, of hrtf: String? = nil) {
+        slide(.angles([pair: min(max(degrees.rounded(), pair.range.lowerBound), pair.range.upperBound)],
+                      of: hrtf ?? selectedHRTF))
     }
 
     /// False if the text is not an angle for this pair. Then the old one stays.
     @discardableResult
-    func setAngle(_ pair: SpeakerPair, text: String) -> Bool {
+    func setAngle(_ pair: SpeakerPair, text: String, of hrtf: String? = nil) -> Bool {
         guard let degrees = NumberText.parse(text, in: pair.range) else {
             show(Texts.angleRange(pair), in: .rendering)
             return false
         }
-        change(.angles([pair: degrees]))
+        change(.angles([pair: degrees], of: hrtf ?? selectedHRTF))
         return true
     }
 
     /// One change, so that the daemon computes only once.
-    func resetAngles() {
+    func resetAngles(of hrtf: String? = nil) {
         let normal = Angles()
-        change(.angles(Dictionary(uniqueKeysWithValues: SpeakerPair.allCases.map { ($0, normal[$0]) })))
+        change(.angles(Dictionary(uniqueKeysWithValues: SpeakerPair.allCases.map { ($0, normal[$0]) }),
+                       of: hrtf ?? selectedHRTF))
     }
 
     /// Shown at once, sent when the slider rests for a moment: the daemon computes something for each.
     private func slide(_ setting: Setting) {
-        guard !setting.isIn(settings) else { return }
+        guard !shown.has(setting) else { return }
         let number = note(setting)
         resting[setting.kind]?.cancel()
         resting[setting.kind] = Task { [weak self, delays] in
@@ -212,13 +220,21 @@ final class SettingsModel: ObservableObject {
 
     func removeHRTF(_ name: String) async {
         messages[.rendering] = nil
+        forgetChanges(of: name)
         // The daemon should not be left with a choice that is gone.
         if selectedHRTF == name, let refusal = await control.set(.hrtf("")) {
             return show(Texts.refusal(refusal), in: .rendering)
         }
         if let refusal = await control.deleteHRTF(name: name) {
             show("“\(name)” was not removed. \(Texts.refusal(refusal))", in: .rendering)
+        } else {
+            forgetChanges(of: name)
         }
+    }
+
+    /// Those that are under way. One that has been sent may still be refused, but nobody wants to hear of it.
+    private func forgetChanges(of hrtf: String) {
+        for kind in Array(pending.keys) where kind.owner == hrtf { pending[kind] = nil }
     }
 
     func show(_ message: String, in section: Section) {
@@ -231,15 +247,16 @@ final class SettingsModel: ObservableObject {
     // ---- Changes. One is sent at a time; of several for one setting only the last.
 
     private func change(_ setting: Setting) {
-        guard !setting.isIn(settings) else { return }
+        guard !shown.has(setting) else { return }
         send(setting.kind, note(setting))
     }
 
     private func note(_ setting: Setting) -> Int {
         var setting = setting
         // Those of another pair may still be under way.
-        if case .angles(let new) = setting, case .angles(let others)? = pending[.angles]?.setting {
-            setting = .angles(others.merging(new) { $1 })
+        if case .angles(let new, let hrtf) = setting,
+           case .angles(let others, _)? = pending[setting.kind]?.setting {
+            setting = .angles(others.merging(new) { $1 }, of: hrtf)
         }
         messages[setting.kind.section] = nil
         count += 1
@@ -292,8 +309,8 @@ final class SettingsModel: ObservableObject {
     /// A state that was on its way before the change must not make the control jump back and forth. So a
     /// change is kept until the daemon's state has it.
     private func forgetArrived() {
-        guard let settings = state?.settings else { return }
-        let arrived = pending.filter { $0.value.accepted && $0.value.setting.isIn(settings) }
+        guard let state = state else { return }
+        let arrived = pending.filter { $0.value.accepted && state.has($0.value.setting) }
         for kind in arrived.keys { pending[kind] = nil }
     }
 
