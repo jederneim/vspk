@@ -1338,6 +1338,21 @@ system runs and answers over ssh. It happened twice after tests that had started
 - What helps, without a restart or a password: `pmset displaysleepnow`, some seconds, `caffeinate -u -t 5`. The user becomes inactive and active again, and the lock went at once.
 - The state is in `CGSSessionScreenIsLocked` of `ioreg -n Root -d1`, which is there only while the screen is locked. `IOConsoleLocked` stayed "No".
 
+## Design of the app and the hint
+
+**F-170 "Stereo" in Audio MIDI Setup of macOS 12 does not change the setup that apps see** (Mac, macOS 12.7, 2026-12-29). From "7.1 Rear Surround", "Stereo" was applied
+and the dialog showed it again when it was opened anew, but the stored layout stayed L R C LFE Ls Rs Rls Rrs. The choice is only in Audio MIDI Setup's own settings
+(`audioDevice.speakerConfigurationMode`). So no channels are lost, and that the app gives no hint is right. "2.0 Surround" there is the entry with the effect that "Stereo" has on
+macOS 27 (F-143).
+
+**F-171 After a refused choice, Audio MIDI Setup refuses others that work otherwise.** On the Mac "5.1.2 Atmos Surround" was refused with "Overlapping Channels" (F-143). "7.1 Surround",
+chosen next in the same dialog, then had no channel for Lc and Rc and was refused as well, although it can be applied from "7.1 Rear Surround". "5.1 Surround" and "Quadraphonic"
+worked after that. The button of the app does not depend on this: it writes the layout itself.
+
+**F-172 The daemon hears of a new setup from any process and has it again after a restart of `coreaudiod`.** With the app open on the Mac, "Quadraphonic" from Audio MIDI Setup
+brought the hint into the window by the next picture of the screen, about a second later. After a restart of `coreaudiod` the state named the same setup within 7 s, and the hint was still there. The button set the driver's
+layout, and the hint went. With "5.1 Surround" there is no hint, as decided.
+
 ## Rejected alternatives
 
 | | Alternative | Why not |
