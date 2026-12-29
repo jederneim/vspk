@@ -86,7 +86,7 @@ and the wrapper.
 `tests/acceptance.sh` runs everything below that needs nobody at a machine: it builds, runs the unit
 tests, installs the build on both machines, runs all live tests on them side by side, uninstalls and
 prints a summary. It exits with 0 only if every part passed and both machines were left clean. A part
-that fails does not stop the others. It takes about 115 minutes, or 60 with `--quick`, which leaves out
+that fails does not stop the others. It takes about 125 minutes, or 80 with `--quick`, which leaves out
 the 30 min sound and idle sleep. `--only PART,...`, `--local`, `--remote` and `--no-unit` do less.
 
 What is particular to a machine comes from the environment or from `tests/acceptance.conf`, which git

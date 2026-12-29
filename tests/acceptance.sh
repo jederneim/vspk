@@ -3,7 +3,7 @@
 #
 # The acceptance run: builds, runs the unit tests, installs the build on this machine and on the test
 # Mac, runs every live test that needs nobody there, uninstalls and prints a summary. The two machines
-# work side by side. A part that fails does not stop the others. Takes about 115 minutes, or about 60
+# work side by side. A part that fails does not stop the others. Takes about 125 minutes, or about 80
 # with --quick, which leaves out the 30 min sound and idle sleep. Interrupts audio on both machines.
 #
 #   tests/acceptance.sh [--quick] [--local | --remote] [--only PART,...] [--no-unit]
