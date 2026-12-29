@@ -1409,6 +1409,10 @@ arrow.
   the system's pointer (`NSCursor.currentSystem`) then stayed the closed hand, also away from the speaker.
 - Mouse events that the program sends to itself do not show this, since the window server sends no `cursorUpdate` for them.
 
+**F-184 The user tried Phase 3 on the Mac** (2026-12-30, headphones on the USB DAC at 44.1 kHz). The list to go through was: stereo music; a film with 8 channels in QuickTime Player
+and VLC, with a voice that names each channel; its flashes and beeps for sync; two HRTFs with different angles, switched during a sound; each buffer step; the
+pointer and VoiceOver, if there was time. Only the pointer was wrong (F-183); the user reported no problem with the rest. They did not say which points they tried one by one.
+
 ## Rejected alternatives
 
 | | Alternative | Why not |
@@ -1433,6 +1437,8 @@ arrow.
 - Developer ID and notarized signing.
 - Listening on outputs other than the USB DAC, and commercial multichannel films or games: only test files with 6 and 8 channels.
 - VoiceOver on macOS newer than 12.
+- Another HRTF chosen by the CLI while a speaker is dragged with the pointer; a refused change shown while another tab of the app is open, on a real screen.
+- The pointer over the speakers with a real mouse on macOS newer than 12.
 - A 30 min run with a drifting output on Apple silicon or on a macOS after 12.
 - An output that refuses a rate, and a jump in a client's sample time: only in simulation.
 - The broker's checks for code of the other architecture (Rosetta is not installed on the VM).
